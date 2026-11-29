@@ -2578,7 +2578,7 @@ function solve(strokes, prm, progress = () => {}){
     } catch (e){ M = M0.clone(); curves.length = base1; }
   }
   // clean rows of quads along the sharp creases
-  if ((prm.rows | 0) > 0 && !(prm.target < 0 && guides.length)){
+  if ((prm.rows | 0) > 0 && prm.quads !== false && !(prm.target < 0 && guides.length)){
     const Lq = prm.target > 0 ? Math.max(L, 2 * Math.sqrt(triArea(M) / prm.target)) : L, M0 = M.clone(), a0 = triArea(M), base0 = curves.length;
     // all the rows asked for; if cutting them in went wrong (a sanity check: rows only re-cut the mesh, so its area
     // barely changes), one row fewer, and so on
@@ -2598,7 +2598,7 @@ function solve(strokes, prm, progress = () => {}){
   }
   // guides become edges: each one is cut into the mesh like a crease row (not sharp), so the quads line up along it.
   // If cutting them in goes wrong (the area check, as for rows), the build carries on without them as edges.
-  if (guides.length && prm.guideEdges !== false && !(prm.target < 0)){
+  if (guides.length && prm.guideEdges !== false && prm.quads !== false && !(prm.target < 0)){
     const M0 = M.clone(), a0 = triArea(M), base1 = curves.length;
     try {
       M.curvesRef = curves;
@@ -2661,7 +2661,7 @@ function solve(strokes, prm, progress = () => {}){
   
   const simplify = () => { if (prm.target > 0){ const Lo = 2 * Math.sqrt(triArea(M) / prm.target);
     if (Lo > L * 1.2){ progress(0.89, 'Simplifying to about ' + prm.target + ' quads'); Mfit = M.clone(); coarsen(M, Mfit, curves, Lo, L, 14); M.compact(); } } };
-  const fieldQuads = prm.layout === 'field';                 // flowing quads are opt-in (beta)
+  const fieldQuads = prm.layout === 'field' && prm.quads !== false;                 // flowing quads are opt-in (beta)
   if (!fieldQuads) simplify();
   if (guides.length){
     flow = flowField(M, [...guides.map(C => ({ C, w: 1 })), ...curves.map(C => ({ C, w: 0.35 }))], h);
@@ -2687,7 +2687,14 @@ function solve(strokes, prm, progress = () => {}){
   // field-aligned quads first; the older pairing of triangles if that can't cover the surface cleanly
   let cage = null, iq = null;
   if (fieldQuads){ progress(0.93, 'Laying out the quads'); try { iq = instantQuads(M, curves, guides, prm.target > 0 ? Math.max(L * 0.95, Math.sqrt(triArea(M) / (prm.target / 4))) : L * 0.95, L, { oIters: prm.oIters, pIters: prm.pIters }); } catch (e){ iq = null; } }
-  if (iq){ cage = iq.cage; if (prm.iqTidy !== false) tidyCage(cage, iq.info, iq.s); if (prm.heal !== false) cleanSeams(cage, iq.info, curves, prm, Mfit, L); if (prm.iqSquare ?? 16) squareQuads(cage, M, null, prm.iqSquare ?? 16, L, Mfit, v => iq.info.fc[v] >= 0 || !!iq.info.corner[v]); if (prm.hard > 0) autoCreases(cage, prm.hard); progress(0.97, 'Hugging the surface'); hugCage(cage, iq.info, Mfit, curves, L, 8); untangleCage(cage, iq.info, Mfit, curves, L, prm.iqUntangle ?? 30, prm.iqSpread ?? 1); unfoldCage(cage, iq.info, Mfit, curves, L, prm.iqUnfold ?? 20); softenCreases(cage, iq.info, curves, prm.softCrease); if (prm.onCage) prm.onCage(cage, iq.info); }
+  if (prm.quads === false){ // no quad pass: the fitted mesh itself is the cage (its even triangles, creases sharp), subdivided smooth
+    const V = []; for (let v = 0; v < M.x.length; v++) V.push(M.x[v], M.y[v], M.z[v]);
+    const F = []; for (let t = 0; t < M.tdead.length; t++) if (!M.tdead[t]) F.push([M.T[3 * t], M.T[3 * t + 1], M.T[3 * t + 2]]);
+    const sharp = new Set(); for (const [k, id] of M.fe) if (curves[id] && curves[id].sharp) sharp.add(k);
+    cage = { V, F, sharp, feat: new Map(M.fe), corner: Uint8Array.from(M.corner, c => c ? 1 : 0) };
+    const info = { fc: Array.from({ length: V.length / 3 }, (_, v) => M.fc[v] >= 0 && curves[M.fc[v]] && curves[M.fc[v]].row ? -1 : M.fc[v]), corner: Array.from({ length: V.length / 3 }, (_, v) => !!M.corner[v]) };
+    progress(0.97, 'Hugging the surface'); hugCage(cage, info, Mfit, curves, L, 6); softenCreases(cage, info, curves, prm.softCrease); }
+  else if (iq){ cage = iq.cage; if (prm.iqTidy !== false) tidyCage(cage, iq.info, iq.s); if (prm.heal !== false) cleanSeams(cage, iq.info, curves, prm, Mfit, L); if (prm.iqSquare ?? 16) squareQuads(cage, M, null, prm.iqSquare ?? 16, L, Mfit, v => iq.info.fc[v] >= 0 || !!iq.info.corner[v]); if (prm.hard > 0) autoCreases(cage, prm.hard); progress(0.97, 'Hugging the surface'); hugCage(cage, iq.info, Mfit, curves, L, 8); untangleCage(cage, iq.info, Mfit, curves, L, prm.iqUntangle ?? 30, prm.iqSpread ?? 1); unfoldCage(cage, iq.info, Mfit, curves, L, prm.iqUnfold ?? 20); softenCreases(cage, iq.info, curves, prm.softCrease); if (prm.onCage) prm.onCage(cage, iq.info); }
   else {
     if (fieldQuads) simplify();
     cage = quadify(M, curves, flow);
