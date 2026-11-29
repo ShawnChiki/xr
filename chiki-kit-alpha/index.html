@@ -139,10 +139,10 @@ const where = () => (inXR ? 'vr' : platform);
 //   heavy        -> what the headset does differently for speed (a different starting value or a cap), tagged and explained
 // =====================================================================================================
 const LEN = (cm) => (S.units === 'imperial' ? (cm / 2.54).toFixed(cm < 25 ? 1 : 0) + ' in' : Math.round(cm) + ' cm');
-const planes = () => S.method === 'planes';
+const planes = () => S.method === 'planes' || !S.experimental;   // Solids is an experimental feature
 const showColour = () => !planes() && S.tool === 'place';   // colour shows when it is used
 const SETTINGS = [
-  { id: 'method', page: 'design', sec: 'How you model', label: 'How you model', type: 'choice', def: 'planes', opts: [['planes', 'Planes'], ['solids', 'Solids']], help: () => (planes() ? 'Draw straight lines. Closed flat loops become faces, and faces that close up become solids.' : 'Place blocks, balls, tubes and cones. Cut ones carve into the others.') },
+  { id: 'method', page: 'design', sec: 'How you model', label: 'How you model', type: 'choice', def: 'planes', opts: [['planes', 'Planes'], ['solids', 'Solids']], show: () => !!S.experimental, help: () => (planes() ? 'Draw straight lines. Closed flat loops become faces, and faces that close up become solids.' : 'Place blocks, balls, tubes and cones. Cut ones carve into the others.') },
   { id: 'tool', page: 'design', sec: 'Tool', label: 'Tool', type: 'choice', def: 'place', icons: true,
     opts: () => [['place', planes() ? 'Draw' : 'Place', planes() ? 'pen' : 'place'], ['move', 'Select', 'move'], ['erase', 'Erase', 'erase'], ['seam', 'Seams', 'scissors']] },
   { id: 'seamKind', page: 'design', sec: 'Tool', label: 'Mark edges as', type: 'choice', def: 'cut', icons: true, opts: [['fold', 'Fold', 'fold'], ['cut', 'Tab', 'scissors'], ['clear', 'Auto', 'x']], show: () => S.tool === 'seam',
@@ -194,6 +194,7 @@ const SETTINGS = [
   { id: 'ctrlCol', page: 'app', sec: 'Colours', label: 'Controller colour', type: 'choice', def: 'gold', opts: [['gold', 'Shiny gold'], ['#FFD400', 'Yellow'], ['#f2f2f2', 'White'], ['#FF7A00', 'Orange'], ['#FF2D95', 'Pink'], ['#1E5BFF', 'Blue'], ['#19B34A', 'Green'], ['#2a2a2a', 'Black']] },
   { id: 'haptics', page: 'app', sec: 'Headset', label: 'Buzz strength', type: 'slider', min: 0, max: 10, step: 1, def: 5, on: 'vr' },
   { id: 'longTest', page: 'app', sec: 'Testing', label: 'Long panel test (40 extra rows)', type: 'toggle', def: false },
+  { id: 'experimental', page: 'app', sec: 'Experimental', label: 'Experimental features', type: 'toggle', def: false, help: () => (S.experimental ? 'On: Solids (blocks, balls, tubes and cones that Add or Cut) shows under Design › How you model, and you can import a model below. These may still be rough.' : 'Off: only the finished tools show. Turn on to try Solids modeling and importing models.') },
 ];
 const SET = Object.fromEntries(SETTINGS.map((s) => [s.id, s]));
 const S = Object.fromEntries(SETTINGS.map((s) => [s.id, s.def]));
@@ -3475,6 +3476,54 @@ projectFile.addEventListener('change', async () => {
     beginEdit(); restore(JSON.stringify({ objs: sc.objs, sk: sc.sk || (EW ? EW.emptySketch() : scn.sk), fc: sc.fc || {}, seams: sc.seams || [], sky: sc.sky || scn.sky, ground: sc.ground || scn.ground })); toast('Opened ' + f.name);
   } catch (e) { toast('Could not open that: ' + (e.message || e)); }
 });
+// straight lines (pairs of point numbers) added to a drawing as lines and corners; returns the new corners
+function linesToSketch(sk, pts, lines) {
+  const used = new Map(), newV = [], r = (p) => p.map((x) => +x.toFixed(4));
+  const V = (i) => { if (!used.has(i)) { const v = { id: sk.nid++, ends: [r(pts[i])] }; sk.v.push(v); used.set(i, v.id); newV.push(v.id); } return used.get(i); };
+  for (const [a, b] of lines) { const A = V(a), B = V(b), sid = sk.nid++; sk.s.push({ id: sid, p: [r(pts[a]), r(pts[b])] }); sk.e.push({ id: sk.nid++, a: A, b: B, s: sid }); }
+  return newV;
+}
+// EXPERIMENTAL: import a model. Its triangles are joined into flat faces (neighbours on the same plane), and the
+// edges between different faces become Planes lines, so it can be grabbed, marked and unfolded like a drawing.
+const importFile = Object.assign(document.createElement('input'), { type: 'file', accept: '.glb,.gltf,.obj,.stl', hidden: true }); document.body.appendChild(importFile);
+importFile.addEventListener('change', async () => { const f = importFile.files && importFile.files[0]; importFile.value = ''; if (f) importModel(f); });
+async function importModel(f) {
+  if (!EW) { toast('The drawing engine is still loading, try again in a moment'); return; }
+  const ext = (f.name.split('.').pop() || '').toLowerCase(), tris = [];
+  try {
+    const grab = (root) => { root.updateMatrixWorld(true); root.traverse((m) => { if (!m.isMesh || !m.geometry || !m.geometry.attributes.position) return; const g = m.geometry.index ? m.geometry.toNonIndexed() : m.geometry, P = g.attributes.position, v = new THREE.Vector3();
+      for (let i = 0; i + 2 < P.count; i += 3) { const t = []; for (let k = 0; k < 3; k++) t.push(v.fromBufferAttribute(P, i + k).applyMatrix4(m.matrixWorld).toArray()); tris.push(t); } }); };
+    if (ext === 'stl') { const { STLLoader } = await import('three/addons/loaders/STLLoader.js'); grab(new THREE.Mesh(new STLLoader().parse(await f.arrayBuffer()))); }
+    else if (ext === 'obj') { const { OBJLoader } = await import('three/addons/loaders/OBJLoader.js'); grab(new OBJLoader().parse(await f.text())); }
+    else if (ext === 'glb' || ext === 'gltf') { if (!GLTFLoader) throw new Error('the GLB reader did not load'); const data = ext === 'glb' ? await f.arrayBuffer() : await f.text(); grab((await new Promise((res, rej) => new GLTFLoader().parse(data, '', res, rej))).scene); }
+    else throw new Error('use a .glb, .obj or .stl file');
+    if (!tris.length) throw new Error('no surfaces in it');
+    if (tris.length > 60000) throw new Error('too detailed (' + tris.length + ' triangles)');
+  } catch (e) { toast('Could not read that: ' + (e.message || e)); return; }
+  // size: real size if it is between 3 cm and 3 m across, otherwise scaled to 30 cm; stood on the ground beside the drawing
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const t of tris) for (const p of t) for (let k = 0; k < 3; k++) { lo[k] = Math.min(lo[k], p[k]); hi[k] = Math.max(hi[k], p[k]); }
+  const big = Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]) || 1, k = big < 0.03 || big > 3 ? 0.3 / big : 1;
+  let ox = 0; const xs0 = Object.values(SKX || {}); if (xs0.length) ox = Math.max(...xs0.map((p) => p[0])) + 0.1 + ((hi[0] - lo[0]) * k) / 2;
+  const cx = (lo[0] + hi[0]) / 2, cz = (lo[2] + hi[2]) / 2, place = (p) => [ox + (p[0] - cx) * k, (p[1] - lo[1]) * k, (p[2] - cz) * k];
+  // corners: points closer than 0.5 mm are one corner
+  const W = 0.0005, vid = new Map(), pts = [], key = (p) => p.map((x) => Math.round(x / W)).join(',');
+  const corner = (p) => { const q = place(p), kk = key(q); if (!vid.has(kk)) { vid.set(kk, pts.length); pts.push(q); } return vid.get(kk); };
+  const T = []; for (const t of tris) { const ids = t.map(corner); if (ids[0] === ids[1] || ids[1] === ids[2] || ids[0] === ids[2]) continue;
+    const n = v3.cross(v3.sub(pts[ids[1]], pts[ids[0]]), v3.sub(pts[ids[2]], pts[ids[0]])); if (v3.len(n) < 1e-10) continue; const nn = v3.norm(n); T.push({ ids, n: nn, d: v3.dot(nn, pts[ids[0]]) }); }
+  // triangles on the same plane that share an edge are one flat face
+  const par = T.map((_, i) => i), find = (i) => { while (par[i] !== i) i = par[i] = par[par[i]]; return i; }, byEdge = new Map(), ek = (a, b) => (a < b ? a + '-' + b : b + '-' + a);
+  T.forEach((t, i) => { for (let j = 0; j < 3; j++) { const e = ek(t.ids[j], t.ids[(j + 1) % 3]); if (!byEdge.has(e)) byEdge.set(e, []); byEdge.get(e).push(i); } });
+  for (const [, L] of byEdge) if (L.length === 2) { const [A, B] = L.map((i) => T[i]); if (v3.dot(A.n, B.n) > 0.9995 && Math.abs(A.d - B.d) < 0.0008) par[find(L[0])] = find(L[1]); }
+  const lines = []; for (const [e, L] of byEdge) if (L.length !== 2 || find(L[0]) !== find(L[1])) lines.push(e.split('-').map(Number));
+  const nFaces = new Set(T.map((_, i) => find(i))).size;
+  if (nFaces > 400 || lines.length > 2500) { toast(`That has ${nFaces} flat faces, too many to turn into Planes (about 400 works). Try a low-poly version.`); return; }
+  beginEdit(); setSel(null); skCancel();
+  const newV = linesToSketch(scn.sk || (scn.sk = EW.emptySketch()), pts, lines);
+  if (!planes()) set('method', 'planes');
+  changed(); setSel({ kind: 'body', verts: newV.filter((id) => SKX[id]) });
+  toast(`Imported ${f.name}: ${nFaces} flat faces` + (k !== 1 ? `, scaled to ${LEN(big * k * 100)} across` : ''));
+}
 async function exportAll() {
   toast('Packing…'); const list = [];
   for (const k of ['glb', 'obj', 'stl']) { const d = await modelData(k); if (d) list.push([`model.${k}`, d]); }
@@ -3606,7 +3655,7 @@ const KEY_ACTIONS = [
   ['undo', 'Undo', 'ctrl+z'], ['redo', 'Redo', 'ctrl+y'], ['draw', 'Draw / place tool', '1'], ['select', 'Select tool', '2'], ['erase', 'Erase tool', '3'],
   ['move', 'Gumball: move', 'w'], ['rotate', 'Gumball: turn', 'e'], ['scale', 'Gumball: size', 'r'], ['axes', 'Gumball: world / local', 'l'],
   ['lockUp', 'Drawing: lock upright', 'arrowup'], ['lockX', 'Drawing: lock left-right', 'arrowright'], ['lockZ', 'Drawing: lock front-back', 'arrowleft'],
-  ['cancel', 'Stop drawing / deselect', 'escape'], ['delete', 'Delete selection', 'delete'], ['fill', '3D view fills the screen', 'm'], ['method', 'Planes / Solids', 'tab'],
+  ['cancel', 'Stop drawing / deselect', 'escape'], ['delete', 'Delete selection', 'delete'], ['fill', '3D view fills the screen', 'm'], ['method', 'Planes / Solids (experimental)', 'tab'],
 ];
 const KEYS = Object.fromEntries(KEY_ACTIONS.map(([id, , k]) => [id, k]));
 let keyListen = null;   // the action waiting for its new key
@@ -3621,7 +3670,7 @@ function runKey(id) {
   else if (id === 'cancel') { if (draw.a) skCancel(); else setSel(null); }
   else if (id === 'delete') { if (!skDeleteHeld()) deleteSel(); }
   else if (id === 'fill') { const v = [...recs.values()].find((r) => r.type === 'view3d'); maxArea = maxArea ? null : v ? v.id : null; applyLayout(); }
-  else if (id === 'method') set('method', planes() ? 'solids' : 'planes');
+  else if (id === 'method') { if (!S.experimental) toast('Solids is experimental: turn it on under App › Experimental'); else set('method', planes() ? 'solids' : 'planes'); }
   else return false;
   return true;
 }
@@ -3820,6 +3869,10 @@ const PAGES = {
   },
   app(L) {
     L.settings('app');
+    if (S.experimental) {
+      L.buttons([{ label: 'Import a model (GLB, OBJ, STL)', kind: 'primary', on: () => { if (inXR) toast('Pick the file on a phone or computer in this room, or take the headset view off first'); else importFile.click(); } }]);
+      L.help('Its flat faces become Planes lines you can grab, mark and unfold. Low-poly models work best (up to about 400 flat faces). Very big or tiny models are scaled to about 30 cm.');
+    }
     if (!inXR) {
       L.section('Layout');
       L.help('Tap any panel’s title (▾) to change what it shows, split it, or fill the screen. Drag the yellow dots: across a seam resizes, along it parks the dot.');
@@ -3901,9 +3954,13 @@ addEventListener('pagehide', save);
 // =====================================================================================================
 // start
 // =====================================================================================================
-if (!load()) {   // a few shapes to poke at
-  const demo = [['box', [-0.3, 0.1, 0], 0.2, C.red], ['cyl', [0.28, 0.12, -0.05], 0.24, C.blue], ['cone', [0.05, 0.1, -0.3], 0.2, C.green]];
-  scn.objs = demo.map(([k, p, s, c], i) => ({ id: 'demo' + i, k, p, q: [0, 0, 0, 1], s, c }));
+if (!load()) {   // something to poke at: a little drawn house and a pyramid (Planes)
+  const sk = { v: [], e: [], s: [], open: [], locks: [], skip: [], bodies: [], nid: 1 };
+  const H = [[-0.4, 0, -0.1], [-0.2, 0, -0.1], [-0.2, 0, 0.1], [-0.4, 0, 0.1], [-0.4, 0.14, -0.1], [-0.2, 0.14, -0.1], [-0.2, 0.14, 0.1], [-0.4, 0.14, 0.1], [-0.3, 0.22, -0.1], [-0.3, 0.22, 0.1]];
+  linesToSketch(sk, H, [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [1, 5], [2, 6], [3, 7], [4, 8], [8, 5], [7, 9], [9, 6], [5, 6], [4, 7], [8, 9]]);
+  const P = [[0.15, 0, -0.1], [0.35, 0, -0.1], [0.35, 0, 0.1], [0.15, 0, 0.1], [0.25, 0.2, 0]];
+  linesToSketch(sk, P, [[0, 1], [1, 2], [2, 3], [3, 0], [0, 4], [1, 4], [2, 4], [3, 4]]);
+  scn.sk = sk;
 }
 if (!TOOLS.includes(S.tool)) S.tool = 'place';
 syncMeshes(); applyLook(); applyQuality(); applyCtrlCol(); applyLayout(); ensureSettings(); refreshButtons(); playersNet(); phoneNet(); Net.start();
@@ -3919,7 +3976,7 @@ renderer.setAnimationLoop((t) => {
   renderPhonePreview(); renderAll();
 });
 // handle for tests and tinkering
-window.KIT = { Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
+window.KIT = { importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
 </script>
 <script src="../updated.js"></script>
 </body>
