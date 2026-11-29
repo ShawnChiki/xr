@@ -127,7 +127,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const C = { ink: '#0b0b0b', white: '#ffffff', red: '#E8212B', yellow: '#FFD400', blue: '#1E5BFF', blue2: '#0E3BB5', green: '#19B34A',
   orange: '#FF7A00', pink: '#FF2D95', purple: '#6A2BFF', teal: '#00B3A6', grey: '#D9D9D9', hover: '#FFF3B0', rail: '#FF3355', railHi: '#FF6680', bar: '#2350E6', track: '#E4E4E4' };
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
-const APP = { name: 'Chiki Kit Alpha', short: 'chiki-kit', version: 'v0.21', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
+const APP = { name: 'Chiki Kit Alpha', short: 'chiki-kit', version: 'v0.22', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -1424,6 +1424,21 @@ function capTexture(name, bg, fg) {
   };
   tex.userData.set(name, bg, fg); return tex;
 }
+// the thumbsticks get shading baked in (ambient occlusion, roughly): darker down the sides and toward the base, where
+// the cap shades itself and the stem sits in its well; lit on top. The paint colour multiplies over it.
+function stickShade(o, upW) {
+  const g = o.geometry.clone(); if (!g.attributes.normal) g.computeVertexNormals();
+  o.updateMatrixWorld(true); const up = upW.clone().transformDirection(new THREE.Matrix4().copy(o.matrixWorld).invert());
+  const P = g.attributes.position, N = g.attributes.normal, n = P.count, h = new Float32Array(n); let lo = Infinity, hi = -Infinity;
+  for (let i = 0; i < n; i++) { h[i] = P.getX(i) * up.x + P.getY(i) * up.y + P.getZ(i) * up.z; lo = Math.min(lo, h[i]); hi = Math.max(hi, h[i]); }
+  const col = new Float32Array(n * 3), ss = (a, b, x) => { const t = clamp((x - a) / (b - a), 0, 1); return t * t * (3 - 2 * t); };
+  for (let i = 0; i < n; i++) {
+    const face = N.getX(i) * up.x + N.getY(i) * up.y + N.getZ(i) * up.z, ht = (h[i] - lo) / ((hi - lo) || 1);
+    const ao = (0.42 + 0.58 * ss(-0.35, 0.85, face)) * (0.5 + 0.5 * ss(0, 0.75, ht));
+    col[i * 3] = col[i * 3 + 1] = col[i * 3 + 2] = ao;
+  }
+  g.setAttribute('color', new THREE.BufferAttribute(col, 3)); return g;
+}
 function buildController(hand) {
   const sx = hand === 'right' ? 1 : -1, grp = new THREE.Group(), proc = [], parts = {};
   const white = new THREE.MeshStandardMaterial({ color: 0xf2f2f2, roughness: 0.6 }), mk = (c) => new THREE.MeshLambertMaterial({ color: c });
@@ -1431,7 +1446,7 @@ function buildController(hand) {
   const plate = new THREE.Group(); plate.position.set(0, 0.002, 0.046); plate.rotation.x = 0.35; grp.add(plate); proc.push(plate);
   plate.add(new THREE.Mesh(new THREE.CylinderGeometry(0.029, 0.027, 0.012, 30), white));
   const top = 0.006, stickPos = new THREE.Vector3(-sx * 0.0095, top, -0.007);
-  parts.stick = new THREE.Mesh(new THREE.CylinderGeometry(0.0098, 0.0098, 0.0045, 22), mk(0x202020)); parts.stick.position.copy(stickPos).y += 0.011; plate.add(parts.stick);
+  parts.stick = new THREE.Mesh(stickShade(new THREE.Mesh(new THREE.CylinderGeometry(0.0098, 0.0098, 0.0045, 22)), new THREE.Vector3(0, 1, 0)), new THREE.MeshStandardMaterial({ color: 0x202020, vertexColors: true, roughness: 0.42 })); parts.stick.position.copy(stickPos).y += 0.011; plate.add(parts.stick);
   const faceBtn = (x, z) => {
     const m = new THREE.Mesh(new THREE.CylinderGeometry(0.006, 0.006, 0.004, 22), mk(0x202020)); m.position.set(x, top + 0.002, z); plate.add(m);
     const tex = capTexture('place', '#202020', '#fff'), cap = new THREE.Mesh(new THREE.CircleGeometry(0.0056, 22), new THREE.MeshBasicMaterial({ map: tex }));
@@ -1474,10 +1489,14 @@ function adoptGLB(model, hand, glb) {
   U.gripHolder.add(glb); U.gripHolder.updateMatrixWorld(true);
   const KEYS = { lower: hand === 'right' ? 'a_button' : 'x_button', upper: hand === 'right' ? 'b_button' : 'y_button', trigger: 'trigger', grip: 'squeeze', stick: 'thumbstick' };
   U.gbtn = {}; U.gtex = {};
+  let stickUp = new THREE.Vector3(0, 1, 0).transformDirection(U.gripHolder.matrixWorld);   // the way the stick presses, for its shading
+  { const mn = glb.getObjectByName('xr_standard_thumbstick_pressed_min'), mx = glb.getObjectByName('xr_standard_thumbstick_pressed_max');
+    if (mn && mx) { const a = new THREE.Vector3().setFromMatrixPosition(mn.matrixWorld), b = new THREE.Vector3().setFromMatrixPosition(mx.matrixWorld); if (a.distanceTo(b) > 1e-7) stickUp = a.sub(b).normalize(); } }
   glb.traverse((o) => {
     if (!o.isMesh) return; let n = o, key = null;
     while (n && n !== glb && !key) { const nm = (n.name || '').toLowerCase().replace(/-/g, '_'); for (const k of Object.keys(KEYS)) if (nm.includes(KEYS[k])) { key = k; break; } n = n.parent; }
-    if (key) { o.material = new THREE.MeshBasicMaterial({ color: 0x202020, toneMapped: false }); (U.gbtn[key] = U.gbtn[key] || []).push(o); }
+    if (key === 'stick') { o.geometry = stickShade(o, stickUp); o.material = new THREE.MeshStandardMaterial({ color: 0x202020, vertexColors: true, roughness: 0.42, metalness: 0 }); (U.gbtn[key] = U.gbtn[key] || []).push(o); }
+    else if (key) { o.material = new THREE.MeshBasicMaterial({ color: 0x202020, toneMapped: false }); (U.gbtn[key] = U.gbtn[key] || []).push(o); }
     else { o.material = o.material.clone(); U.bodyMats.push(o.material); }   // the shell takes the controller colour
   });
   applyCtrlCol();
@@ -1502,9 +1521,9 @@ function buttonLook(hand, st) {
   if (hand === 'left') return { trigger: [C.red, 'MENU', '#fff'], lower: [C.blue, 'undo', '#fff'], upper: [C.blue, 'redo', '#fff'], grip: [C.blue2], stick: [C.blue] };
   const info = TOOLINFO[st.tool] || TOOLINFO.place, nxt = TOOLINFO[st.last] || TOOLINFO.move, shp = SHAPES[(SHAPES.indexOf(st.shape) + 1) % SHAPES.length];
   if (st.ask) return { trigger: [info.col, info.icon, info.ink], lower: [C.green, 'check', '#fff'], upper: [C.red, 'x', '#fff'], grip: [C.blue2], stick: ['#202020'] };
-  if (st.del) return { trigger: [info.col, info.icon, info.ink], lower: [C.red, 'x', '#fff'], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: ['#202020'] };   // holding a piece: A deletes it
-  if (st.placing) return { trigger: [C.yellow, 'phone', C.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: [C.green, 'check', '#fff'], grip: [C.blue2], stick: ['#202020'] };
-  return { trigger: [info.col, info.icon, info.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: ['#202020'] };
+  if (st.del) return { trigger: [info.col, info.icon, info.ink], lower: [C.red, 'x', '#fff'], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // holding a piece: A deletes it
+  if (st.placing) return { trigger: [C.yellow, 'phone', C.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: [C.green, 'check', '#fff'], grip: [C.blue2], stick: [info.col] };
+  return { trigger: [info.col, info.icon, info.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // right stick: the tool's colour (it sets the tool size)
 }
 const WHITE3 = new THREE.Color(0xffffff);
 function partMeshes(model, key) { const U = model.userData, p = U.parts, m = { trigger: p.trigger, grip: p.grip, stick: p.stick, lower: p.lower.m, upper: p.upper.m }[key]; return (U.gbtn[key] || []).concat(m ? [m] : []); }
