@@ -103,7 +103,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '559';
+const VERSION = '560';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -660,7 +660,7 @@ async function onNet(m, from){
 }
 function clearLayerVox(L, vs){
   for (const ch of L.chunks.values()) dropMesh(L, ch);
-  for (const k of [...dirty.keys()]) if (k.startsWith(L.id+'|')) dirty.delete(k);
+  undirty(L);
   for (const k of [...netHash.keys()]) if (k.startsWith(L.id+'|')) netHash.delete(k);
   L.chunks = new Map(); L.vs = vs;
 }
@@ -1163,6 +1163,7 @@ addEventListener('resize', () => {
 
 /* ---------------- helpers ---------------- */
 const V = () => new THREE.Vector3();
+const flatFwd = () => { const f = V(); camera.getWorldDirection(f); f.y = 0; if (f.lengthSq() < 1e-6) f.set(0,0,-1); return f.normalize(); };   // where the view faces, flat on the ground
 const ONE = new THREE.Vector3(1,1,1);
 const clamp = (v,a,b) => v<a?a:v>b?b:v;
 const ckey = (x,y,z) => x+','+y+','+z;
@@ -1381,7 +1382,7 @@ function layerCenter(L){ const b = new THREE.Box3().setFromObject(L.group); retu
 function layerOf(obj){ let o = obj; while (o){ for (const L of layers) if (L.group===o) return L; o = o.parent; } return null; }
 function removeLayer(L){
   L.group.parent?.remove(L.group); disposeMesh(L.group); layers = layers.filter(l=>l!==L); delete show.tracks[String(L.id)];
-  for (const k of [...dirty.keys()]) if (k.startsWith(L.id+'|')) dirty.delete(k);
+  undirty(L);
 }
 // world <-> layer space (works through any parent: world, a character root, or the studio)
 function wToL(L, p){ L.group.updateMatrixWorld(true); return L.group.worldToLocal(p.clone()); }
@@ -1408,6 +1409,7 @@ function alloc(ch){
   ch.c = new Uint8Array(CN3*3).fill(200);
 }
 const dirty = new Map();
+const undirty = L => { for (const k of [...dirty.keys()]) if (k.startsWith(L.id+'|')) dirty.delete(k); };   // forget a layer's pending remeshes
 function markDirty(L, ch){ dirty.set(L.id+'|'+ch.k, {L, ch});
   if (NET.on){ if (netInOp){ netHash.delete(L.id+'|'+ch.k); if (NET.host) netSettle.set(L.id+'|'+ch.k, performance.now()); } else if (!netMute){ let st = netVox.get(L.id); if (!st) netVox.set(L.id, st = new Set()); st.add(ch.k); } } }
 function markAround(L, cx0,cy0,cz0, cx1,cy1,cz1){
@@ -1660,10 +1662,6 @@ function smoothPath(P, r){   // wide shapes follow the gist of your hand, not ev
   if (P.length < 3) return P; let Q = along(P, Math.max(r*0.6, 1e-4)).pts; if (Q.length < 3) return P;
   for (let it=0; it<4; it++){ const out = [Q[0]]; for (let i=1;i<Q.length-1;i++) out.push(Q[i-1].clone().add(Q[i].clone().multiplyScalar(2)).add(Q[i+1]).multiplyScalar(0.25)); out.push(Q[Q.length-1]); Q = out; }
   return Q;
-}
-function turnToward(up, t, target, maxA){   // spin up around the line toward target, at most maxA per step (works even when they point opposite ways)
-  const ang = Math.acos(clamp(up.dot(target), -1, 1)); if (ang < 1e-4) return; const sgn = t.dot(new THREE.Vector3().crossVectors(up, target)) >= 0 ? 1 : -1;
-  up.applyQuaternion(new THREE.Quaternion().setFromAxisAngle(t, sgn*Math.min(ang, maxA))).addScaledVector(t, -up.dot(t)).normalize();
 }
 function pathFrames(P, step, s, flat){   // points along the line with a side and an up; flat = up leans to the world's up (slides open to the sky)
   // 1) carry an up along the line with no twist at all; 2) work out how far it should roll toward the wanted up at each point;
@@ -2208,7 +2206,6 @@ function instancedList(geo, mat, list){
 }
 const ALT_MOTION = {coil:'Spin', ribbon:'Twist', slide:'Twist', tube:'Pulse', neon:'Pulse', fuzz:'Pulse', beads:'Spin', cubes:'Spin', dashes:'Spin', chain:'Spin', stars:'Spin', dots:'Spin', confetti:'Spin', flames:'Pulse', snow:'Spin', crystal:'Spin', holes:'Spin'};
 let lastDoodle = null, animTime = 0;
-const INST_TYPES = ['beads','cubes','dashes','chain','stars','dots','confetti','flames','snow','crystal'];
 function prepAnim(s){
   const m = s._mesh; if (!m) return null;
   const n = s.pts.length/3, P = [], T = [], U = [];
@@ -2359,13 +2356,6 @@ function applyVoxDiff(L, r){
     const t1 = f.od; f.od = f.nd; f.nd = t1; const t2 = f.oc; f.oc = f.nc; f.nc = t2;
     markAround(L, cx-1,cy-1,cz-1, cx+1,cy+1,cz+1);
   }
-}
-function restoreStrokes(L, snap){
-  for (const s of L.strokes) if (s._mesh){ L.group.remove(s._mesh); disposeMesh(s._mesh); s._mesh=null; }
-  L.strokes = snap.list.slice();
-  for (const [s, it] of snap.items) s.items = it.slice();
-  netMute++; try { for (const s of L.strokes) rebuildStroke(L, s); } finally { netMute--; }
-  if (!netQuiet()) netStFull.add(L.id);
 }
 function eraseInside(L, p, r){
   let any = false; const tmp = V();
@@ -2764,7 +2754,7 @@ function applyRec(r){
   if (r.type==='detail'){
     const cur = {vs:L.vs, chunks:L.chunks};
     for (const ch of L.chunks.values()) dropMesh(L, ch);
-    for (const k of [...dirty.keys()]) if (k.startsWith(L.id+'|')) dirty.delete(k);
+    undirty(L);
     L.chunks = r.chunks; L.vs = r.vs;
     for (const ch of [...L.chunks.values()]) if (ch.d) markAround(L, ch.cx-1,ch.cy-1,ch.cz-1, ch.cx+1,ch.cy+1,ch.cz+1);
     r.chunks = cur.chunks; r.vs = cur.vs; return true;
@@ -2904,7 +2894,7 @@ function placeCharRaw(c){
     p = controls.target.clone(); const d = V().subVectors(camera.position, p); yaw = Math.atan2(d.x, d.z);
   }
   if (renderer.xr.isPresenting && c.type==='puppet'){
-    const g = c.guide || GUIDE, head = V(); camera.getWorldPosition(head); const fwd = V(); camera.getWorldDirection(fwd); fwd.y = 0; if (fwd.lengthSq()<1e-6) fwd.set(0,0,-1); fwd.normalize();
+    const g = c.guide || GUIDE, head = V(); camera.getWorldPosition(head); const fwd = flatFwd();
     const eyeY = Math.max(0.6, camera.position.y), ps = rig.scale.x * eyeY / g.head[1], q = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,1,0), Math.atan2(fwd.x, fwd.z));
     const root = head.clone().sub(new THREE.Vector3(...g.head).multiplyScalar(ps).applyQuaternion(q));
     c.place = {p:root.toArray().map(r4), q:q.toArray(), s:+ps.toFixed(4)}; c.placed = true; pushUndo({type:'show', snap:before}); sceneDirty = true;
@@ -3085,8 +3075,6 @@ function audioStop(cont){
     try { s.stop(); } catch(e){} if (s._nodes) teardown(s._nodes); }
   if (!cont) musicSrc = null;
   audioSrcs = keep; }
-const VOICE_FX = [['none','Plain'],['echo','Echo'],['robot','Robot'],['radio','Radio'],['cave','Cave']];
-let _caveIR = null;
 function caveIR(ctx){
   const n = Math.floor(ctx.sampleRate*2.2), b = ctx.createBuffer(2, n, ctx.sampleRate);
   for (let ch=0; ch<2; ch++){ const d = b.getChannelData(ch); for (let i=0;i<n;i++) d[i] = (Math.random()*2-1)*Math.pow(1-i/n, 2.6); }
@@ -3202,7 +3190,6 @@ function micLevel(){
     micAn.getFloatTimeDomainData(micBuf); let s2 = 0; for (let i=0;i<micBuf.length;i++) s2 += micBuf[i]*micBuf[i]; return Math.min(1, Math.sqrt(s2/micBuf.length)*(state.micGain||2.5)*4); } catch(e){ return 0; }
 }
 // eyes turn around their own center to look (at you by default, or where you steer / recorded); mouths open with your voice
-const _fc = V();
 // a doodle's size inside its own layer, from its own shape only. (Measuring it in the world mixed in whatever pose the
 // puppet had last frame: while a film was being made in the headset that was a different moment, and bodies jumped.)
 function boxInLayer(o, M, box){
@@ -4242,7 +4229,7 @@ function sizeBigScreen(keep){ const r = state.multi ? (state.gridAspect || 16/9)
 function placeBigScreen(){
   if (!renderer.xr.isPresenting) return;
   const s = rig.scale.x; const head = V(); camera.getWorldPosition(head);
-  const fwd = V(); camera.getWorldDirection(fwd); fwd.y = 0; if (fwd.lengthSq()<1e-6) fwd.set(0,0,-1); fwd.normalize();
+  const fwd = flatFwd();
   bigW = 2.4 * s;
   bigScreen.position.copy(head).addScaledVector(fwd, 2.6*s); bigScreen.position.y = head.y;
   bigScreen.lookAt(head.x, head.y, head.z);
@@ -5464,7 +5451,6 @@ previewScreen.renderOrder = 50;   // never hidden behind the scene
 previewWin.mesh.add(previewScreen);
 previewScreen.userData.win = previewWin;
 function sizePreview(){ const r = ASPECTS[shots.aspect]; const w = 0.4, h = r>=1 ? w/r : w*1.2; const ww = r>=1 ? w : h*r; previewScreen.scale.set(ww, h, 1); previewScreen.position.set(0, -(0.028 + h/2 + 0.004), 0); }
-const panelMesh = menuWin.mesh;
 // CHARACTERS: its own panel on the right of the menu (pick, add, pose, eyes, arms · voice)
 const charsWin = makeWin('chars', document.getElementById('ui5'), 0.2, {p:[0.215,0.13,-0.055], r:[-0.75,-0.55,0], s:1}, 'Tools');
 const TOOL_TABS = ['tools','doodle','blocks','color','dedit','dmotion'];
@@ -5528,7 +5514,7 @@ function closePageWin(w){
 function roomWin(win, inFront){
   if (inFront && renderer.xr.isPresenting){
     const s = rig.scale.x, head = V(); camera.getWorldPosition(head);
-    const fwd = V(); camera.getWorldDirection(fwd); fwd.y = 0; if (fwd.lengthSq()<1e-6) fwd.set(0,0,-1); fwd.normalize();
+    const fwd = flatFwd();
     const right = V().crossVectors(fwd, new THREE.Vector3(0,1,0)).normalize();
     scene.attach(win.mesh);
     win.mesh.position.copy(head).addScaledVector(fwd, 0.75*s).addScaledVector(right, (win===previewWin?0.35:win===layersWin?-0.35:0)*s);
@@ -5764,14 +5750,6 @@ function icon(name,cx,cy,col){
   else { g.beginPath(); g.arc(0,0,11,0,7); g.stroke(); }
   g.restore();
 }
-const KEYS_VR = {
-  build:['Right trigger: tool   A: add↔carve   B: last tool','X: undo   Y: redo   Left trigger: menu','Right grip on a block or doodle: move it','Grip a tab in the menu: tear it off as a window'],
-  characters:['A separate studio: sculpt characters here at','any size, then place them from PERFORM.','Right trigger: tool   A: add↔carve   B: last tool','Grip a tab in the menu: tear it off as a window'],
-  perform:['A: play the show   B: record (3-2-1) / cut','Holding one + trigger: it stays, re-grip your hand','Right trigger at the ground: jump there','Grip a character: move it (stick: size)','Stepped in: your head and hands move it'],
-  shoot:['Hold right trigger: film a take (3-2-1)','A: play/stop take   B: next take','Right stick ↕: zoom (records while playing)','Right grip on a dot: move that key'],
-  light:['A: add a light at your hand','Right grip on a bulb: move it','Pick colors and reach on the Lights page','X: undo   Y: redo   Left trigger: menu'],
-  edit: ['A: play/stop the film','Tap the strip to jump, tap a clip to trim it','X: undo   Y: redo   Left trigger: menu','Grip: drag world   Left stick: fly'],
-};
 const KEYS_DESK = {
   build:'Left-drag: use tool · Shift-drag a block or doodle: move it · Right-drag: orbit · Middle-drag: pan · Wheel: zoom<br>A / Space: add↔carve · B: last tool · X: undo · Y: redo · [ ]: size · 1–6: tools · Tab: menu',
   characters:'The character studio — sculpt here, it doesn’t touch the world · Left-drag: tool · Right-drag: orbit<br>A / Space: add↔carve · B: last tool · X: undo · Y: redo · [ ]: size · Tab: menu',
@@ -6174,7 +6152,7 @@ function changeDetail(L, dir){
   if (nv===L.vs){ toast(dir<0 ? 'That is the finest detail' : 'That is the coarsest detail'); return; }
   if (!layerHasClay(L)){
     for (const ch of L.chunks.values()) dropMesh(L, ch);
-    for (const k of [...dirty.keys()]) if (k.startsWith(L.id+'|')) dirty.delete(k);
+    undirty(L);
     L.chunks = new Map(); L.vs = nv; toast('"'+L.name+'" detail '+fmtLen(nv)); sceneDirty = true; requestUI(); return;
   }
   const keys = resampleKeys(L, nv), key = 'detail'+L.id+':'+nv;
@@ -6223,7 +6201,7 @@ function resampleLayer(L, nv, keys){
     if (any) out.set(key, {cx,cy,cz,k:key,d,c,mesh:null});
   }
   for (const ch of old.values()) dropMesh(L, ch);
-  for (const k of [...dirty.keys()]) if (k.startsWith(L.id+'|')) dirty.delete(k);
+  undirty(L);
   L.chunks = out; L.vs = nv;
   for (const ch of [...out.values()]) markAround(L, ch.cx-1,ch.cy-1,ch.cz-1, ch.cx+1,ch.cy+1,ch.cz+1);
 }
@@ -9244,7 +9222,6 @@ function songBuf(i, quiet){
   })();
   songBufs.set(i, p); return p;
 }
-const musicOf = sc => (sc ? sc.music : show.music) || {song:-1, speed:1, vol:0.5};
 let musicSrc = null;
 // speed that keeps the pitch: stretch the song in time (WSOLA) and play it at normal rate
 const songStretch = new Map();
@@ -9846,13 +9823,13 @@ function drawEditor(X, Y, W, big){
     rr(TX, y, TW, ah-4, 6, '#0d1029');
     g.save(); g.beginPath(); g.rect(TX, y, TW, ah); g.clip(); g.globalAlpha = m.mute ? 0.25 : 0.4 + 0.3*Math.min(1, m.vol);
     for (const [t0,t1,a,sid,cs0,csp] of ln.blocks){ const a0 = tx(t0), a1 = tx(t1); if (a1 < TX || a0 > TX+TW) continue; rr(a0+1, y+3, Math.max(3, a1-a0-2), ah-10, 5, ln.col);
+      if (a && ln.key !== 'music' && (a.vol ?? 1) === 0){ const ga = g.globalAlpha; g.globalAlpha = 1; rr(a0+1, y+3, Math.max(3, a1-a0-2), ah-10, 5, '#000', '#ff3b30'); if (a1 - a0 > 50) txt('🔇 muted', (a0+a1)/2, y+(ah-4)/2+1, 11, '#ff6b60', 'center', 800); g.globalAlpha = ga; continue; }   // a muted piece: a black clip
       const P = a && wavePeaks(a, ln.key==='music'); if (!P) continue;   // the waveform
       g.globalAlpha = 1; g.fillStyle = 'rgba(17,17,17,0.55)'; const mid = y + (ah-4)/2, hh = (ah-12)/2, x0 = Math.max(TX, a0+2), x1 = Math.min(TX+TW, a1-2);
       for (let x = x0; x < x1; x += 2){ let ct = cs0 + (tOf(x) - t0)*csp; if (ln.key==='music') ct = ((ct % P.dur) + P.dur) % P.dur; const i = Math.floor(ct*WAVE_RATE);
         const v = i >= 0 && i < P.pk.length ? P.pk[i]/P.max : 0; if (v > 0.02){ const h = Math.max(1, v*hh); g.fillRect(x, mid-h, 2, h*2); } }
       if (a.mute && ln.key !== 'music'){ g.globalAlpha = 0.75; g.fillStyle = a.bleep ? '#ffd400' : '#ff3b30';   // muted words: red (bleeped: yellow) on the waveform
         for (const mm of a.mute){ if (mm[2] !== 'u') continue; const f0 = t0 + (mm[0] - (a.at||0) - (cs0||0))/(csp||1), f1 = t0 + (mm[1] - (a.at||0) - (cs0||0))/(csp||1), x0m = Math.max(a0+1, tx(f0)), x1m = Math.min(a1-1, tx(f1)); if (x1m > x0m) g.fillRect(x0m, y+3, x1m - x0m, ah-10); } }
-      if ((a.vol ?? 1) === 0 && ln.key !== 'music'){ g.globalAlpha = 0.6; g.fillStyle = '#111'; g.fillRect(a0+1, y+3, Math.max(3, a1-a0-2), ah-10); }
       g.globalAlpha = m.mute ? 0.25 : 0.4 + 0.3*Math.min(1, m.vol); }
     g.globalAlpha = 1; g.restore();
     if (!big) hit(TX, y, TW, ah-4, scrub, scrub);
@@ -9965,7 +9942,7 @@ function setEditorTall(n){
 function placeEditor(){
   if (!renderer.xr.isPresenting) return;
   const s = rig.scale.x, head = V(); camera.getWorldPosition(head);
-  const fwd = V(); camera.getWorldDirection(fwd); fwd.y = 0; if (fwd.lengthSq()<1e-6) fwd.set(0,0,-1); fwd.normalize();
+  const fwd = flatFwd();
   scene.attach(editorWin.mesh);
   editorWin.mesh.position.copy(head).addScaledVector(fwd, 0.7*s); editorWin.mesh.position.y = head.y - 0.45*s;
   editorWin.mesh.lookAt(head); editorWin.mesh.scale.setScalar(s);
@@ -10027,11 +10004,13 @@ function drawSoundPanel(X, y, W){
     button(...P.sp, '✂ Split at the playhead', false, ()=>splitVoiceHere(a, ea.sid), '#ff9500');
     const pt = ea.part && (ea.part[1] - ea.part[0]) < (a.dur || 0) - 0.08 ? ea.part : null;   // you tapped the stretch between two cuts: mute only that
     const ptOff = pt && (a.mute || []).some(m => m[2] === 'u' && m[0] <= pt[0] + 0.03 && m[1] >= pt[1] - 0.03);
-    if (pt) button(...P.mu, ptOff ? '🔇 Part muted · tap to hear' : '🔈 Mute between cuts', ptOff, ()=>{ const b = snapShow();
-      if (ptOff) replaceClip(a, {mute:(a.mute || []).filter(m => !(m[2] === 'u' && m[0] <= pt[0] + 0.03 && m[1] >= pt[1] - 0.03))});
-      else replaceClip(a, {mute:[...(a.mute || []), [pt[0], pt[1], 'u']]});
-      pushUndo({type:'show', snap:b}); sceneDirty = true; if (play) play.clipId = null; toast(ptOff ? 'That part plays again' : 'Muted just the part between those cuts (the rest of the line still plays)'); requestUI(); }, '#ff3b30');
-    else button(...P.mu, off ? '🔇 Muted · tap to hear' : '🔈 Mute this piece', off, ()=>{ const b = snapShow(); if (off){ a.vol = a._vol || 1; } else { a._vol = a.vol ?? 1; a.vol = 0; } pushUndo({type:'show', snap:b}); sceneDirty = true; if (play) play.clipId = null; requestUI(); }, '#ff3b30'); }
+    if (pt && !off) button(...P.mu, ptOff ? '🔇 Part muted · tap to hear' : '🔈 Mute between cuts', ptOff, ()=>{ const b = snapShow();
+      if (ptOff){ replaceClip(a, {mute:(a.mute || []).filter(m => !(m[2] === 'u' && m[0] <= pt[0] + 0.03 && m[1] >= pt[1] - 0.03))}); toast('That part plays again'); }   // an old-style part mute
+      else {   // cut the line at those cuts and turn that piece off: it shows as a black clip, tap it to bring it back
+        const ps = splitVoiceAt(a, ea.sid, [pt[0], pt[1]]) || [a], mid = ps.find(q => Math.abs((q.k0 ?? q.at ?? 0) - pt[0]) < 0.1) || ps[0];
+        mid._vol = mid.vol ?? 1; mid.vol = 0; state.edAud = {...ea, a:mid, part:null}; toast('That piece is muted (black). Tap it to bring it back'); }
+      pushUndo({type:'show', snap:b}); sceneDirty = true; if (play) play.clipId = null; audioStop(); requestUI(); }, '#ff3b30');
+    else button(...P.mu, off ? '🔇 Muted · tap to hear' : '🔈 Mute this piece', off, ()=>{ const b = snapShow(); if (off){ a.vol = a._vol || 1; } else { a._vol = a.vol ?? 1; a.vol = 0; } pushUndo({type:'show', snap:b}); sceneDirty = true; if (play) play.clipId = null; audioStop(); requestUI(); }, '#ff3b30'); }
   { // only the piece you kept shows (a split or trimmed line used to show its whole recording, so drags landed in the wrong spot)
     const at0 = a.at || 0, full = Math.max(0.01, a.dur || 0), d0 = Math.max(at0, a.k0 ?? at0), d1 = Math.min(at0 + full, a.k1 ?? at0 + full);
     const [wx, wy, ww, wh] = P.wv, dur = Math.max(0.01, d1 - d0), tx2 = t => wx + (t - d0)/dur*ww, tOf2 = px => d0 + clamp((px - wx)/ww, 0, 1)*dur;
@@ -10065,25 +10044,6 @@ function drawFxNarrow(X, y, W, f, onChange){
   return y + 48 + Math.ceil(knobs.length/2)*58;
 }
 
-function drawAudEdit(X, W){
-  const ea = state.edAud, a = ea.a, back = () => { state.edAud = null; audioStop(); requestUI(); };
-  txt('Edit · '+(ea.key==='music' ? 'music' : 'voice'), X, 100, 26);
-  if (ea.key==='music'){ const keep = show.music; show.music = a; drawMusicRow(X, 130, W); show.music = keep; }
-  else {
-    txt(ea.name+(a.name ? ' · '+a.name : ''), X, 132, 16, '#ffd400','left',800);
-    const wy = whoRow(X, 146, W, a);
-    if (ea.key==='vx') button(X, wy, W, 38, '🎭 Give all "other sounds" to their characters', false, ()=>sortVoices(), '#5e2bff');
-    const oy = wy + (ea.key==='vx' ? 44 : 0);
-    slider(X, oy, W, 'Volume', a.vol ?? 1, 0, 2, v=>{ a.vol = +v.toFixed(2); sceneDirty = true; }, '#34c759', Math.round((a.vol??1)*100)+'%');
-    const yb = drawFxRack(X, oy+58, W, fxOf(a), ()=>a.pitch||0, v=>{ a.pitch = v; }, ()=>{ sceneDirty = true; });
-    const hw = (W-8)/2;
-    button(X, yb+6, hw, 40, '▶ Hear it', false, ()=>{ activateScene(ea.sid); audioPlayFrom(a.at||0, 1, a); }, '#34c759');
-    if (a.cid != null) button(X+hw+8, yb+6, hw, 40, 'Same for all its lines', false, ()=>{ let n = 0; const f = JSON.stringify(fxOf(a));
-      for (const sc of scenes) for (const b of (sc.id===curScene ? show.audio : sc.audio)||[]) if (b !== a && b.cid === a.cid){ b.fxp = JSON.parse(f); b.pitch = a.pitch||0; n++; }
-      const ch = charById(a.cid); if (ch){ ch.voiceFxp = JSON.parse(f); ch.voicePitch = a.pitch||0; } sceneDirty = true; toast(n ? 'Copied to '+n+' more line'+(n>1?'s':'')+' and its voice' : 'Set as its voice'); }, '#ff2d95');
-  }
-  button(X, UIH-56, W, 42, '◀ Back to the edit', false, back, '#5e2bff');
-}
 function drawEditorWin(){
   const win = editorWin, W = win.cw; g = win.ctx; hits = [];
   if (PHONE) g.setTransform(2,0,0,2,0,0); else g.setTransform(1,0,0,1,0,0);
