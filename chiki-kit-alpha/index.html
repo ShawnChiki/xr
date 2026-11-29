@@ -1775,7 +1775,7 @@ function skHilite(h) {   // what the grip would take: a yellow corner, line or f
   if (h.vert != null && h.edge == null && !h.face) { const q = SKX[h.vert]; if (q) { skHi.position.set(...q); skHi.scale.setScalar(0.011 / ws); skHi.visible = true; } }
   else if (h.edge != null) { const e = scn.sk.e.find((x) => x.id === h.edge); if (e && SKX[e.a] && SKX[e.b]) { const m = rodMesh(SKX[e.a], SKX[e.b], 0.006 / ws, skHi.material); skHiE.position.copy(m.position); skHiE.quaternion.copy(m.quaternion); skHiE.scale.copy(m.scale); skHiE.visible = true; } }
 }
-function skFrame(H) { return { p: TIP_LOCAL.clone().applyMatrix4(H.obj.matrixWorld), q: H.obj.getWorldQuaternion(new THREE.Quaternion()) }; }
+function skFrame(H) { if (H && H.p) return H; return { p: TIP_LOCAL.clone().applyMatrix4(H.obj.matrixWorld), q: H.obj.getWorldQuaternion(new THREE.Quaternion()) }; }
 function skGrabStart(H, h) {
   let kind, ids, key = null, island = false;
   if (h.face) { const f = SKF && SKF.faces.find((x) => x.key === h.face); if (!f) return null; kind = 'face'; key = f.key; ids = (f.all || f.ids).slice(); island = SKF.faces.some((g) => (g.holes || []).some((Hh) => EW.faceKey(Hh) === f.key)); }
@@ -1785,7 +1785,7 @@ function skGrabStart(H, h) {
   const d = { type: 'skgrab', kind, ids, key, island, F: SKF, f0: skFrame(H), P0: {}, before: JSON.stringify(scn.sk), X0: JSON.stringify(SKX) };
   for (const id of ids) d.P0[id] = world.localToWorld(new THREE.Vector3(...SKX[id]));
   if (kind === 'face') skFaceFrame(d, ids.filter((id) => (SKF.faces.find((x) => x.key === key).ids).includes(id)));
-  toast(kind === 'face' ? (island ? 'Push or pull: it comes out as a block' : 'Holding a face. Trigger: pull it out as a block') : kind === 'edge' ? 'Holding a line' : 'Holding a corner. Drop it on another corner to join them');
+  if (inXR) toast(kind === 'face' ? (island ? 'Push or pull: it comes out as a block' : 'Holding a face. Trigger: pull it out as a block') : kind === 'edge' ? 'Holding a line' : 'Holding a corner. Drop it on another corner to join them');
   return d;
 }
 function skFaceFrame(d, rim) { const P = rim.map((id) => SKX[id]), n = v3.norm(newell(P)), c = P.reduce((a, q) => [a[0] + q[0] / P.length, a[1] + q[1] / P.length, a[2] + q[2] / P.length], [0, 0, 0]);
@@ -1988,6 +1988,7 @@ glCanvas.addEventListener('pointerdown', (e) => {
   const canOrbit = isView(rec.type), orbitBtn = e.button === 2, panBtn = e.button === 1 || (e.button === 0 && e.shiftKey && !(planes() && S.tool === 'place' && draw.a));   // (Shift while drawing locks the line upright)
   gest = { rec, mode: orbitBtn ? 'orbit' : panBtn ? 'pan' : 'maybe', x0: e.clientX, y0: e.clientY, lx: e.clientX, ly: e.clientY };
   if (!canOrbit && gest.mode !== 'maybe') gest.mode = 'none';
+  if (e.button === 2 && draw.a) gest.letGo = true;   // a right-click (not a drag) while drawing stops the line
   if (gest.mode !== 'maybe') return;
   if (rec.type === 'build') { gest.paperPick = true; return; }   // the build view: drag orbits, a tap picks a face
   if (e.button === 2 && draw.a) { skCancel(); gest.mode = 'none'; return; }
@@ -1995,7 +1996,7 @@ glCanvas.addEventListener('pointerdown', (e) => {
   if (xs.dropper) { pickColourAt(e, rec); gest.mode = 'none'; return; }
   if (planes()) {   // the sketch: tap to draw / select / paint / erase; drag orbits (paint and erase brush across faces); a drag that starts on a face moves its body
     gest.sk = true;
-    if ((S.tool === 'place' || S.tool === 'move') && !draw.a) { const h = skScreenPick(e, rec); if (h && h.face) { if (S.tool === 'move') gest.pushFace = h; else gest.grabBody = h; } }
+    if ((S.tool === 'place' || S.tool === 'move') && !draw.a) { const h = skScreenPick(e, rec); if (h && S.tool === 'place' && (h.vert != null || h.edge != null || h.face)) gest.skGrab = h; else if (h && h.face && S.tool === 'move') gest.pushFace = h; }
     if ((S.tool === 'paint' || S.tool === 'erase') && skScreenPick(e, rec)) { beginEdit(); gest.mode = 'brush'; gest.did = false; skBrush(e, rec); }
     return;
   }
@@ -2041,6 +2042,21 @@ function startObjDrag(p) {   // drag the shape across a level plane through wher
   beginEdit(); const lp = world.worldToLocal(p.point.clone());
   Object.assign(gest, { mode: 'drag', o: p.obj, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(tA.set(0, 1, 0).applyQuaternion(world.quaternion).clone(), p.point.clone()), off: new THREE.Vector3().fromArray(p.obj.p).sub(lp) });
 }
+// Draw tool on screens: drag a corner, a line or a face to move it (the same moves as grabbing in the headset).
+// Corners and lines slide across the screen (Shift: straight up or down); a face slides along its own direction, in or out.
+function skScreenGrab(h, e) {
+  const gp = new THREE.Vector3(...(h.vert != null && h.edge == null && !h.face ? SKX[h.vert] : h.at || h.point || SKX[h.vert])).applyMatrix4(world.matrixWorld);
+  const d = skGrabStart({ p: gp.clone(), q: new THREE.Quaternion() }, h); if (!d) return;
+  const cam = recCam(gest.rec); d.gp = gp; d.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(cam.getWorldDirection(new THREE.Vector3()), gp);
+  gest.d = d; gest.mode = 'skgrab';   // (Delete while dragging takes it away)
+}
+function skScreenFrame(d, e) {
+  const rc = screenRay(e, gest.rec), q = new THREE.Quaternion(); if (!rc) return { p: d.gp.clone(), q };
+  const R = rc.ray, along = (u) => d.gp.clone().addScaledVector(u, closestOnLine(d.gp, u, R.origin, R.direction.clone().normalize()));
+  if (d.kind === 'face' && d.n0) return { p: along(d.n0), q };
+  if (e.shiftKey) return { p: along(new THREE.Vector3(0, 1, 0)), q };
+  const p = new THREE.Vector3(); return { p: R.intersectPlane(d.plane, p) ? p : d.gp.clone(), q };
+}
 function startBodyDrag(h, e) {   // drag a sketched body the same way
   setSel({ kind: 'body', verts: bodyOf(h.vert) }); const base = selBase(); if (!base) return;
   const rc = screenRay(e, gest.rec), wp = new THREE.Vector3(); if (h.point) wp.fromArray(h.point).applyMatrix4(world.matrixWorld); else if (!rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), wp)) return;
@@ -2070,12 +2086,14 @@ glCanvas.addEventListener('pointermove', (e) => {
     else if (gest.pushFace) { gest.push = facePushStart(gest.pushFace.loop); if (gest.push) { gest.push.t0 = pushDist(e, gest.rec, gest.push.at, gest.push.n); gest.mode = 'push'; } }
     else if (gest.grabObj) { startObjDrag(gest.grabObj); gest.pick = null; }
     else if (gest.grabBody) startBodyDrag(gest.grabBody, e);
+    else if (gest.skGrab) skScreenGrab(gest.skGrab, e);
     if (gest.mode === 'maybe') gest.mode = isView(gest.rec.type) ? 'orbit' : 'none';
   }
   if (gest.mode === 'orbit') { v.orbit.theta -= dx * 0.008; v.orbit.phi -= dy * 0.008; applyOrbit(v); }
   else if (gest.mode === 'pan') panBy(v, dx, dy, h);
   else if (gest.mode === 'drag') { const rc = screenRay(e, gest.rec), p = new THREE.Vector3(); if (rc && rc.ray.intersectPlane(gest.plane, p)) { const lp = world.worldToLocal(p).add(gest.off); gest.o.p = lp.toArray().map(r4); syncMeshes(); liveSync(); } }
   else if (gest.mode === 'push') { const t = pushDist(e, gest.rec, gest.push.at, gest.push.n) - gest.push.t0; gest.push.face ? facePushApply(gest.push, t, false) : pushApply(gest.push, t, false); }
+  else if (gest.mode === 'skgrab') skGrabMove(skScreenFrame(gest.d, e), gest.d);
   else if (gest.mode === 'bodydrag') { const rc = screenRay(e, gest.rec), p = new THREE.Vector3(); if (rc && rc.ray.intersectPlane(gest.plane, p)) { const d = world.worldToLocal(p).sub(gest.start); applySel(new THREE.Matrix4().makeTranslation(d.x, d.y, d.z), gest.base, false); } }
   else if (gest.mode === 'brush') gest.seam ? (seamMark(seamPick(e, gest.rec)) && (gest.did = true)) : gest.sk ? skBrush(e, gest.rec) : brushAt(pickAt(e, gest.rec));
 });
@@ -2090,6 +2108,8 @@ function endPtr(e) {
   } else if (gest.mode === 'maybe' && S.tool === 'move' && !gest.sk) setSel(null);
   if (gest.mode === 'maybe' && gest.pick && S.tool === 'place') placeAt(world.worldToLocal(gest.pick.point.clone()), world.scale.x, gest.pick.normal.applyQuaternion(world.quaternion.clone().invert()));
   if (gest.mode === 'drag') changed();
+  if (gest.mode === 'skgrab') skGrabEnd(gest.d);
+  if (gest.letGo && Math.hypot(e.clientX - gest.x0, e.clientY - gest.y0) < 8) skCancel();
   if (gest.mode === 'push') { const t = pushDist(e, gest.rec, gest.push.at, gest.push.n) - gest.push.t0; gest.push.face ? facePushApply(gest.push, t, true) : pushApply(gest.push, t, true); }
   if (gest.mode === 'bodydrag') { const rc = screenRay(e, gest.rec), p = new THREE.Vector3(); if (rc && rc.ray.intersectPlane(gest.plane, p)) { const d = world.worldToLocal(p).sub(gest.start); applySel(new THREE.Matrix4().makeTranslation(d.x, d.y, d.z), gest.base, true); } else changed(); }
   if (gest.mode === 'brush' && !gest.did) hist.u.pop();
@@ -3678,7 +3698,7 @@ function runKey(id) {
   else if (id === 'axes') { set('gumSpace', S.gumSpace === 'world' ? 'local' : 'world'); toast('Gumball: ' + S.gumSpace + ' axes'); }
   else if (id === 'lockUp' || id === 'lockX' || id === 'lockZ') { const a = { lockUp: 'y', lockX: 'x', lockZ: 'z' }[id]; draw.axis = draw.axis === a ? null : a; toast(draw.axis ? 'Locked ' + { y: 'upright', x: 'left-right', z: 'front-back' }[a] : 'Unlocked'); }
   else if (id === 'cancel') { if (draw.a) skCancel(); else setSel(null); }
-  else if (id === 'delete') { if (!skDeleteHeld()) deleteSel(); }
+  else if (id === 'delete') { if (gest && gest.mode === 'skgrab') { xs.trigSk = gest.d; gest = null; skDeleteHeld(); } else if (!skDeleteHeld()) deleteSel(); }
   else if (id === 'fill') { const v = [...recs.values()].find((r) => r.type === 'view3d'); maxArea = maxArea ? null : v ? v.id : null; applyLayout(); }
   else if (id === 'method') { if (!S.experimental) toast('Solids is experimental: turn it on under App › Experimental'); else set('method', planes() ? 'solids' : 'planes'); }
   else return false;
