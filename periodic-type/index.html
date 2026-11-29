@@ -33,7 +33,7 @@
   .btn.go{background:var(--pink);color:#fff}
   .btn.warn{background:#fff}
   .btn.warn.armed{background:var(--red);color:#fff}
-  .tools{display:grid;grid-template-columns:repeat(4,1fr);gap:7px}
+  .tools{display:grid;grid-template-columns:repeat(5,1fr);gap:6px}
   button{touch-action:manipulation}
   #readyBtn{position:absolute;left:50%;bottom:22px;transform:translateX(-50%);display:none;font-size:18px;padding:12px 22px;z-index:6}
   #readyBtn.on{display:inline-flex}
@@ -43,8 +43,8 @@
   #viewBtns .btn{padding:8px 11px;font-size:13px}
   .phone-only{display:none}
 
-  .tools .btn{flex-direction:column;padding:10px 4px 8px;font-size:13px}
-  .tools .btn canvas{width:38px;height:38px}
+  .tools .btn{flex-direction:column;padding:9px 2px 7px;font-size:12px;gap:4px}
+  .tools .btn canvas{width:34px;height:34px}
   .tools .btn.on{background:var(--c)}
   .seg{display:flex;flex-wrap:wrap;gap:6px}
   .seg .btn{padding:7px 10px;font-size:13px;box-shadow:2px 2px 0 var(--ink)}
@@ -176,7 +176,8 @@
         <div><b>Wheel</b>zoom · <b style="min-width:0">Middle-drag</b> slide</div>
         <div><b>Space</b>next empty letter (Ready, in a rush)</div>
         <div><b>◀ ▶ keys</b>previous / next letter</div>
-        <div><b>1 2 3 4</b>Add · Carve · Smooth · Draw</div>
+        <div><b>1 2 3 4 5</b>Add · Carve · Smooth · Draw · Hull</div>
+        <div><b>Hull</b>each stroke is one sharp-edged solid; Carve removes a hull it touches</div>
         <div><b>Ctrl+Z / Y</b>undo / redo</div>
       </div>
       <div class="help phone-only">
@@ -269,6 +270,7 @@
 import * as THREE from 'three';
 import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
 import { XRControllerModelFactory } from 'three/addons/webxr/XRControllerModelFactory.js';
+import { ConvexGeometry } from 'three/addons/geometries/ConvexGeometry.js';
 
 const V3 = THREE.Vector3, DEG = Math.PI / 180;
 const clamp = (v, a, b) => v < a ? a : v > b ? b : v;
@@ -311,7 +313,7 @@ function recordCur() {
   saveLib(); if (typeof refreshFontList === 'function') refreshFontListSoon();
 }
 
-const TOOLS = [['add', 'Add', '#ffd400'], ['carve', 'Carve', '#ff3e8a'], ['smooth', 'Smooth', '#00c2b3'], ['guide', 'Draw', '#33b5ff']];
+const TOOLS = [['add', 'Add', '#ffd400'], ['carve', 'Carve', '#ff3e8a'], ['smooth', 'Smooth', '#00c2b3'], ['hull', 'Hull', '#a77bff'], ['guide', 'Draw', '#33b5ff']];
 const toolName = (t) => TOOLS.find(x => x[0] === t)[1];
 const toolCol = (t) => TOOLS.find(x => x[0] === t)[2];
 const SHAPES = [['ball', 'Ball'], ['cube', 'Cube'], ['slab', 'Tile'], ['disc', 'Coin'], ['diamond', 'Gem'], ['star', 'Star']];
@@ -445,13 +447,85 @@ function applyBrush(f, px, py, pz, rv, tool, shape, flip) {
   }
 }
 function stamp(p, r, tool) {
+  if (tool === 'hull') { if (live) hullStamp(p, r); return; }
+  if (tool === 'carve' && hasHulls(S.cur)) carveHulls(p, r);
   const s = NM1, px = (p.x + 0.5) * s, py = (p.y + 0.5) * s, pz = (p.z + 0.5) * s, rv = Math.max(0.9, r * s);
   applyBrush(field, px, py, pz, rv, tool, S.shape, false);
   if (S.mirror && Math.abs(px - s / 2) > 0.3) applyBrush(field, s - px, py, pz, rv, tool, S.shape, true);
   meshDirty = true; edited();
 }
+// ═══ hull solids: each Hull stroke becomes one sharp-edged convex solid, kept as its corner points
+const hulls = {};                               // ch -> [Float32Array xyz, ...] in the letter's space
+let hullsDirty = false, live = null, liveDirty = false, lastLive = 0;
+const curHulls = () => hulls[S.cur] || (hulls[S.cur] = []);
+const hasHulls = (ch) => !!(hulls[ch] && hulls[ch].length);
+function hasContent(ch) { return ch === S.cur ? (hasClay(field) || hasHulls(ch)) : !!(store[ch] || hasHulls(ch)); }
+const shapePtCache = {};
+function shapePts(k) {                          // the brush shape as corner points, radius 1, flat shapes face z
+  if (shapePtCache[k]) return shapePtCache[k];
+  const P = [];
+  if (k === 'cube') { for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) P.push([x * 0.8, y * 0.8, z * 0.8]); }
+  else if (k === 'slab') { for (const x of [-1, 1]) for (const y of [-1, 1]) for (const z of [-1, 1]) P.push([x, y, z * 0.22]); }
+  else if (k === 'disc') { for (let i = 0; i < 16; i++) { const a = i / 16 * Math.PI * 2; for (const z of [-0.22, 0.22]) P.push([Math.cos(a), Math.sin(a), z]); } }
+  else if (k === 'diamond') { for (const v of [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]]) P.push(v.map(c => c * 1.25)); }
+  else if (k === 'star') { for (let i = 0; i < 10; i++) { const a = Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 0.46 : 1.1; for (const z of [-0.3, 0.3]) P.push([Math.cos(a) * r, Math.sin(a) * r, z]); } }
+  else { const g = new THREE.IcosahedronGeometry(1, 1), a = g.attributes.position, seen = new Set(); for (let i = 0; i < a.count; i++) { const key = a.getX(i).toFixed(3) + a.getY(i).toFixed(3) + a.getZ(i).toFixed(3); if (!seen.has(key)) { seen.add(key); P.push([a.getX(i), a.getY(i), a.getZ(i)]); } } g.dispose(); }
+  return shapePtCache[k] = P;
+}
+function hullGeo(pts) {
+  if (!pts || pts.length < 12) return null;
+  const v = []; for (let i = 0; i < pts.length; i += 3) v.push(new V3(pts[i], pts[i + 1], pts[i + 2]));
+  try { const g = new ConvexGeometry(v); if (!g.attributes.position || g.attributes.position.count < 12) return null; g.computeBoundingBox(); g.computeBoundingSphere(); return g; } catch (e) { return null; }
+}
+function hullCorners(g) {                       // keep only the solid's own corners when it's stored
+  const a = g.attributes.position, seen = new Set(), out = [];
+  for (let i = 0; i < a.count; i++) { const x = a.getX(i), y = a.getY(i), z = a.getZ(i), k = x.toFixed(4) + ',' + y.toFixed(4) + ',' + z.toFixed(4); if (!seen.has(k)) { seen.add(k); out.push(x, y, z); } }
+  return new Float32Array(out);
+}
+function hullPlanes(g) {                        // outward face planes, for "is the carve brush touching this hull?"
+  if (g.userData.planes) return g.userData.planes;
+  const a = g.attributes.position, P = [], A = new V3(), B = new V3(), C = new V3();
+  for (let i = 0; i < a.count; i += 3) { A.fromBufferAttribute(a, i); B.fromBufferAttribute(a, i + 1); C.fromBufferAttribute(a, i + 2); const n = B.clone().sub(A).cross(C.clone().sub(A)).normalize(); P.push([n.x, n.y, n.z, -n.dot(A)]); }
+  return g.userData.planes = P;
+}
+const touchesHull = (g, p, r) => { for (const [a, b, c, d] of hullPlanes(g)) if (a * p.x + b * p.y + c * p.z + d > r * 0.6) return false; return true; };
+let hullGroup = null, liveMeshes = null;        // made once the scene exists
+function rebuildHullMeshes() {
+  if (!hullGroup) return;
+  for (const m of [...hullGroup.children]) { m.geometry.dispose(); hullGroup.remove(m); }
+  for (const pts of curHulls()) { const g = hullGeo(pts); if (!g) continue; const m = new THREE.Mesh(g, clayMat); m.frustumCulled = false; m.userData.pts = pts; m.castShadow = true; hullGroup.add(m); }
+  flatDirty = true;
+}
+function hullStamp(p, r) {
+  const t = new V3();
+  for (const u of shapePts(S.shape)) {
+    t.set(u[0], u[1], u[2]).multiplyScalar(Math.max(r, 0.9 / NM1)).applyQuaternion(brushQ).add(p);
+    t.x = clamp(t.x, -0.5, 0.5); t.y = clamp(t.y, -0.5, 0.5); t.z = clamp(t.z, -0.5, 0.5);
+    live.a.push(t.x, t.y, t.z); if (S.mirror && Math.abs(p.x) > 0.01) live.b.push(-t.x, t.y, t.z);
+  }
+  liveDirty = true; edited();
+}
+function carveHulls(p, r) {
+  const q = [p]; if (S.mirror) q.push(new V3(-p.x, p.y, p.z));
+  const gone = hullGroup ? hullGroup.children.filter(m => q.some(c => touchesHull(m.geometry, c, r))) : [];
+  if (!gone.length) return;
+  hulls[S.cur] = curHulls().filter(pts => !gone.some(m => m.userData.pts === pts));
+  hullsDirty = true; rebuildHullMeshes(); edited();
+}
+function updateLive() {
+  liveDirty = false;
+  [live ? live.a : null, live ? live.b : null].forEach((arr, i) => {
+    const m = liveMeshes[i], g = arr && arr.length >= 12 ? hullGeo(arr) : null;
+    if (m.geometry) m.geometry.dispose(); m.geometry = g || new THREE.BufferGeometry(); m.visible = !!g;
+  });
+}
+function finishHull() {
+  if (!live) return;
+  for (const arr of [live.a, live.b]) { const g = hullGeo(arr); if (g) { curHulls().push(hullCorners(g)); g.dispose(); } }
+  live = null; liveMeshes.forEach(m => { m.visible = false; }); hullsDirty = true; rebuildHullMeshes(); edited();
+}
 const stroke = { on: false, last: null, t: 0 };
-function strokeStart() { pushUndo(); stroke.on = true; stroke.last = null; }
+function strokeStart() { pushUndo(); stroke.on = true; stroke.last = null; if (S.tool === 'hull') live = { a: [], b: [] }; }
 function strokeTo(p, r) {
   if (S.tool === 'guide') {
     const w = r * 1.4;
@@ -468,7 +542,7 @@ function strokeTo(p, r) {
   for (let i = 1; i <= n; i++) { q.lerpVectors(stroke.last, p, i / n); stamp(q, r, S.tool); }
   stroke.last.copy(p); stroke.t = performance.now();
 }
-function strokeEnd() { if (!stroke.on) return; stroke.on = false; stroke.last = null; scheduleSave(); }
+function strokeEnd() { if (!stroke.on) return; stroke.on = false; stroke.last = null; if (live) finishHull(); scheduleSave(); }
 
 // a puffy balloon version of the letter, as a starting lump to sculpt into
 function fitText(g, ch, C) {
@@ -534,8 +608,8 @@ function ghostSoon() { if (!ghostRaf) ghostRaf = requestAnimationFrame(() => { g
 
 // undo / redo for the letter being sculpted (the clay and its drawing together)
 let undoS = [], redoS = [];
-const snap = () => ({ f: toQ(field), g: guideAlpha(S.cur) });
-function restore(u) { fromQ(u.f, field); guideFromAlpha(S.cur, u.g); guideDirty = true; meshDirty = true; edited(); scheduleSave(); drawGhost(); }
+const snap = () => ({ f: toQ(field), g: guideAlpha(S.cur), h: curHulls().slice() });
+function restore(u) { fromQ(u.f, field); guideFromAlpha(S.cur, u.g); hulls[S.cur] = (u.h || []).slice(); hullsDirty = true; rebuildHullMeshes(); guideDirty = true; meshDirty = true; edited(); scheduleSave(); drawGhost(); }
 function pushUndo() { undoS.push(snap()); if (undoS.length > 24) undoS.shift(); redoS = []; }
 function undo(quiet) { if (!undoS.length) return quiet || toast('Nothing to undo'); redoS.push(snap()); restore(undoS.pop()); }
 function redo() { if (!redoS.length) return toast('Nothing to redo'); undoS.push(snap()); restore(redoS.pop()); }
@@ -586,6 +660,8 @@ const env = new THREE.Group(); scene.add(env);
 const anchor = new THREE.Group(); scene.add(anchor);           // the letter's frame; grab and scale this in VR
 const clayMat = new THREE.MeshStandardMaterial({ color: 0xff3e8a, roughness: 0.55, metalness: 0, side: THREE.DoubleSide });
 const glyphMesh = new THREE.Mesh(new THREE.BufferGeometry(), clayMat); glyphMesh.frustumCulled = false; anchor.add(glyphMesh);
+hullGroup = new THREE.Group(); anchor.add(hullGroup);
+liveMeshes = [0, 1].map(() => { const m = new THREE.Mesh(new THREE.BufferGeometry(), clayMat); m.frustumCulled = false; m.visible = false; anchor.add(m); return m; });
 // frame + guide lines (baseline, lowercase height, capital height) around the cube
 const frameLines = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.35 }));
 anchor.add(frameLines);
@@ -659,11 +735,14 @@ const orthoCam = new THREE.OrthographicCamera(-0.5, 0.5, 0.5, -0.5, 0.01, 10), p
 let capRT = null, capBuf = null;
 const SS = 2, tmpCol = new THREE.Color();
 
-function capture(geo, L) {
+const capHulls = [];
+function capture(geo, L, hullGeos = []) {
   const R = L.res, W = R * SS;
   if (!capRT || capRT.width !== W) { if (capRT) capRT.dispose(); capRT = new THREE.WebGLRenderTarget(W, W); capBuf = new Uint8Array(W * W * 4); }
   capMesh.geometry = geo;
   capMesh.material = L.tone === 'light' ? capMats.light : L.tone === 'depth' ? capMats.depth : capMats.flat;
+  while (capHulls.length < hullGeos.length) { const m = new THREE.Mesh(undefined, capMats.light); m.castShadow = m.receiveShadow = true; m.frustumCulled = false; capScene.add(m); capHulls.push(m); }
+  capHulls.forEach((m, i) => { m.visible = i < hullGeos.length; if (m.visible) { m.geometry = hullGeos[i]; m.material = capMesh.material; } });
   capMats.light.shininess = 2 + L.gloss * L.gloss * 400;
   capMats.light.specular.setScalar(L.shine * 1.6);
   capAmb.intensity = Math.PI * L.ambient; capSun.intensity = Math.PI * (1 - L.ambient * 0.6);
@@ -680,7 +759,8 @@ function capture(geo, L) {
   cam.near = Math.max(0.002, dist - 1); cam.far = dist + 1; cam.updateProjectionMatrix();
   if (L.tone === 'depth') {           // spread the depth range over this sculpture, nearest = most ink
     if (!geo.boundingBox) geo.computeBoundingBox();
-    const bb = geo.boundingBox, cp = cam.position, fw = cam.getWorldDirection(new V3()); let lo = 1e9, hi = -1e9;
+    const bb = geo.boundingBox.clone(); for (const hg of hullGeos) { if (!hg.boundingBox) hg.computeBoundingBox(); bb.union(hg.boundingBox); }
+    const cp = cam.position, fw = cam.getWorldDirection(new V3()); let lo = 1e9, hi = -1e9;
     for (let c = 0; c < 8; c++) { const p = new V3(c & 1 ? bb.max.x : bb.min.x, c & 2 ? bb.max.y : bb.min.y, c & 4 ? bb.max.z : bb.min.z); const d = p.sub(cp).dot(fw); lo = Math.min(lo, d); hi = Math.max(hi, d); }
     if (!(hi > lo)) { lo = dist - 0.5; hi = dist + 0.5; }
     capMats.depth.uniforms.uNear.value = lo; capMats.depth.uniforms.uFar.value = lo + (hi - lo) * 0.75;
@@ -758,13 +838,19 @@ let lookV = 1, flatDirty = true, lastFlat = 0;
 const bits = {};                       // ch -> bits object
 const geoCache = {};                   // ch -> geometry (letters not being sculpted)
 const tmpField = new Float32Array(NNN);
+const EMPTY_GEO = new THREE.BufferGeometry(), hullGeoCache = {};
+function dropCaches(ch) { if (geoCache[ch]) { geoCache[ch].dispose(); delete geoCache[ch]; } if (hullGeoCache[ch]) { hullGeoCache[ch].forEach(g => g.dispose()); delete hullGeoCache[ch]; } }
 function captureChar(ch) {
-  if (ch === S.cur) { bits[ch] = hasClay(field) ? capture(glyphMesh.geometry, S.look) : null; }
-  else if (!store[ch]) bits[ch] = null;
-  else { if (!geoCache[ch]) geoCache[ch] = meshFrom(fromQ(store[ch], tmpField)); bits[ch] = capture(geoCache[ch], S.look); }
+  if (ch === S.cur) { bits[ch] = hasContent(ch) ? capture(glyphMesh.geometry, S.look, hullGroup.children.map(m => m.geometry)) : null; }
+  else if (!hasContent(ch)) bits[ch] = null;
+  else {
+    if (!geoCache[ch]) geoCache[ch] = store[ch] ? meshFrom(fromQ(store[ch], tmpField)) : EMPTY_GEO.clone();
+    if (!hullGeoCache[ch]) hullGeoCache[ch] = (hulls[ch] || []).map(hullGeo).filter(Boolean);
+    bits[ch] = capture(geoCache[ch], S.look, hullGeoCache[ch]);
+  }
   onBitsChanged(ch);
 }
-function staleChars() { return CHARS.filter(ch => ch !== S.cur && store[ch] && (!bits[ch] || bits[ch].v !== lookV)); }
+function staleChars() { return CHARS.filter(ch => ch !== S.cur && hasContent(ch) && (!bits[ch] || bits[ch].v !== lookV)); }
 function captureAll() { if (meshDirty) remesh(); captureChar(S.cur); for (const ch of staleChars()) captureChar(ch); }
 function lookChanged() { lookV++; flatDirty = true; saveSettings(); refreshLookUI(); panelDirty = true; }
 
@@ -775,12 +861,13 @@ function scheduleSave() { saveAt = performance.now() + 1200; }
 function commitCur() {
   if (meshDirty) remesh();
   if (guideDirty) { guideDirty = false; saveGuide(S.cur); }
+  if (hullsDirty) { hullsDirty = false; if (hasHulls(S.cur)) DB.set(K('h:' + S.cur), hulls[S.cur].slice()); else { delete hulls[S.cur]; DB.del(K('h:' + S.cur)); } }
   if (!editedSince) return;
   editedSince = false;
   const ch = S.cur;
   if (hasClay(field)) { store[ch] = toQ(field); DB.set(K('g:' + ch), store[ch]); }
   else { delete store[ch]; DB.del(K('g:' + ch)); }
-  if (geoCache[ch]) { geoCache[ch].dispose(); delete geoCache[ch]; }
+  dropCaches(ch);
   captureChar(ch); recordCur();
 }
 function selectChar(ch) {
@@ -789,21 +876,21 @@ function selectChar(ch) {
   commitCur();
   S.cur = ch; saveSettings();
   if (store[ch]) fromQ(store[ch], field); else field.fill(-1);
-  if (geoCache[ch]) { geoCache[ch].dispose(); delete geoCache[ch]; }
+  dropCaches(ch);
   undoS = []; redoS = [];
-  remesh(); captureChar(ch);
+  remesh(); rebuildHullMeshes(); captureChar(ch);
   clayMat.color.set(CAT[catOf(ch)].c);
   drawGhost(); refreshPrompt(); refreshTable(); panelDirty = true; wallDirty = true; refreshLabels();
 }
 function stepChar(d) { const i = CHARS.indexOf(S.cur); selectChar(CHARS[(i + d + CHARS.length) % CHARS.length]); }
 function nextEmpty() {
   const i = CHARS.indexOf(S.cur);
-  for (let k = 1; k <= CHARS.length; k++) { const ch = CHARS[(i + k) % CHARS.length]; if (ch !== S.cur && !store[ch]) return selectChar(ch); }
+  for (let k = 1; k <= CHARS.length; k++) { const ch = CHARS[(i + k) % CHARS.length]; if (ch !== S.cur && !hasContent(ch)) return selectChar(ch); }
   toast('Every letter has a sculpture!');
 }
-function doneCount() { let n = 0; for (const ch of CHARS) if (ch === S.cur ? hasClay(field) : store[ch]) n++; return n; }
+function doneCount() { let n = 0; for (const ch of CHARS) if (hasContent(ch)) n++; return n; }
 function puffCur() { pushUndo(); puffInto(S.cur, field); meshDirty = true; edited(); scheduleSave(); toast('Puffy ' + S.cur + ': now push it around'); }
-function clearCur() { pushUndo(); field.fill(-1); meshDirty = true; edited(); scheduleSave(); }
+function clearCur() { pushUndo(); field.fill(-1); hulls[S.cur] = []; hullsDirty = true; rebuildHullMeshes(); meshDirty = true; edited(); scheduleSave(); }
 
 // ═══════════════════════════════ Beat rush: a timed game, the letter changes on the beat
 let actx = null;
@@ -819,7 +906,7 @@ const rushSecs = () => S.rush.beats * 60 / S.rush.bpm;
 function rushList() {
   const R = S.rush; let L;
   if (R.set === 'caps') L = [...ROWS[0] + ROWS[1]]; else if (R.set === 'lower') L = [...ROWS[2] + ROWS[3]]; else if (R.set === 'nums') L = [...'0123456789'];
-  else if (R.set === 'empty') L = CHARS.filter(ch => ch === S.cur ? !hasClay(field) : !store[ch]); else L = CHARS.slice();
+  else if (R.set === 'empty') L = CHARS.filter(ch => !hasContent(ch)); else L = CHARS.slice();
   if (R.order === 'shuffle') for (let i = L.length - 1; i > 0; i--) { const j = Math.floor(Math.random() * (i + 1)); [L[i], L[j]] = [L[j], L[i]]; }
   return L;
 }
@@ -1016,7 +1103,8 @@ function saveProject() {
   commitCur();
   const glyphsOut = {}; for (const ch of CHARS) if (store[ch]) glyphsOut[ch] = b64(rle(store[ch]));
   const guidesOut = {}; for (const ch of CHARS) if (guides[ch] && guideAlpha(ch)) guidesOut[ch] = guides[ch].toDataURL('image/png');
-  const j = { app: 'periodic-type', version: 1, N, look: S.look, type: S.type, rush: S.rush, glyphs: glyphsOut, guides: guidesOut };
+  const hullsOut = {}; for (const ch of CHARS) if (hasHulls(ch)) hullsOut[ch] = hulls[ch].map(a => Array.from(a, x => +x.toFixed(4)));
+  const j = { app: 'periodic-type', version: 1, N, look: S.look, type: S.type, rush: S.rush, glyphs: glyphsOut, guides: guidesOut, hulls: hullsOut };
   download(new Blob([JSON.stringify(j)], { type: 'application/json' }), (S.type.family || 'periodic-type').replace(/\s+/g, '-') + '.json');
   toast('Project saved');
 }
@@ -1031,6 +1119,7 @@ async function openProject(file) {
     if (j.rush) S.rush = { ...RUSH0, ...j.rush };
     const pairs = [];
     for (const ch in j.glyphs) if (CHARS.includes(ch)) pairs.push([id + '/g:' + ch, unrle(unb64(j.glyphs[ch]))]);
+    for (const ch in (j.hulls || {})) if (CHARS.includes(ch)) pairs.push([id + '/h:' + ch, j.hulls[ch].map(a => new Float32Array(a))]);
     for (const ch in (j.guides || {})) {
       if (!CHARS.includes(ch)) continue;
       const img = new Image(); img.src = j.guides[ch]; await img.decode().catch(() => {});
@@ -1039,7 +1128,7 @@ async function openProject(file) {
       pairs.push([id + '/gd:' + ch, a]);
     }
     await DB.setMany(pairs);
-    fonts.push({ id, name, look, type, count: Object.keys(j.glyphs).length, updated: Date.now() }); saveLib();
+    fonts.push({ id, name, look, type, count: new Set([...Object.keys(j.glyphs), ...Object.keys(j.hulls || {})]).size, updated: Date.now() }); saveLib();
     await loadFont(id); buildRushUI();
     toast(`Opened “${name}” (${Object.keys(j.glyphs).length} letters) as a new font`);
   } catch (e) { toast('Could not open: ' + e.message); }
@@ -1057,8 +1146,8 @@ function saveFontNow(quiet) {
   if (!quiet) toast(`Saved “${f.name}”`);
 }
 async function loadFont(id, keepCur) {
-  for (const ch of CHARS) { delete store[ch]; delete guides[ch]; bits[ch] = null; if (geoCache[ch]) { geoCache[ch].dispose(); delete geoCache[ch]; } }
-  editedSince = false; guideDirty = false; saveAt = 0;
+  for (const ch of CHARS) { delete store[ch]; delete guides[ch]; delete hulls[ch]; bits[ch] = null; dropCaches(ch); }
+  editedSince = false; guideDirty = false; hullsDirty = false; saveAt = 0;
   fontId = id; const f = curFont();
   S.look = { ...LOOK0, ...(f.look || {}) }; S.type = { ...TYPE0, ...(f.type || {}), family: f.name };
   const pre = id + '/';
@@ -1066,6 +1155,7 @@ async function loadFont(id, keepCur) {
     if (typeof k !== 'string' || !k.startsWith(pre)) continue;
     const kk = k.slice(pre.length);
     if (kk.startsWith('gd:')) { const ch = kk.slice(3); if (CHARS.includes(ch) && v && v.length === GR * GR) guideFromAlpha(ch, v); continue; }
+    if (kk.startsWith('h:')) { const ch = kk.slice(2); if (CHARS.includes(ch) && Array.isArray(v)) hulls[ch] = v.map(a => a instanceof Float32Array ? a : new Float32Array(a)); continue; }
     if (!kk.startsWith('g:')) continue; const ch = kk.slice(2); if (CHARS.includes(ch) && v && v.length === NNN) store[ch] = v instanceof Int8Array ? v : new Int8Array(v);
   }
   if (!keepCur || !CHARS.includes(S.cur)) S.cur = 'A';
@@ -1118,11 +1208,11 @@ function refreshFontList() {
   }
   panelDirty = true;
 }
-function selectCharFresh() { undoS = []; redoS = []; remesh(); captureChar(S.cur); clayMat.color.set(CAT[catOf(S.cur)].c); drawGhost(); refreshPrompt(); refreshTable(); panelDirty = wallDirty = true; }
+function selectCharFresh() { undoS = []; redoS = []; remesh(); rebuildHullMeshes(); captureChar(S.cur); clayMat.color.set(CAT[catOf(S.cur)].c); drawGhost(); refreshPrompt(); refreshTable(); panelDirty = wallDirty = true; }
 async function fillAllEmpty() {
   commitCur();
-  const todo = CHARS.filter(ch => !store[ch] && ch !== S.cur);
-  if (!hasClay(field)) todo.unshift(S.cur);
+  const todo = CHARS.filter(ch => !hasContent(ch) && ch !== S.cur);
+  if (!hasContent(S.cur)) todo.unshift(S.cur);
   for (let i = 0; i < todo.length; i++) {
     const ch = todo[i];
     if (ch === S.cur) { puffInto(ch, field); meshDirty = true; edited(); commitCur(); }
@@ -1133,8 +1223,8 @@ async function fillAllEmpty() {
   refreshTable(); toast(`Filled ${todo.length} letters. Sculpt over them!`);
 }
 async function clearAll() {
-  for (const ch of CHARS) { delete store[ch]; bits[ch] = null; if (geoCache[ch]) { geoCache[ch].dispose(); delete geoCache[ch]; } DB.del(K('g:' + ch)); if (guides[ch]) { delete guides[ch]; DB.del(K('gd:' + ch)); } }
-  field.fill(-1); editedSince = false; selectCharFresh(); recordCur(); toast('Every letter in this font cleared');
+  for (const ch of CHARS) { delete store[ch]; bits[ch] = null; if (geoCache[ch]) { geoCache[ch].dispose(); delete geoCache[ch]; } DB.del(K('g:' + ch)); if (guides[ch]) { delete guides[ch]; DB.del(K('gd:' + ch)); } if (hulls[ch]) { delete hulls[ch]; DB.del(K('h:' + ch)); } dropCaches(ch); }
+  hullsDirty = false; field.fill(-1); editedSince = false; selectCharFresh(); recordCur(); toast('Every letter in this font cleared');
 }
 
 // ═══════════════════════════════ sentence preview (shared by the page, the hand menu and the VR wall)
@@ -1211,6 +1301,8 @@ function paintIcon(g, k, cx, cy, s) {
     case 'sh-disc': disc('#fff'); g.beginPath(); g.ellipse(0, 0, 28, 13, 0, 0, 7); g.fillStyle = '#ff7a1a'; g.fill(); g.lineWidth = 6; g.stroke(); break;
     case 'sh-diamond': disc('#fff'); g.fillStyle = '#33b5ff'; g.beginPath(); g.moveTo(0, -30); g.lineTo(22, 0); g.lineTo(0, 30); g.lineTo(-22, 0); g.closePath(); g.fill(); g.lineWidth = 6; g.stroke(); line(4, [-22, 0, 22, 0]); break;
     case 'sh-star': disc('#fff'); g.beginPath(); for (let i = 0; i < 10; i++) { const a = -Math.PI / 2 + i * Math.PI / 5, r = i % 2 ? 12 : 29; g.lineTo(Math.cos(a) * r, Math.sin(a) * r + 2); } g.closePath(); g.fillStyle = '#ffd400'; g.fill(); g.lineWidth = 5; g.stroke(); break;
+    case 'hull': disc('#a77bff'); g.beginPath(); g.moveTo(-6, -30); g.lineTo(24, -12); g.lineTo(26, 16); g.lineTo(2, 30); g.lineTo(-26, 14); g.lineTo(-22, -16); g.closePath(); g.fillStyle = '#fff'; g.fill(); g.lineWidth = 6; g.stroke();
+      line(4, [-6, -30, 2, 4, 26, 16]); line(4, [2, 4, -26, 14]); line(4, [2, 4, 2, 30]); break;
     case 'guide': disc('#33b5ff'); g.save(); g.rotate(-0.8); g.fillStyle = '#fff'; g.fillRect(-8, -28, 16, 40); g.lineWidth = 5; g.strokeRect(-8, -28, 16, 40);
       g.beginPath(); g.moveTo(-8, 12); g.lineTo(8, 12); g.lineTo(0, 28); g.closePath(); g.fillStyle = '#ffd400'; g.fill(); g.stroke(); g.restore(); break;
     case 'puffdraw': disc('#3df2ff'); g.beginPath(); g.moveTo(-26, 14); g.bezierCurveTo(-14, -30, 4, 30, 26, -14); g.lineWidth = 16; g.strokeStyle = '#111'; g.stroke(); g.lineWidth = 9; g.strokeStyle = '#ff3e8a'; g.stroke(); break;
@@ -1434,6 +1526,7 @@ addEventListener('keydown', (e) => {
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.code === 'Space') { e.preventDefault(); if (e.repeat) return; if (rush.on) rushReady(); else nextEmpty(); return; }
   if (e.key === '4') { setTool('guide'); return; }
+  if (e.key === '5') { setTool('hull'); return; }
   if (e.key === 'ArrowLeft') stepChar(-1); else if (e.key === 'ArrowRight') stepChar(1);
   else if (e.key === '1') setTool('add'); else if (e.key === '2') setTool('carve'); else if (e.key === '3') setTool('smooth');
   else if (e.key === '[') { S.size = clamp(S.size - 0.01, 0.01, 0.25); refreshSculptUI(); } else if (e.key === ']') { S.size = clamp(S.size + 0.01, 0.01, 0.25); refreshSculptUI(); }
@@ -1483,7 +1576,7 @@ function frontView() {
 }
 const pointers = new Map(); let pend = null;
 function beginStroke(e) { const p = pickFor(e); if (!p) return; deskBrushQ(); try { cv.setPointerCapture(e.pointerId); } catch (_) {} strokeStart(); strokeTo(p, S.size); }
-function cancelStroke() { if (!stroke.on) return; stroke.on = false; stroke.last = null; undo(true); redoS = []; }
+function cancelStroke() { if (!stroke.on) return; stroke.on = false; stroke.last = null; if (live) { live = null; liveMeshes.forEach(m => { m.visible = false; }); } undo(true); redoS = []; }
 cv.addEventListener('pointerdown', (e) => {
   pointers.set(e.pointerId, e);
   if (renderer.xr.isPresenting) return;
@@ -1578,7 +1671,7 @@ function drawPanel() {
 function drawSculptPage(X, Y, W, H) {
   const gap = 10, bh = 72, row = (r) => Y + r * (bh + gap);
   const cells = (r, n, list) => { const bw = (W - gap * (n - 1)) / n; list.forEach((a, c) => a && pBtn(X + c * (bw + gap), row(r), bw, bh, a[0], a[1])); };
-  cells(0, 4, TOOLS.map(([t, l, col]) => [l, { icon: t, on: S.tool === t, col, click: () => setTool(t) }]));
+  cells(0, 5, TOOLS.map(([t, l, col]) => [l, { icon: t, on: S.tool === t, col, fs: 24, click: () => setTool(t) }]));
   cells(1, 6, SHAPES.map(([k]) => ['', { icon: 'sh-' + k, on: S.shape === k, click: () => setShape(k) }]));
   cells(2, 3, [['Mirror', { icon: 'mirror', on: S.mirror, click: () => toggle('mirror') }], ['Flat lock', { icon: 'flat', on: S.flat, click: () => toggle('flat') }], ['Ghost', { icon: 'ghost', on: S.ghost, click: () => toggle('ghost') }]]);
   cells(3, 3, [['Letter', { icon: 'prev', click: () => stepChar(-1) }], ['Next empty', { icon: 'next', click: nextEmpty }], ['Letter', { icon: 'next', click: () => stepChar(1) }]]);
@@ -1909,7 +2002,8 @@ renderer.setAnimationLoop((t) => {
   if (meshDirty && now - lastMesh > (stroke.on ? 45 : 0)) { remesh(); lastMesh = now; }
   if (flatDirty && now - lastFlat > (stroke.on ? 250 : 60)) { flatDirty = false; lastFlat = now; captureChar(S.cur); }
   // bring other letters up to date with the Look settings, a couple per frame
-  if (!stroke.on) { let n = 0; for (const ch of CHARS) { if (n >= 2) break; if (ch !== S.cur && store[ch] && (!bits[ch] || bits[ch].v !== lookV)) { captureChar(ch); n++; } } }
+  if (!stroke.on) { let n = 0; for (const ch of CHARS) { if (n >= 2) break; if (ch !== S.cur && hasContent(ch) && (!bits[ch] || bits[ch].v !== lookV)) { captureChar(ch); n++; } } }
+  if (live && liveDirty && now - lastLive > 50) { lastLive = now; updateLive(); }
   if (saveAt && now > saveAt && !stroke.on) { saveAt = 0; commitCur(); refreshTable(); }
   if (xr) {
     if (vrToast && now > vrToast.until) { vrToast = null; panelDirty = true; }
@@ -1937,7 +2031,7 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) commi
   resize(); frontView();
   if (!Object.keys(store).length) toast('Pick a letter and sculpt it. “Puffy start” gives you a lump to push around.');
 })();
-window.PT = { S, field, store, bits, stamp, strokeStart, strokeTo, strokeEnd, selectChar, buildFontBuffer, captureAll, puffCur, fillAllEmpty, traceContours, lookChanged, setTab, commitCur, V3, drawPanel, drawWall, pcv, wcv, tagTexture, openProject, updateXR, newFont, switchFont, duplicateFont, deleteFont, saveFontNow, fonts: () => fonts, fontId: () => fontId, hands, anchor, setVR0: () => { vrStarted = -1e9; }, rushStart, rushStop, rushReady, guides, puffGuide, frontView, isPhone, setTool, rush: () => rush, setShape, toggleMR, setVTab: (t, sub) => { vtab = t; if (sub) lookSub = sub; } };
+window.PT = { S, field, store, bits, stamp, strokeStart, strokeTo, strokeEnd, selectChar, buildFontBuffer, captureAll, puffCur, fillAllEmpty, traceContours, lookChanged, setTab, commitCur, V3, drawPanel, drawWall, pcv, wcv, tagTexture, openProject, updateXR, newFont, switchFont, duplicateFont, deleteFont, saveFontNow, fonts: () => fonts, fontId: () => fontId, hands, anchor, setVR0: () => { vrStarted = -1e9; }, hulls, setBrushQ, rushStart, rushStop, rushReady, guides, puffGuide, frontView, isPhone, setTool, rush: () => rush, setShape, toggleMR, setVTab: (t, sub) => { vtab = t; if (sub) lookSub = sub; } };
 </script>
 <script src="../updated.js"></script>
 </body>
