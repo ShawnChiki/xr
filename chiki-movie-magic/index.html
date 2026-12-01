@@ -103,7 +103,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '567';
+const VERSION = '568';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -8344,6 +8344,7 @@ function orchestra(ctx, S, rnd){
   const comp = ctx.createDynamicsCompressor(); comp.threshold.value = -18; comp.knee.value = 10; comp.ratio.value = 4; comp.attack.value = 0.004; comp.release.value = 0.2;
   if (S.crush){ const ws = ctx.createWaveShaper(), L = 2 ** (S.crush - 1), cv = new Float32Array(8193); for (let i=0;i<cv.length;i++){ const x = i/4096 - 1; cv[i] = Math.round(x*L)/L; } ws.curve = cv; comp.connect(ws); ws.connect(ctx.destination); }   // fewer bits, crunchier
   else comp.connect(ctx.destination);
+  const fuzzC = {}, fuzz = k => fuzzC[k] || (fuzzC[k] = (() => { const c = new Float32Array(2049), n = Math.tanh(k); for (let i=0;i<c.length;i++){ const x = i/1024 - 1; c[i] = Math.tanh(k*x)/n; } return c; })());
   const waves = {}, setWave = (os, ty) => { if (CHIP_WAVES[ty]) os.setPeriodicWave(waves[ty] || (waves[ty] = ctx.createPeriodicWave(...CHIP_WAVES[ty]))); else os.type = ty; };
   const master = ctx.createGain(); master.gain.value = S.gain ?? 0.5; master.connect(comp);
   const room = S.room || 2.2, ir = ctx.createBuffer(2, Math.floor(sr*room), sr);
@@ -8389,7 +8390,8 @@ function orchestra(ctx, S, rnd){
     vibrato(t, stop, o, oscs);
     if (o.breath){ const n = ctx.createBufferSource(), bp = ctx.createBiquadFilter(), bg = ctx.createGain(); n.buffer = nzb; bp.type = 'bandpass'; bp.frequency.value = f*2; bp.Q.value = 2;
       adsr(bg.gain, t, 0.02, v*o.breath, 0.08, 0.25, len, 0.05); n.connect(bp); bp.connect(bg); bg.connect(lp); n.start(t, rnd()); n.stop(stop); }
-    lp.connect(g); adsr(g.gain, t, o.a ?? 0.005, v*(o.vol ?? 0.2)/Math.sqrt(types.length), o.dec ?? 0.3, o.sus ?? 0.6, len, rel);
+    let out = lp; if (o.drive){ const ws = ctx.createWaveShaper(); ws.curve = fuzz(o.drive); ws.oversample = '2x'; lp.connect(ws); out = ws; oscs.push(ws); }   // fuzz: the filtered tone pushed into soft clipping
+    out.connect(g); adsr(g.gain, t, o.a ?? 0.005, v*(o.vol ?? 0.2)/Math.sqrt(types.length), o.dec ?? 0.3, o.sus ?? 0.6, len, rel);
     g.connect(bus(o.pan || 0, o.wet ?? 0.2, o.echo || 0)); track(stop, [...oscs, lp, g]);
   }
   const NZ = (t, len, v, ft, f, q, o, a=0.001, dec=0.05, f2) => defer(t, () => { const n = ctx.createBufferSource(), fl = ctx.createBiquadFilter(), g = ctx.createGain(); n.buffer = nzb;
@@ -8449,6 +8451,9 @@ function orchestra(ctx, S, rnd){
     cbrass:   {k:sub, types:['pulse25','pulse12'], det:5, cut:14000, a:0.02, dec:0.3, sus:0.85, rel:0.06, vol:0.11, vib:14, vdel:0.3, wet:0.25},
     cpad:     {k:sub, types:['pulse12','pulse25'], det:7, cut:4000, a:0.35, dec:1, sus:0.9, rel:0.6, vol:0.05, vib:5, vdel:0.4, wet:0.45},
     reese:    {k:sub, types:['pulse25','square'], det:14, cut:650, q:3, a:0.01, dec:0.4, sus:0.85, rel:0.08, vol:0.3, wet:0, gt:0.12},
+    fuzz:     {k:sub, types:['pulse25','square'], det:12, cut:2400, q:1.2, a:0.004, dec:0.5, sus:0.85, rel:0.14, vol:0.1, drive:7, wet:0.25, gt:0.08},
+    fuzzlo:   {k:sub, types:['square','tri4'], det:8, cut:650, q:2, a:0.004, dec:0.4, sus:0.9, rel:0.1, vol:0.26, drive:4, wet:0.06, gt:0.1},
+    whine:    {k:sub, types:['pulse12'], cut:7000, a:0.5, dec:1, sus:0.9, rel:0.7, vol:0.05, vib:28, vrate:4.2, vdel:0.7, drive:3, wet:0.5, gt:0.3},
   };
   const B = S.tmap || (b => b*60/S.bpm);
   const hum = () => (rnd()-0.5)*0.008;
@@ -8490,6 +8495,8 @@ function orchestra(ctx, S, rnd){
     chh:   (b, v=0.3, open=false, o={}) => CN(B(b), 0.004, v*0.4, 1, true, o, 0.0005, open ? 0.1 : 0.016, 5000),
     ccr:   (b, v=0.5, o={}) => CN(B(b), 0.25, v*0.45, 0.85, false, {...o, wet:0.3}, 0.001, 0.75, 2500),
     ctom:  (b, f=140, v=0.6, o={}) => TONE(B(b), f*1.7, f, v*0.85, 0.12, o, 'tri4', 0.07),
+    hx:    (b, v=0.3, dec=0.02, rate=1, o={}) => CN(B(b), 0.003, v*0.4, rate, true, o, 0.0005, dec, 4500),   // any hi-hat: short or long, bright or dull
+    boom:  (b, m=28, v=0.9, dec=0.3, o={}) => { const t = B(b), f = hzm(m); TONE(t, f*4, f, v, dec, o, 'tri4', 0.05); CN(t, 0.004, v*0.25, 0.7, false, o, 0.001, 0.006); },   // a tuned 808 boom
     blip:  (b, m=84, v=0.4, o={}) => TONE(B(b), hzm(m), 0, v*0.25, 0.04, o, 'pulse12'),
     timp:  (b, m=43, v=0.8, o={}) => { const t = B(b), f = hzm(m); TONE(t, f*1.05, f, v*0.95, 0.4, {wet:0.3, ...o}, 'tri4', 0.06); TONE(t, f*1.53, f*1.5, v*0.22, 0.22, {wet:0.3, ...o}, 'tri4', 0.06);
       CN(t, 0.01, v*0.3, 0.3, false, o, 0.001, 0.03, 0, 700); },
@@ -9502,6 +9509,108 @@ const SONGS7 = [
   } },
 ];
 SONGS.push(...SONGS7);
+const SONGS8 = [
+{ name:'Hi-Hat Heist', mood:'Action', tag:'Drums only · funk hats: rolls, ratchets, open and shut', bpm:104, beats:64, room:1, crush:8,
+  compose(K){ const {P} = K;
+    // the hi-hats carry it: straight 16ths, then triplet rolls, then 32nd ratchets, then all of it at once
+    for (let bar=0; bar<16; bar++){ const b0 = bar*4, sec = bar >> 2, fill = bar % 4 === 3;
+      for (const o of (bar % 2 ? [0, 0.75, 2.5, 3.25] : [0, 1.75, 2.5])) P.ck(b0 + o, 0.9);
+      P.cs(b0 + 1, 0.7); P.cs(b0 + 3, 0.72); if (sec >= 2){ P.cs(b0 + 1.01, 0.4, {pan:0.3}); P.cs(b0 + 3.01, 0.4, {pan:-0.3}); }   // doubled into a clap
+      for (const o of [0.75, 1.75, 2.25, 3.75]) P.cs(b0 + o, 0.1, {pan:-0.2});
+      for (let s=0; s<16; s++){ const o = s*0.25; if (o === 3.5) continue; P.hx(b0 + o, s % 2 ? 0.34 : 0.18, 0.018, s % 4 === 2 ? 1.1 : 1, {pan:0.3}); }
+      P.hx(b0 + 3.5, 0.32, 0.16, 0.95, {pan:0.3});   // open on the "and" of 4, choked by the next closed one
+      if (sec === 1 || sec === 3) for (const st of [1, 3]) for (let k=0; k<6; k++) P.hx(b0 + st + 0.5 + k/12, 0.14 + k*0.03, 0.012, 1.2, {pan:-0.35});   // triplet rolls
+      if (sec >= 2) for (const st of [0.75, 2.75]) for (let k=0; k<4; k++) P.hx(b0 + st + k*0.0625, 0.12 + k*0.06, 0.01, 0.9 + k*0.12, {pan:0.45});   // 32nd ratchets rising in pitch
+      if (sec === 3) for (let q=0; q<4; q++) P.hx(b0 + q, 0.22, 0.03, 0.55, {pan:-0.5});   // the pedal hat ticks the beat
+      if (fill){ [0, 0.25, 0.5, 0.75, 1, 1.25].forEach((o, k) => P.ctom(b0 + 2.5 + o*0.8, 260 - k*30, 0.75, {pan:0.5 - k*0.2})); }
+      if (bar % 8 === 0) P.ccr(b0, 0.5); }
+  } },
+
+{ name:'Electro Breakers', mood:'Action', tag:'Drums only · electro: tuned 808 booms, claps, cowbell', bpm:124, beats:64, room:1.1, crush:8,
+  compose(K){ const {P, TONE, B} = K;
+    // the 808 booms are tuned: E, then a walk E G A B in the last bars, so even the kick has a bassline
+    const BOOM = [28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 28, 31, 33, 35], TOMS = [52, 55, 57, 59, 62].map(m => 440*Math.pow(2, (m - 69)/12));
+    const COW = euclid(5, 16);
+    for (let bar=0; bar<16; bar++){ const b0 = bar*4, m = BOOM[bar];
+      for (const [o, v] of [[0, 1], [1.5, 0.75], [2.75, 0.85], [3.25, 0.6]]) P.boom(b0 + o, m, v, o ? 0.18 : 0.32);
+      P.cs(b0 + 1, 0.55); P.cs(b0 + 1.012, 0.4, {pan:0.3}); P.cs(b0 + 3, 0.6); P.cs(b0 + 3.012, 0.42, {pan:-0.3});
+      for (let s=0; s<16; s++) P.hx(b0 + s*0.25 + (s % 2 ? 0.035 : 0), s % 2 ? 0.16 : 0.28, bar >= 8 && s % 4 === 2 ? 0.12 : 0.016, 1.05, {pan:0.3});
+      if (bar >= 4) COW.forEach((on, s) => { if (on) P.cowbell(b0 + s*0.25, 0.28, {pan:-0.35}); });
+      if (bar % 4 === 3) [0, 1, 2, 3, 4, 3, 2, 4].forEach((k, j) => P.ctom(b0 + 2 + j*0.25, TOMS[k]/2, 0.7, {pan:(k - 2)/3}));   // the toms answer in E minor pentatonic
+      if (bar >= 8 && bar < 12) [[0.5, 4], [1.25, 3], [2.25, 2], [3.5, 1]].forEach(([o, k]) => P.ctom(b0 + o, TOMS[k]/2, 0.55));
+      if (bar % 4 === 1) TONE(B(b0 + 3.5), 2400, 180, 0.35, 0.09, {pan:0.4, wet:0.3}, 'pulse25', 0.18);   // pew
+      if (bar % 8 === 0) P.ccr(b0, 0.45); }
+  } },
+
+{ name:'Thunder Funk Parade', mood:'Action', tag:'Drums only · epic toms, half time into double time funk', bpm:96, beats:64, room:1.5, crush:8,
+  compose(K){ const {P} = K;
+    // first half: a slow, huge drum procession; second half: the same toms under a tight funk kit at double speed
+    const T = [70, 82, 98, 117, 131];
+    for (let bar=0; bar<16; bar++){ const b0 = bar*4, fast = bar >= 8;
+      [[0,0,1],[0.5,1,0.5],[1,0,0.7],[1.5,2,0.55],[2,1,0.8],[2.5,3,0.5],[3,2,0.7],[3.5,4,0.6]].forEach(([o, k, v]) => P.ctom(b0 + o, T[k], v*(fast ? 0.55 : 0.9), {pan:(k - 2)/4, wet:0.35}));
+      if (!fast){ P.ck(b0, 1); P.ck(b0 + 2.5, 0.8); P.cs(b0 + 2, 0.9, {wet:0.55}); for (let e=0; e<8; e++) P.hx(b0 + e*0.5, e % 2 ? 0.22 : 0.12, 0.02, 1);
+        if (bar % 4 === 3) for (let s=0; s<16; s++) P.cs(b0 + s*0.25, 0.12 + s*0.04); }
+      else { for (const o of [0, 0.75, 1.5, 2.5, 2.75]) P.ck(b0 + o, 0.9); P.cs(b0 + 1, 0.7); P.cs(b0 + 3, 0.72); for (const o of [1.75, 2.25, 3.5]) P.cs(b0 + o, 0.12);
+        for (let s=0; s<16; s++) P.hx(b0 + s*0.25, s % 2 ? 0.3 : 0.16, s === 14 ? 0.14 : 0.016, 1.05, {pan:0.3});
+        if (bar === 15) for (let s=0; s<32; s++) P.cs(b0 + 2 + s/16, 0.1 + s*0.025); }
+      if (bar % 4 === 0) P.ccr(b0, bar === 8 ? 0.6 : 0.4); }
+  } },
+
+{ name:'Tar Pit Crawl', mood:'Suspense', tag:'Sludge synth rock · Phrygian ♭2 grind, a dragging tritone', bpm:62, beats:48, room:1.6, crush:8,
+  compose(K){ const {n, P} = K;
+    // C Phrygian: the riff leans on Db (a half step above home) and sinks through Gb, the tritone
+    const RIFF = [['C2',0,1.5,'B1'],['C2',1.5,0.5],['Db2',2,1],['C2',3,1],['Gb2',4,1.5,'F2'],['F2',5.5,0.5],['Eb2',6,1],['Db2',7,0.5],['C2',7.5,0.5]];
+    for (let r=0; r<4; r++){ const o = r*8;
+      for (const [nt, b, d, from] of RIFF){ const m = pm(nt), x = from ? {glideFrom:pm(from)} : {};
+        n('fuzzlo', o + b, m, d, 0.85, x); if (r) n('fuzz', o + b, [m + 12, m + 19, m + 24], d, 0.7, {pan:-0.25, ...x}); if (r >= 2) n('fuzz', o + b, [m + 12, m + 19], d, 0.5, {pan:0.3, det:18, ...x});
+        P.ck(o + b, 0.9); }
+      P.cs(o + 2, 0.85, {wet:0.6}); P.cs(o + 6, 0.9, {wet:0.6});
+      if (r === 0) for (let e=0; e<16; e++) P.hx(o + e*0.5, e % 2 ? 0.1 : 0.18, 0.02, 0.9);
+      else for (let q=0; q<8; q++) P.ccr(o + q, 0.14);   // riding the crash, sludge style
+      if (r >= 2) n('whine', o, pm(r === 2 ? 'G5' : 'Ab5'), 7.8, 0.6, {glideFrom:pm(r === 2 ? 'F#5' : 'G5')}); }
+    // then the floor gives way: power chords crawl down a half step at a time
+    ['C2','B1','Bb1','A1'].forEach((nt, i) => { const b0 = 32 + i*4, m = pm(nt);
+      n('fuzzlo', b0, m, 3.8, 0.9); n('fuzz', b0, [m + 12, m + 19, m + 24], 3.8, 0.75, {pan:-0.2}); n('fuzz', b0, [m + 12, m + 19], 3.8, 0.55, {pan:0.3, det:18});
+      P.ck(b0, 1); P.ck(b0 + 2.5, 0.7); P.cs(b0 + 2, 0.9, {wet:0.6}); P.ccr(b0, 0.4); });
+    n('whine', 32, pm('C6'), 15.5, 0.7, {glideFrom:pm('B5')});
+    for (let s=0; s<8; s++) P.cs(46 + s*0.25, 0.2 + s*0.08);
+  } },
+
+{ name:'Swamp Gas Sermon', mood:'Suspense', tag:'Sludge in 12/8 · a doom shuffle with a blue-note ♭5', bpm:168, beats:96, room:1.7, crush:8,
+  compose(K){ const {n, line, P} = K;
+    // counted in eighth notes, 12 to a bar: a slow lurching shuffle in E minor, with Bb (the blue note) as the sore spot
+    const A = mel('E2/3 G2/1 A2/2 Bb2/1 A2/2 G2/1 E2/2'), Bm = mel('D2/3 E2/3 G2/2 F#2/1 E2/3'), Bend = mel('D2/3 E2/3 G2/2 Bb2/1 B1/3');
+    const bars = [A, Bm, A, Bend, A, Bm, A, Bend];
+    bars.forEach((M, i) => { const b0 = i*12;
+      for (const x of M){ const m = x.m[0]; n('fuzzlo', b0 + x.b, m, x.d, 0.85); n('fuzz', b0 + x.b, [m + 12, m + 19, m + 24], x.d, 0.65, {pan:-0.25}); if (i >= 4) n('fuzz', b0 + x.b, [m + 12, m + 19], x.d, 0.45, {pan:0.3, det:18}); }
+      P.ck(b0, 1); P.ck(b0 + 5, 0.6); P.ck(b0 + 8, 0.75); P.cs(b0 + 6, 0.9, {wet:0.6});
+      for (let e=0; e<12; e++) if (e % 3 === 0) P.hx(b0 + e, 0.26, 0.05, 0.8); else if (i >= 2) P.hx(b0 + e, 0.09, 0.015, 1);
+      if (i === 3 || i === 7) for (let s=0; s<6; s++) P.ctom(b0 + 9 + s*0.5, 140 - s*15, 0.7);
+      if (i % 4 === 0) P.ccr(b0, 0.45);
+      n('cpad', b0, chd(i % 2 ? 'D4 F#4 A4' : 'E4 G4 B4'), 11.8, 0.5, {pan:0.2}); });
+    // a diminished arpeggio creeps in over the second pass
+    for (let e=48; e<96; e++) n('p12', e, pm(['E5','G5','Bb5','Db6','Bb5','G5'][e % 6]), 0.9, 0.22, {pan:0.4, echo:0.3});
+  } },
+
+{ name:'Undertow Engine', mood:'Suspense', tag:'Sludge synth rock · Locrian chug riff, then a breakdown', bpm:84, beats:64, room:1.3, crush:8,
+  compose(K){ const {n, P} = K;
+    // B Locrian, the darkest mode: palm-muted chugs on B, stabs on C (♭2) and F (♭5)
+    const HIT = 'x.x.xx.xx.xxx.x.', STAB = {6:'C2', 14:'F2'};
+    for (let bar=0; bar<8; bar++){ const b0 = bar*4;
+      for (let s=0; s<16; s++){ if (HIT[s] !== 'x') continue; const nt = STAB[s] || (bar % 4 === 3 && s >= 10 ? 'D2' : 'B1'), m = pm(nt), long = !!STAB[s];
+        n('fuzzlo', b0 + s*0.25, m, long ? 0.5 : 0.18, long ? 0.9 : 0.75); n('fuzz', b0 + s*0.25, [m + 12, m + 19], long ? 0.5 : 0.16, long ? 0.7 : 0.45, {pan:-0.2});
+        if (bar >= 4) n('fuzz', b0 + s*0.25, [m + 12, m + 19], long ? 0.5 : 0.16, 0.4, {pan:0.3, det:18}); P.ck(b0 + s*0.25, long ? 0.9 : 0.65); }
+      P.cs(b0 + 1, 0.75); P.cs(b0 + 3, 0.8); for (let e=0; e<8; e++) P.hx(b0 + e*0.5, e % 2 ? 0.14 : 0.24, 0.02, 1);
+      if (bar >= 4) for (let e=0; e<8; e++) n('p12', b0 + e*0.5, pm(['B4','D5','F5','Ab5'][e % 4]), 0.4, 0.2, {pan:0.4}); }   // a diminished arp on top
+    // breakdown: half time, held chords B, C, F, with double kicks underneath and a whine that slides down
+    for (let bar=8; bar<16; bar++){ const b0 = bar*4;
+      [['B1', 0, 2], ['C2', 2, 1], ['F2', 3, 1]].forEach(([nt, o, d]) => { const m = pm(nt); n('fuzzlo', b0 + o, m, d - 0.05, 0.9); n('fuzz', b0 + o, [m + 12, m + 19, m + 24], d - 0.05, 0.7, {pan:-0.2}); n('fuzz', b0 + o, [m + 12, m + 19], d - 0.05, 0.5, {pan:0.3, det:18}); });
+      for (let s=0; s<16; s++) P.ck(b0 + s*0.25, s % 4 ? 0.45 : 0.85); P.cs(b0 + 2, 0.9, {wet:0.55}); for (let q=0; q<4; q++) P.ccr(b0 + q, 0.16);
+      if (bar % 2 === 0) n('whine', b0, pm(['F6','E6','D#6','D6'][(bar - 8)/2]), 7.8, 0.6, {glideFrom:pm(['F#6','F6','E6','D#6'][(bar - 8)/2])}); }
+    P.ccr(32, 0.5);
+  } },
+];
+SONGS.push(...SONGS8);
 // moods for the songs already here, so the list can be filtered
 const SONG_MOODS = {'Bouncy Pop':'Pop', 'Sneaky Spy':'Jazz', 'Spooky Night':'Mellow', 'Chase!':'Race', 'Lullaby':'Mellow', 'Circus':'Wonky', 'Lo-fi Nap':'Mellow', 'Chip Quest':'Action', 'Snack March':'Pop',
   'Space Float':'Mellow', 'Snail Waltz in Seven':'Wonky', 'Picnic, Three Against Two':'Pop', 'Tiny Feet Bebop':'Jazz', 'Clockwork Round':'Mellow', 'Phase Garden':'Mellow', 'Moon of Seven':'Wonky',
@@ -9654,7 +9763,7 @@ function drawMusicPage(X, W){
   top += Math.ceil(MOODS.length/MC)*38 + 2;
   // the list: every upbeat song first, mellow ones last (or one mood); tap one to hear it under this scene
   const ids = SONGS.map((S, i) => i).filter(i => mood === 'All' || SONGS[i].mood === mood);
-  const age = i => { let end = SONGS.length, g = 0; for (const G of [SONGS7, SONGS6, SONGS5, SONGS4, SONGS3]){ end -= G.length; if (i >= end) return g; g++; } return g; };   // newest songs first
+  const age = i => { let end = SONGS.length, g = 0; for (const G of [SONGS8, SONGS7, SONGS6, SONGS5, SONGS4, SONGS3]){ end -= G.length; if (i >= end) return g; g++; } return g; };   // newest songs first
   if (mood === 'All') ids.sort((a, b) => (SONGS[a].mood === 'Mellow') - (SONGS[b].mood === 'Mellow') || age(a) - age(b) || a - b);
   const RH = 46; if (SCR().songs === undefined) SCR().songs = Math.max(0, ids.indexOf(m.song) - 1);
   scrollList('songs', X, top, W, UIH - 12, RH, ids.length, (i0, y, W) => { const i = ids[i0], S = SONGS[i], on = i === m.song;
