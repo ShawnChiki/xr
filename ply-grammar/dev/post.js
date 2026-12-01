@@ -3934,7 +3934,7 @@ function setFloor(h){XR.floorH=Math.round(Math.max(-.3,Math.min(1.8,h))*100)/100
 function floorStep(on){XR.step=on?'floor':null;floorGrid.visible=on;menu.visible=true;
   if(!on)menuMsg=view!=='mass'?'Panels view: tap a joint to change it, or pull a face or an edge to reshape.':XR.tool==='push'?'Point at a face, an edge or a corner and pull the trigger to drag it.':'Pen: hold the trigger and draw a line in the air.';drawMenu()}
 /* the menu: one canvas on the left controller */
-const PG_VERSION='1.26',MW=1200,MH=1500;const menuCv=document.createElement('canvas');menuCv.width=MW;menuCv.height=MH;const menuTex=new THREE.CanvasTexture(menuCv);menuTex.colorSpace=THREE.SRGBColorSpace;menuTex.anisotropy=4;
+const PG_VERSION='1.27',MW=1200,MH=1500;const menuCv=document.createElement('canvas');menuCv.width=MW;menuCv.height=MH;const menuTex=new THREE.CanvasTexture(menuCv);menuTex.colorSpace=THREE.SRGBColorSpace;menuTex.anisotropy=4;
 const menu=new THREE.Mesh(new THREE.PlaneGeometry(.27,.27*MH/MW),new THREE.MeshBasicMaterial({map:menuTex,transparent:true,depthWrite:false}));menu.visible=false;menu.renderOrder=15;
 let menuMsg='Point at a face, an edge or a corner and pull the trigger to drag it.';
 const MX=menuCv.getContext('2d');
@@ -4023,6 +4023,8 @@ function drawMenu(){XR.W=[];MX.clearRect(0,0,MW,MH);const later=(f,msg)=>()=>{me
       y=mCard(y,'Floor and place','#C9CED6',[[['Set floor',{click:()=>{XR.page=null;floorStep(true)}}],['Recenter',{click:()=>{placeWorld();drawMenu()}}]]]);
       y=mCard(y,'Together','#2FBF5B',[[[rl[0],{sub:rl[1],click:rl[2]?()=>{NET.typed='';XR.step='room';drawMenu()}:undefined}],['Phone view',{on:!!NET?.pv,sub:NET?.pv?'beside this menu':'hidden',click:()=>{NET.pv=!NET.pv;try{localStorage.setItem('pgPv',NET.pv?'1':'0')}catch(e){}drawMenu()}}]]],
         rl[2]?'Open Ply Grammar on your phone, Together tab, and type the same room.':null);
+      {const ds=dsList().slice(0,3),rows=[[['Keep a copy',{primary:true,sub:'under the next free name',click:()=>{const n=dsKeep('');menuMsg='Kept '+n+'. Open it from here or the computer.';drawMenu()}}]]];
+        if(ds.length)rows.push(ds.map((e,i)=>[e.n,{sub:dsWhen(e.t),fs:26,click:()=>dsOpen(i)}]));y=mCard(y,'Designs','#4FC3FF',rows)}
       const c=XR.price;y=mCard(y,'Price','#FF8A1F',[[[c?`≈ ${money(c.cost)}`:'Work it out',{sub:c?`${c.sheets} sheet${c.sheets===1?'':'s'} · ${hours(c.mins)} cutting`:'sheets and cutting time',click:()=>{menuMsg='Working out the price…';drawMenu();setTimeout(()=>{freshen();updateSheetsPanel(true);menuMsg='Price updated.';drawMenu()},50)}}]]])}
     else if(st==='mass'){
       y=mCard(y,'Tool','#4FC3FF',[[['Push / pull',{on:XR.tool==='push',tick:'#19B5A1',click:()=>skTool('push')}],['Pen',{on:XR.tool==='pen',tick:'#E5392B',click:()=>skTool('pen')}],['Eraser',{on:XR.tool==='erase',tick:'#FF2D95',click:()=>skTool('erase')}]]],

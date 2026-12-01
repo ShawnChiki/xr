@@ -49,6 +49,7 @@ function engMsg_(e){const m=e.data;
   if(m.type==='ready'){ENG.ok=true;clearTimeout(ENG.initT);if(dirty&&!ENG.busy)schedule();return}
   if(m.type==='fail'){console.warn('engine worker could not start:',m.err);engFail();return}
   if(m.type==='res'){const b=blocks.find(x=>x.name===m.name);if(!b||!m.out){if(m.err)console.warn(m.err);return}if(b._res&&b._sig===m.sig)return;
+    if(typeof netShareRes==='function'&&typeof NET!=='undefined'&&NET&&NET.help)netShareRes(m.name,m.sig,m.out);
     const {res,side}=m.out;engRevive(m.out,b,new Set());
     res.panels.forEach(p=>{p.K=res.planes;p.KS=res.planeSets||null;p.block=b});
     Object.assign(b,side);b._res=res;b._sig=m.sig;ENG.last=m.ms;return}

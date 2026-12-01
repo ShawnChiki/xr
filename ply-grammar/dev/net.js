@@ -61,7 +61,7 @@ function netInit(){
   let pv=true;try{pv=localStorage.getItem('pgPv')!=='0'}catch(e){}
   NET={me,st,lastJ:j,ready:false,room:null,status:'off',code:'',queue:[],tokens:20,inbox:new Map(),pending:null,needAt:0,
     presAcc:0,lastPres:'',liveAt:0,liveJ:'',sentLive:false,wasBusy:false,finalAt:0,livePrev:false,spect:null,mode:'third',so:null,fr:new Map(),pv,pvTick:0,typed:'',
-    peersN:1,uiKey:'',follow:true,look:false,lookAuto:false,liveBuildAt:0,liveBuildDue:false,toastAt:0,respondAt:0,xrPeer:null,flats:[]};
+    peersN:1,uiKey:'',follow:true,look:false,help:(()=>{try{return localStorage.getItem('pgHelp')!=='0'}catch(e){return true}})(),lookAuto:false,liveBuildAt:0,liveBuildDue:false,toastAt:0,respondAt:0,xrPeer:null,flats:[]};
   setTimeout(()=>{NET.ready=true;NET.lastJ=JSON.stringify(serModel())},1500);
   tgWire();netStart()}
 function netPersist(){try{localStorage.setItem('pgSync',JSON.stringify({t:NET.st.t,by:NET.st.by,h:netHash(NET.lastJ)}))}catch(e){}}
@@ -85,6 +85,7 @@ function netApply(p){let d;try{d=JSON.parse(p.j)}catch(e){return}if(!d||d.app!==
   const sn=sel?.name,lite=p.live||(xrMode&&view==='mass');
   restoreModel(d,{lite,live:p.live,remote:true});
   if(sn){const b=blocks.find(x=>x.name===sn);if(b)select(b)}
+  if(netCanHelp()){dirty=true;rebuildAsync()}
   if(p.live){NET.livePrev=true;
     /* a flat screen in Panels keeps showing parts: they are worked out again a couple of times a second while the headset drags */
     if(view==='panels'&&!xrMode){NET.liveBuildDue=true;netLiveBuild()}else if(view==='panels'){massGroup.visible=true;panelGroup.visible=false;if(gapMesh)gapMesh.visible=false}
@@ -110,11 +111,12 @@ function netJoin(c){if(IN_CLAUDE_ROOM)return;NET.code=c;NET.status='connecting';
   const sc=document.createElement('script');sc.src='https://cdn.jsdelivr.net/npm/peerjs@1.5.4/dist/peerjs.min.js';sc.onload=go;sc.onerror=()=>{NET.status='off';tgUI()};document.head.appendChild(sc)}
 function netHookRoom(r){NET.room=r;const q=()=>{};
   r.on('d',m=>{if(!(m.isMe&&m.sameTab))netOnDesign(m)},q);
-  r.on('need',m=>{if(!(m.isMe&&m.sameTab))netOnNeed(m)},q)}
+  r.on('need',m=>{if(!(m.isMe&&m.sameTab))netOnNeed(m)},q);
+  r.on('r',m=>{if(!(m.isMe&&m.sameTab))netOnRes(m)},q)}
 
 /* ---- what this device tells the others, about 15 times a second ---- */
 function netPresence(){
-  const p={v:1,r:xrMode?'xr':'flat',dv:netDev,st:[NET.st.t,NET.st.by],vw:view,as:view==='build'&&AS.b?[AS.b.name,AS.step|0]:null,c:null,h:null,w:null,L:null,R:null,m:null,ls:null};
+  const p={v:1,r:xrMode?'xr':'flat',dv:netDev,hp:netCanHelp()?1:0,st:[NET.st.t,NET.st.by],vw:view,as:view==='build'&&AS.b?[AS.b.name,AS.step|0]:null,c:null,h:null,w:null,L:null,R:null,m:null,ls:null};
   if(xrMode){const cam=renderer.xr.getCamera();world.updateMatrixWorld();p.h=netPose(cam.matrixWorld);p.w=netPose(world.matrixWorld).concat([+world.scale.x.toPrecision(6)]);
     for(const c of ctrls){const U=c.userData,hand=U.hand;if((hand!=='left'&&hand!=='right')||!U.src)continue;const g=U.src.gamepad,bt=i=>g?.buttons?.[i];
       const o={g:netPose(U.grip.matrixWorld),a:netPose(c.matrixWorld),b:g?[nr(bt(0)?.value||0,100),nr(bt(1)?.value||0,100),(bt(3)?.pressed?1:0)|(bt(4)?.pressed?2:0)|(bt(5)?.pressed?4:0),nr(g.axes?.[2]||0,100),nr(g.axes?.[3]||0,100)]:null,
@@ -128,7 +130,7 @@ function netPresence(){
 function netFrame(dt){if(!NET)return;
   const r=NET.room;let peers=[];if(r){try{peers=r.peers()||[]}catch(e){peers=[]}}
   /* send what is queued, at a polite rate */
-  NET.tokens=Math.min(30,NET.tokens+dt*20);
+  NET.tokens=Math.min(IN_CLAUDE_ROOM?30:120,NET.tokens+dt*(IN_CLAUDE_ROOM?20:80));
   while(r&&NET.queue.length&&NET.tokens>=1){const m=NET.queue.shift();NET.tokens--;try{r.emit(m.topic,m.data).catch(()=>{})}catch(e){}}
   let xp=null,want=null;const flats=[];
   for(const p of peers){const q=p.presence;if(p.sameTab||!q||q.v!==1)continue;      /* (isMe is also your other device: only sameTab is this page) */
@@ -140,7 +142,7 @@ function netFrame(dt){if(!NET)return;
   if(r&&want&&now>NET.needAt&&!NET.pending){NET.needAt=now+1500;NET.queue.unshift({topic:'need',data:{t:want.t,b:want.by}})}
   if(NET.pending&&!busy){const p=NET.pending;NET.pending=null;netApply(p)}
   if(NET.liveBuildDue)netLiveBuild();
-  if(NET.look&&NET_LOOK){NET_LOOK.oc.update();orbit.target.copy(NET_LOOK.oc.target)}
+  turnTick(dt);if(NET.look&&NET_LOOK){NET_LOOK.oc.update();orbit.target.copy(NET_LOOK.oc.target)}
   /* while dragging here, the others see it move */
   if(r&&busy&&peers.length>1&&now-NET.liveAt>260){NET.liveAt=now;const j=JSON.stringify(serModel());if(j!==NET.liveJ&&j!==NET.lastJ){NET.liveJ=j;NET.sentLive=true;netSend(true)}}
   if(NET.wasBusy&&!busy)NET.finalAt=now+900;NET.wasBusy=busy;
@@ -277,6 +279,7 @@ function tgWire(){const inp=$('#tgRoom');if(!inp)return;
   $$('#tgMode button').forEach(b=>b.onclick=()=>tgSetMode(b.dataset.m));
   $('#tgPill').onclick=()=>tgSetMode(NET.mode==='third'?'first':NET.mode==='first'?'split':'third');
   $('#tgFollow').onclick=()=>tgFollow(!NET.follow);$('#tgLook').onclick=()=>{NET.lookAuto=false;netLook(!NET.look)};
+  if($('#tgHelpBox'))$('#tgHelpBox').onchange=e=>{NET.help=e.target.checked;try{localStorage.setItem('pgHelp',NET.help?'1':'0')}catch(x){}NET.lastPres='';if(NET.help&&ENG.ok){dirty=true;rebuildAsync()}tgUI()};
   $('#tgLookBox').onchange=e=>{NET.lookAuto=false;netLook(e.target.checked)};$('#tgFollowBox').onchange=e=>tgFollow(e.target.checked);
   /* picking a view yourself while watching keeps it (Panels here while the headset masses) */
   const mine=()=>setTimeout(()=>{if(!NET.spect)return;const hv=NET.xrPeer?.presence?.vw;NET.follow=!hv||view===hv;tgUI()},0);
@@ -287,14 +290,77 @@ function tgUI(){if(!NET||!$('#tgStat'))return;const peers=NET.room?.peers()||[],
   if(document.activeElement!==$('#tgRoom'))$('#tgRoom').value=NET.code;
   $('#tgStat').textContent=IN_CLAUDE_ROOM?(NET.room?'Everyone with this page open is here.':'Open this page on another device.'):NET.status==='open'?'Connected':NET.status==='off'?'Offline':'Connecting…';
   $('#tgStat').dataset.on=NET.status==='open'?'1':'0';
-  const name=q=>q?.r==='xr'?'Quest headset, in '+({mass:'Massing',panels:'Panels',build:'Build'}[q.vw]||'VR'):q?.dv==='phone'?'Phone':q?.dv==='quest'?'Quest (not in VR)':'Computer';
-  const L=$('#tgList');L.innerHTML='';const rows=[[name({r:xrMode?'xr':'flat',dv:netDev,vw:view})+' (this one)',true]].concat(others.map(p=>[name(p.presence),false]));
+  const name=q=>(q?.r==='xr'?'Quest headset, in '+({mass:'Massing',panels:'Panels',build:'Build'}[q.vw]||'VR'):q?.dv==='phone'?'Phone':q?.dv==='quest'?'Quest (not in VR)':'Computer')+(q?.hp?' · works out the parts':'');
+  const L=$('#tgList');L.innerHTML='';const rows=[[name({r:xrMode?'xr':'flat',dv:netDev,vw:view,hp:netCanHelp()?1:0})+' (this one)',true]].concat(others.map(p=>[name(p.presence),false]));
   for(const [t,me] of rows){const d=document.createElement('div');d.className='tgdev'+(me?' me':'');d.textContent=t;L.appendChild(d)}
   if(!others.length){const d=document.createElement('div');d.className='tgdev none';d.textContent=IN_CLAUDE_ROOM?'Nobody else yet.':'Nobody else in room '+NET.code+' yet.';L.appendChild(d)}
   const w=!!NET.spect;$('#tgWatch').hidden=!w;$$('#tgMode button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===NET.mode));
   $('#tgPill').hidden=!w;$('#tgPillTxt').textContent=TG_MODES[NET.mode];
   $('#tgFollow').hidden=!w;$('#tgFollow').textContent=NET.follow?'Same view':'Own view';$('#tgFollow').setAttribute('aria-pressed',!NET.follow);
-  $('#tgLook').hidden=!w;$('#tgLook').textContent=NET.look?'Look only':'Editing';$('#tgLook').setAttribute('aria-pressed',NET.look);
-  $('#tgLookBox').checked=NET.look;$('#tgFollowBox').checked=NET.follow;$('#tgFollowRow').hidden=!w;
+  $('#tgLook').hidden=!w;if($('#tgTurn'))$('#tgTurn').hidden=!w;$('#tgLook').textContent=NET.look?'Look only':'Editing';$('#tgLook').setAttribute('aria-pressed',NET.look);
+  $('#tgLookBox').checked=NET.look;if($('#tgHelpRow')){$('#tgHelpRow').hidden=netDev!=='computer';$('#tgHelpBox').checked=!!NET.help}$('#tgFollowBox').checked=NET.follow;$('#tgFollowRow').hidden=!w;
   $('.tab[data-tab=together]')?.classList.toggle('live',others.length>0)}
 netInit();
+
+/* ---------------- the helper computer ----------------
+   A computer in the room (not in a headset) works out the parts for everyone, like Pentimento Park's build helper. Whenever the
+   design changes, its background worker does the boxes that changed, and each finished box goes out to the room, packed and
+   gzipped, labelled with a fingerprint of exactly what it was worked out from. A headset or phone still works its parts out
+   itself, and takes the computer's answer whenever that arrives first for the design it has right now, so the helper can only
+   make things quicker. */
+const NET_HCH=IN_CLAUDE_ROOM?3000:48000;          /* base64 per message: the artifact room takes 4 KiB a message, PeerJS much more */
+function netCanHelp(){return !!(NET&&NET.help&&netDev==='computer'&&!xrMode&&ENG.ok)}
+/* objects that point at each other (a screw and its face) go out as a list of nodes with references */
+function gPack(root){const ids=new Map(),N=[];
+  const enc=v=>{if(v===null||typeof v!=='object')return typeof v==='number'?Math.round(v*1e6)/1e6:v;let id=ids.get(v);if(id!==undefined)return {'@':id};
+    id=N.length;ids.set(v,id);N.push(null);let n;
+    if(ArrayBuffer.isView(v))n={"#":Array.from(v,x=>Math.round(x*1e6)/1e6),t:v.constructor.name};else if(Array.isArray(v))n=v.map(enc);else{n={};for(const k of Object.keys(v)){const x=v[k];if(typeof x!=='function'&&x!==undefined)n[k]=enc(x)}}
+    N[id]=n;return {'@':id}};
+  enc(root);return JSON.stringify(N)}
+function gUnpack(s){const N=JSON.parse(s),T={Float32Array,Float64Array,Int32Array,Uint32Array,Uint16Array,Uint8Array,Int16Array,Int8Array};
+  const out=N.map(n=>Array.isArray(n)?[]:n&&n['#']?new (T[n.t]||Float32Array)(n['#']):{});
+  const dec=v=>v&&typeof v==='object'&&!Array.isArray(v)&&'@' in v&&Object.keys(v).length===1?out[v['@']]:v;
+  N.forEach((n,i)=>{if(Array.isArray(n))n.forEach(x=>out[i].push(dec(x)));else if(!(n&&n['#']))for(const k of Object.keys(n))out[i][k]=dec(n[k])});return out[0]}
+async function gzB64(s){const cs=new Blob([s]).stream().pipeThrough(new CompressionStream('gzip')),b=new Uint8Array(await new Response(cs).arrayBuffer());let t='';for(let i=0;i<b.length;i+=8192)t+=String.fromCharCode.apply(null,b.subarray(i,i+8192));return btoa(t)}
+async function unB64(t){const b=Uint8Array.from(atob(t),c=>c.charCodeAt(0)),ds=new Blob([b]).stream().pipeThrough(new DecompressionStream('gzip'));return await new Response(ds).text()}
+const blockSigOf=b=>JSON.stringify({...serBlock(b),useAs:undefined})+cfgSig();
+/* on the helper: a box just came back from the worker, so pass it on (only the newest of each box waits in line) */
+async function netShareRes(name,sig,out){if(!netCanHelp()||!NET.room||NET.peersN<2||typeof CompressionStream==='undefined')return;
+  let txt;try{txt=await gzB64(gPack(out))}catch(e){console.warn(e);return}
+  const h=netHash(sig),id=Math.random().toString(36).slice(2,9),n=Math.ceil(txt.length/NET_HCH);
+  NET.queue=NET.queue.filter(m=>!(m.topic==='r'&&m.data.name===name));
+  for(let k=0;k<n;k++)NET.queue.push({topic:'r',data:{name,h,i:id,k,n,x:txt.slice(k*NET_HCH,(k+1)*NET_HCH)}});NET.helped=(NET.helped||0)+1}
+/* everywhere else: a box arrived from the helper */
+function netOnRes(m){const d=m.data;if(netCanHelp()||!d||typeof d.i!=='string'||typeof d.name!=='string'||!Number.isInteger(d.k)||!Number.isInteger(d.n)||d.n<1||d.n>2000||d.k<0||d.k>=d.n||typeof d.x!=='string')return;
+  const box=NET.rbox||(NET.rbox=new Map());let e=box.get(d.i);if(!e){e={name:d.name,h:d.h,n:d.n,parts:new Array(d.n),got:0};box.set(d.i,e);if(box.size>12)box.delete(box.keys().next().value)}
+  if(e.parts[d.k]!=null)return;e.parts[d.k]=d.x;e.got++;if(e.got<e.n)return;box.delete(d.i);
+  const b=blocks.find(x=>x.name===e.name);if(!b)return;const sig=blockSigOf(b);if(netHash(sig)!==e.h||(b._res&&b._sig===sig))return;
+  unB64(e.parts.join('')).then(txt=>{const out=gUnpack(txt);if(blockSigOf(b)!==sig||(b._res&&b._sig===sig))return;
+    engRevive(out,b,new Set());const {res,side}=out;res.panels.forEach(p=>{p.K=res.planes;p.KS=res.planeSets||null;p.block=b});Object.assign(b,side);b._res=res;b._sig=sig;NET.fromHelper=(NET.fromHelper||0)+1;
+    if(!blocks.some(x=>x._sig!==blockSigOf(x)))rebuildDone();else rebuild({cachedOnly:true})}).catch(err=>console.warn('helper parts',err))}
+
+/* ---------------- my designs: kept on this device ----------------
+   Keep a copy of the design under a name, and open it again later (here, or in the headset under Settings › Designs).
+   Opening one is an edit like any other: Undo goes back, and everyone in the room gets it. */
+function dsList(){try{const a=JSON.parse(localStorage.getItem('pgDesigns')||'[]');return Array.isArray(a)?a.filter(x=>x&&typeof x.n==='string'&&typeof x.j==='string'):[]}catch(e){return []}}
+function dsWrite(a){try{localStorage.setItem('pgDesigns',JSON.stringify(a.slice(0,40)));return true}catch(e){toast('This device is out of room for kept designs. Delete one first.');return false}}
+function dsKeep(name){const a=dsList(),n=(name||'').trim()||('Design '+(a.length+1)),j=JSON.stringify(serModel()),i=a.findIndex(x=>x.n===n);
+  const e={n,t:Date.now(),j};if(i>=0)a.splice(i,1);a.unshift(e);if(dsWrite(a)){toast('Kept “'+n+'”');dsUI()}return n}
+function dsOpen(i){const e=dsList()[i];if(!e)return;let d;try{d=JSON.parse(e.j)}catch(x){return}restoreModel(d);pushUndo(JSON.stringify(serModel()));toast('Opened “'+e.n+'”. Undo goes back.');if(xrMode){menuMsg='Opened '+e.n+'.';drawMenu()}}
+function dsDel(i){const a=dsList();a.splice(i,1);dsWrite(a);dsUI()}
+function dsWhen(t){const d=new Date(t),now=new Date();return d.toDateString()===now.toDateString()?d.toLocaleTimeString([],{hour:'numeric',minute:'2-digit'}):d.toLocaleDateString([],{month:'short',day:'numeric'})}
+function dsUI(){const L=$('#dsList');if(!L)return;L.innerHTML='';const a=dsList();
+  if(!a.length){const p=document.createElement('p');p.className='note';p.style.margin='4px 0 0';p.textContent='Nothing kept yet.';L.appendChild(p);return}
+  a.forEach((e,i)=>{const r=document.createElement('div');r.className='dsrow';const b=document.createElement('button');b.className='btn dsopen';b.title='Open this design';
+    const nm=document.createElement('b');nm.textContent=e.n;const w=document.createElement('span');w.textContent=dsWhen(e.t);b.append(nm,w);b.onclick=()=>dsOpen(i);
+    const x=document.createElement('button');x.className='btn dsdel';x.title='Delete “'+e.n+'”';x.setAttribute('aria-label','Delete '+e.n);x.textContent='✕';
+    x.onclick=()=>{if(x.dataset.sure){dsDel(i)}else{x.dataset.sure=1;x.textContent='Delete?';setTimeout(()=>{if(x.isConnected){delete x.dataset.sure;x.textContent='✕'}},2500)}};
+    r.append(b,x);L.appendChild(r)})}
+{const k=$('#dsKeep'),inp=$('#dsName');if(k){k.onclick=()=>{dsKeep(inp.value);inp.value=''};inp.addEventListener('keydown',e=>{e.stopPropagation();if(e.key==='Enter'){dsKeep(inp.value);inp.value=''}})}dsUI()}
+
+/* ---------------- turntable: a slow spin round the model, for recording ---------------- */
+var TURN={on:false};
+function turnTick(dt){if(!TURN.on||xrMode||(NET&&NET.spect&&NET.mode==='first'))return;const tg=(NET&&NET.look&&NET_LOOK)?NET_LOOK.oc.target:orbit.target;
+  camera.position.sub(tg).applyAxisAngle(new V(0,1,0),dt*Math.PI*2/40).add(tg);camera.lookAt(tg)}
+function turnSet(on){TURN.on=!!on;if($('#turnBox'))$('#turnBox').checked=TURN.on;const p=$('#tgTurn');if(p){p.setAttribute('aria-pressed',TURN.on);p.textContent=TURN.on?'Turning':'Turntable'}}
+if($('#turnBox'))$('#turnBox').onchange=e=>turnSet(e.target.checked);if($('#tgTurn'))$('#tgTurn').onclick=()=>turnSet(!TURN.on);

@@ -42,7 +42,7 @@ async def main():
         print('design A',await A.evaluate(sig),'| B',await B.evaluate(sig))
         print('peer',await A.evaluate("()=>new Promise(res=>{const p=new window.Peer('probe-'+Math.random().toString(36).slice(2,6));p.on('open',id=>res('open '+id));p.on('error',e=>res('err '+e.type+' '+e.message));setTimeout(()=>res('timeout'),5000)})"))
         print('srv',ps.stdout.read1(2000) if hasattr(ps.stdout,'read1') else '');print('turn-config on',await A.evaluate("()=>!!window.CHIKI_TURN&&!!window.__chikiNativePC"))
-        print('errs',errs[:5])
+        print('engine msgs',[e for e in errs if 'engine' in e][:3]);print('errs',[e for e in errs if 'GL Driver' not in e and 'api.github' not in e and 'Failed to load' not in e][:5])
         await b.close()
     srv.shutdown();ps.kill()
 asyncio.run(main())
