@@ -150,7 +150,7 @@
 <div id="mtoast"></div>
 <div id="flash" style="position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:20"></div>
 <input id="impFile" type="file" accept=".stl,.obj,.glb,.gltf,.ply,.3mf" style="display:none">
-<div id="hud">Left-drag sculpt · Right-drag orbit · Shift+right-drag pan · Wheel zoom<br>A add · C carve · S smooth · F flatten · B bridge · P paint · L climbers · 1–5 shapes · [ ] size · Z undo · Y redo</div>
+<div id="hud">Left-drag sculpt · Right-drag orbit · Shift+right-drag pan · Wheel zoom<br>A add · C carve · S smooth · F flatten · B bridge · P paint · L climbers · 1–5 shapes · + − size (or wheel while drawing) · Z undo · Y redo</div>
 
 <script type="module">
 import * as THREE from 'three';
@@ -855,6 +855,7 @@ function strokeBegin() {
 }
 function strokeApply(c, m, rmm) {
   if (!stroke.active) return false;
+  const r0 = stroke.hasLast && stroke.lastR ? stroke.lastR : rmm;
   if (ST.snap) c = snapP(c);
   if (ST.tool !== 'use') { CLM.brushP.copy(c); CLM.brushR = rmm; CLM.brushT = CLM.time; }   // climbers nearby get out of the way
   if (stroke.hasLast) SND.mv += c.distanceTo(stroke.last); SND.r = rmm;
@@ -866,7 +867,7 @@ function strokeApply(c, m, rmm) {
     const d = c.distanceTo(stroke.last);
     const step = Math.max(rmm * 0.3, VS * 0.6);
     const n = Math.min(30, Math.floor(d / step));
-    for (let s = 1; s <= n; s++) pts.push(stroke.last.clone().lerp(c, s / n));
+    for (let s = 1; s <= n; s++) { const p = stroke.last.clone().lerp(c, s / n); p.r = r0 + (rmm - r0) * s / n; pts.push(p); }
     if (n === 0) { if (tool !== 'smooth' && tool !== 'flatten') return false; pts.push(c.clone()); }
   }
   let changed = false;
@@ -882,7 +883,9 @@ function strokeApply(c, m, rmm) {
     stroke.plane = surfacePlane(stroke.targets[0], c.x, c.y, c.z, rmm);
     if (!stroke.plane) return false;
   }
+  const rEnd = rmm;
   for (const L of stroke.targets) for (const p of pts) {
+    const rmm = p.r || rEnd;
     if (tool === 'flatten') {
       const pl = stroke.plane;
       changed = stampFlatten(L, p.x, p.y, p.z, rmm, pl, stroke.rec) || changed;
@@ -902,7 +905,7 @@ function strokeApply(c, m, rmm) {
       if (mm) changed = stamp(L, -p.x, p.y, p.z, mm, shape, rmm, tool, stroke.rec) || changed;
     }
   }
-  stroke.last.copy(c); stroke.hasLast = true;
+  stroke.last.copy(c); stroke.hasLast = true; stroke.lastR = rmm;
   if (changed) { dimsDirty = true; lastEditAt = performance.now(); }
   return changed;
 }
@@ -3046,7 +3049,13 @@ const brushQ = (q) => ST.shape === 2 ? (ST.tool === 'carve' ? Q_CONE_UP : Q_CONE
 const raycaster = new THREE.Raycaster();
 const ndc = new THREE.Vector2();
 const bedPlane = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-const desk = { down: false, depth: 2, lastEvt: null };
+const desk = { down: false, depth: 2, lastEvt: null, pen: 1 };
+const DRAW_MIN = 1, DRAW_MAX = 33;   // thickness you can steer to while drawing (mm)
+const deskR = () => desk.pen < 1 && ST.pressure ? Math.max(DRAW_MIN, brushMM() * (0.25 + 0.75 * desk.pen)) : brushMM();
+function sizeStep(f) { const cur = brushMM(), hi = Math.max(DRAW_MAX, cur); ST.brushVR = clamp(cur * f, DRAW_MIN, hi) * S(); UIS.dirty = true; updateGhost(); mrailSync(); if (desk.down && desk.lastEvt) deskPointerMove(desk.lastEvt); }
+// while drawing, the mouse wheel thickens / thins the line instead of zooming
+window.addEventListener('wheel', (e) => { if (!desk.down || renderer.xr.isPresenting || !stroke.active) return; e.preventDefault(); e.stopImmediatePropagation(); sizeStep(e.deltaY < 0 ? 1.08 : 1 / 1.08); }, { capture: true, passive: false });
+const penOf = (e) => e.pointerType === 'pen' && e.pressure > 0 ? clamp(e.pressure, 0.05, 1) : 1;
 function rayFromEvent(e) { ndc.set(e.clientX / innerWidth * 2 - 1, -e.clientY / innerHeight * 2 + 1); raycaster.setFromCamera(ndc, camera); }
 function sculptHits() {
   const objs = []; for (const L of layers) if (L.visible) for (const m of L.meshes.values()) objs.push(m);
@@ -3199,7 +3208,8 @@ function deskPointerDown(e) {
   const hit = desk.surf ? stickHit(desk.surf) : null; if (!hit) desk.surf = null;   // starting off the clay: a free stroke at a fixed depth, as before
   if (!strokeBegin()) return;
   desk.down = true; capPtr(e);
-  const { c, q } = hit ? stickBrush(hit, brushMM()) : deskBrush(); strokeApply(c, quatToInvM(q, Mbuf), brushMM());
+  desk.pen = penOf(e);
+  const { c, q } = hit ? stickBrush(hit, deskR()) : deskBrush(); strokeApply(c, quatToInvM(q, Mbuf), deskR());
 }
 renderer.domElement.addEventListener('pointerdown', deskPointerDown);
 function deskPointerMove(e) {
@@ -3207,7 +3217,7 @@ function deskPointerMove(e) {
   if (UIS.tab === 'marbles' && !IMP.on) { if (!renderer.xr.isPresenting) mbMove(e); return; }
   if (IMP.on) { if (IMP.drag) impMove(e); return; }
   if (renderer.xr.isPresenting) return;
-  rayFromEvent(e); desk.lastEvt = e;
+  rayFromEvent(e); desk.lastEvt = e; if (desk.down) desk.pen = penOf(e);
   if (desk.down && desk.erase) { modelRoot.updateMatrixWorld(); const i = climberOnRay(raycaster.ray); if (i >= 0) eraseClimber(i); return; }
   if (desk.down && CLM.held >= 0) {
     // carry it just above whatever clay is under the pointer, or at the same depth in the air
@@ -3221,9 +3231,9 @@ function deskPointerMove(e) {
   if (BE.on && !desk.down) { const hit = raycaster.intersectObjects(Object.values(HANDLES), false)[0], k = hit ? hit.object.userData.kind : null; if (k !== BE.hover) { BE.hover = k; beRefresh(); } }
   if (desk.down && desk.surf) {   // riding the surface: off the clay, it just waits until the pointer comes back onto it
     const hit = stickHit(desk.surf); if (!hit) { ghost.visible = ghostMirror.visible = false; return; }
-    const { c, q } = stickBrush(hit, brushMM()); strokeApply(c, quatToInvM(q, Mbuf), brushMM()); placeGhost(c, q, brushMM(), true);
+    const { c, q } = stickBrush(hit, deskR()); strokeApply(c, quatToInvM(q, Mbuf), deskR()); placeGhost(c, q, deskR(), true);
   }
-  else if (desk.down) { const { c, q } = deskBrush(); strokeApply(c, quatToInvM(q, Mbuf), brushMM()); placeGhost(c, q, brushMM(), true); }
+  else if (desk.down) { const { c, q } = deskBrush(); strokeApply(c, quatToInvM(q, Mbuf), deskR()); placeGhost(c, q, deskR(), true); }
   else {
     const hit = stickOn() ? stickHit(stickTargets(false)) : null;
     if (hit) { const { c, q } = stickBrush(hit, brushMM()); placeGhost(c, q, brushMM(), true); }
@@ -3246,8 +3256,10 @@ window.addEventListener('keydown', (e) => {
   const k = e.key.toLowerCase();
   if ((e.ctrlKey || e.metaKey) && k === 'z') { e.shiftKey ? redo() : undo(); return; }
   // single-key shortcuts only when no modifier is held (Ctrl+C, Ctrl+S, Alt+… and browser shortcuts used to switch tools)
-  if (e.ctrlKey || e.metaKey || e.altKey || e.repeat) return;
+  if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
+  if ('[-_'.includes(e.key) || ']+='.includes(e.key)) { if (e.key.length === 1) { sizeStep(']+='.includes(e.key) ? 1.1 : 1 / 1.1); e.preventDefault(); return; } }
+  if (e.repeat) return;
   const was = ST.tool;
   setTimeout(() => { if (ST.tool !== was) toast(`${{ add: 'Add', carve: 'Carve', smooth: 'Smooth', bridge: 'Bridge', flatten: 'Flatten', paint: 'Paint' }[ST.tool] || ST.tool} (${k.toUpperCase()} key)`); }, 0);
   if (k === 'z') undo(); else if (k === 'y') redo();
@@ -3255,8 +3267,6 @@ window.addEventListener('keydown', (e) => {
   if (BE.on && (k === 'delete' || k === 'backspace')) beDelete();
   else if (k === 'a') { ST.tool = 'add'; updateGhost(); } else if (k === 'c') { ST.tool = 'carve'; updateGhost(); } else if (k === 's') { ST.tool = 'smooth'; updateGhost(); } else if (k === 'b') { ST.tool = 'bridge'; updateGhost(); } else if (k === 'p') { ST.tool = 'paint'; updateGhost(); } else if (k === 'l') { setTab('climbers'); } else if (k === 'f') { ST.tool = 'flatten'; updateGhost(); }
   else if (k >= '1' && k <= '5') { ST.shape = +k - 1; updateGhost(); }
-  else if (k === '[') { ST.brushVR = clamp(brushMM() / 1.15, 1, 80) * S(); UIS.dirty = true; }
-  else if (k === ']') { ST.brushVR = clamp(brushMM() * 1.15, 1, 80) * S(); UIS.dirty = true; }
 });
 
 
@@ -5735,7 +5745,7 @@ function drawClimberPanel(X, FW) {
   txt({ grab: 'Click clay to place one. Grab one to carry it; let go to drop it.', erase: 'Touch climbers to take them away (drag to sweep).',
     wall: 'Climbing walls: speckled holds anyone can climb.', slide: 'Slides: down only, and painting one smooths it.', keep: 'Keep off: decoration nobody climbs on.',
     wipe: 'Rub off painted walls, slides and keep-off.' }[mode], X, 524, 22, TH.dim, 'left', 500);
-  if (ST.tool === 'use') txt('[ ] or right stick: brush size', X + FW, 524, 22, TH.dim, 'right', 500);
+  if (ST.tool === 'use') txt('+ − or right stick: brush size', X + FW, 524, 22, TH.dim, 'right', 500);
   slider(X, 562, FW, 'Climber size', (Math.log(CLM.size) - Math.log(4)) / (Math.log(60) - Math.log(4)), `${CLM.size.toFixed(CLM.size < 10 ? 1 : 0)} mm tall`, (u) => { CLM.size = +(Math.exp(Math.log(4) + u * (Math.log(60) - Math.log(4)))).toFixed(1); lookU.uHold.value = Math.max(1.6, CLM.size * 0.17); }, 'Everyone together; each varies a little');
   ui.fillStyle = TH.hov; ui.fillRect(X, 690, FW, 3);
   const c = CLM.list[CLM.sel];
