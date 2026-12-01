@@ -5937,12 +5937,22 @@ function expLayers() { return layers.filter(l => l.visible && !(l.auto && !LOOK.
 // ───────────────────────── scale people: a posable mannequin at a real height and model scale, to design around.
 // Joints only bend as far as real ones do. Brush strokes with Paint on stick to the body (VR pull too), so you can pose
 // someone and draw the bench, chair or climbing hold around them. People are a guide: they don't print or export.
-const PER = { list: [], cur: -1, on: false, drag: null, grab: null, show: true };
+const PER = { list: [], cur: -1, on: false, drag: null, grab: null, show: true, sel: null };
 const PER_SCALES = [5, 8, 10, 12, 20, 25, 50, 100];
 const PER_MAT = new THREE.MeshStandardMaterial({ color: '#ff8a1f', roughness: 0.5, metalness: 0.05 });
 const PER_DOTM = new THREE.MeshBasicMaterial({ color: '#ffffff', depthTest: false, transparent: true, opacity: 0.95 });
 const PER_DOTH = new THREE.MeshBasicMaterial({ color: '#2bff88', depthTest: false, transparent: true, opacity: 0.95 });
 const PER_DOTG = new THREE.SphereGeometry(1, 14, 10);
+const PER_MATS = new THREE.MeshStandardMaterial({ color: '#ffd400', roughness: 0.45, metalness: 0.05, emissive: '#5a4300' });   // the picked body part
+const PNAME = { pelvis: 'Whole body', waist: 'Lower back', chest: 'Upper back', neck: 'Neck', head: 'Head', shoulder: 'shoulder', elbow: 'elbow', wrist: 'wrist', hip: 'hip', knee: 'knee', ankle: 'ankle' };
+const perJointName = (n) => { const sd = /[LR]$/.test(n) ? (n.endsWith('L') ? 'Left ' : 'Right ') : ''; return sd + PNAME[sd ? n.slice(0, -1) : n]; };
+function perAxisNames(n) {
+  const b = n.replace(/[LR]$/, '');
+  if (b === 'shoulder' || b === 'hip') return { x: 'Forward · back', z: 'Out to the side', y: 'Twist' };
+  if (b === 'elbow' || b === 'knee') return { x: 'Bend', y: 'Twist' };
+  if (b === 'wrist' || b === 'ankle') return { x: 'Up · down', z: 'Tilt', y: 'Twist' };
+  return { x: 'Lean forward · back', z: 'Lean sideways', y: 'Turn' };
+}
 // joints: name, parent, offset from the parent (fractions of height), range of motion in degrees [x0, x1, y0, y1, z0, z1].
 // The figure faces +Z with its left on +X; limbs hang down. x bends forward/back, z swings out to the side, y twists.
 const PJ = [
@@ -6017,6 +6027,14 @@ function perBuild(P) {
   for (const m of P.dots) { const p = m.userData.dot[1]; m.position.set(p[0] * H, p[1] * H, p[2] * H); m.scale.setScalar(dr); }
   perPlace(P);
 }
+// a rotation has two sets of angles (and each can wrap by 360°); take the one nearest the joint's current pose, so limits clamp the right way
+function perNear(q, cur, out) {
+  out.setFromQuaternion(q, 'XZY'); const P = Math.PI, T = 2 * P;
+  const wrap = (v, c) => v + Math.round((c - v) / T) * T;
+  const a = [wrap(out.x, cur.x), wrap(out.y, cur.y), wrap(out.z, cur.z)], b = [wrap(out.x + P, cur.x), wrap(out.y + P, cur.y), wrap(P - out.z, cur.z)];
+  const da = Math.abs(a[0] - cur.x) + Math.abs(a[1] - cur.y) + Math.abs(a[2] - cur.z), db = Math.abs(b[0] - cur.x) + Math.abs(b[1] - cur.y) + Math.abs(b[2] - cur.z);
+  const r = da <= db ? a : b; out.set(r[0], r[1], r[2], 'XZY'); return out;
+}
 function perClamp(n, e) {
   const L = PJL[n]; if (!L) return e;
   const D = DEG; e.x = clamp(e.x, L[0] * D, L[1] * D); e.y = clamp(e.y, L[2] * D, L[3] * D); e.z = clamp(e.z, L[4] * D, L[5] * D); return e;
@@ -6059,20 +6077,43 @@ function perSD(x, y, z) {
 const perOn = () => PER.show && XFEAT();
 const perDens = (x, y, z) => PER.list.length && perOn() ? clamp(0.5 - perSD(x, y, z) * INVW, 0, 1) : 0;
 const perMeshes = () => perOn() ? PER.list.flatMap(P => P.meshes) : [];
-function perShowDots() { PER.list.forEach((P, i) => { for (const m of P.dots) { m.visible = PER.on && i === PER.cur && perOn(); m.material = PER.drag && PER.drag.m === m ? PER_DOTH : PER_DOTM; } }); }
+function perShowDots() { PER.list.forEach((P, i) => { for (const m of P.meshes) m.material = PER.on && i === PER.cur && PER.sel && m.userData.cap[0] === PER.sel ? PER_MATS : PER_MAT; for (const m of P.dots) { m.visible = PER.on && i === PER.cur && perOn(); m.material = PER.drag && PER.drag.m === m ? PER_DOTH : PER_DOTM; } }); }
 function perVisible() { for (const P of PER.list) P.root.visible = perOn(); perShowDots(); }
 
 // ── posing: the dragged point chases the target; each joint in its chain turns toward it, then is held to its real range
+// arms and legs: solve the two bones directly (law of cosines), elbows pointing back and down, knees forward,
+// then hold each joint to its real range and polish with a few small turns
+function perLimb(P, top, mid, eff, local, targetW) {
+  const H = P.H, S = P.J[top], E = P.J[mid], arm = top.startsWith('shoulder'), side = top.endsWith('L') ? 1 : -1;
+  S.updateWorldMatrix(true, true);
+  const a = E.position.length(), b = E.worldToLocal(P.J[eff].localToWorld(local.clone())).length();
+  const t = S.parent.worldToLocal(targetW.clone()).sub(S.position), d0 = t.length(); if (d0 < 1e-6) return;
+  const d = clamp(d0, Math.abs(a - b) + 1e-3, a + b - 1e-3), dir = t.clone().multiplyScalar(1 / d0);
+  const pole = (arm ? new THREE.Vector3(side * 0.25, -0.35, -1) : new THREE.Vector3(side * 0.1, 0, 1)).normalize();
+  let pp = pole.clone().addScaledVector(dir, -pole.dot(dir)); if (pp.lengthSq() < 1e-6) pp = new THREE.Vector3(0, 0, arm ? -1 : 1).addScaledVector(dir, -dir.z); pp.normalize();
+  const al = Math.acos(clamp((a * a + d * d - b * b) / (2 * a * d), -1, 1)), u = dir.clone().multiplyScalar(Math.cos(al)).addScaledVector(pp, Math.sin(al));
+  const f = dir.clone().multiplyScalar(d).sub(u.clone().multiplyScalar(a)).normalize();
+  const q1 = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, -1, 0), u);
+  // twist the upper bone so its hinge bends toward the target (+Z local for elbows, -Z for knees)
+  let zd = f.clone().addScaledVector(u, -f.dot(u)); if (zd.lengthSq() < 1e-8) zd = pp.clone(); zd.normalize(); if (!arm) zd.negate();
+  const z1 = new THREE.Vector3(0, 0, 1).applyQuaternion(q1), phi = Math.atan2(u.dot(z1.clone().cross(zd)), z1.dot(zd));
+  const q = new THREE.Quaternion().setFromAxisAngle(u, phi).multiply(q1);
+  perNear(q, S.rotation, _spex); perClamp(top, _spex); S.rotation.copy(_spex);
+  const bend = Math.PI - Math.acos(clamp((a * a + b * b - d * d) / (2 * a * b), -1, 1));
+  _spex.set(arm ? -bend : bend, E.rotation.y, 0, 'XZY'); perClamp(mid, _spex); E.rotation.copy(_spex);
+}
 function perReach(P, dotM, targetW) {
   const [jn, pt, chain] = dotM.userData.dot, H = P.H, J = P.J[jn], local = _spv3x.set(pt[0] * H, pt[1] * H, pt[2] * H).clone();
-  for (let it = 0; it < 24; it++) {
+  if (chain.length === 2 && /^(elbow|knee)/.test(chain[0])) perLimb(P, chain[1], chain[0], jn, local, targetW);
+  const its = chain.length === 2 && /^(elbow|knee)/.test(chain[0]) ? 6 : 40;
+  for (let it = 0; it < its; it++) {
     for (const n of (it % 2 ? [...chain].reverse() : chain)) {
       const K = P.J[n]; K.updateWorldMatrix(true, false); J.updateWorldMatrix(true, false);
       const pk = K.getWorldPosition(new THREE.Vector3()), pe = J.localToWorld(local.clone());
       const v1 = pe.sub(pk), v2 = targetW.clone().sub(pk); if (v1.lengthSq() < 1e-12 || v2.lengthSq() < 1e-12) continue;
-      _spqx.setFromUnitVectors(v1.normalize(), v2.normalize()); const ang = 2 * Math.acos(clamp(_spqx.w, -1, 1)); if (ang > 0.5) _spqx.slerp(_spq2x.identity(), 1 - 0.5 / ang);
+      _spqx.setFromUnitVectors(v1.normalize(), v2.normalize()); const ang = 2 * Math.acos(clamp(_spqx.w, -1, 1)); if (ang > 0.25) _spqx.slerp(_spq2x.identity(), 1 - 0.25 / ang);
       const kw = K.getWorldQuaternion(new THREE.Quaternion()), pw = K.parent.getWorldQuaternion(new THREE.Quaternion());
-      const nl = pw.invert().multiply(_spqx).multiply(kw); _spex.setFromQuaternion(nl, 'XZY'); perClamp(n, _spex); K.rotation.copy(_spex);
+      const nl = pw.invert().multiply(_spqx).multiply(kw); perNear(nl, K.rotation, _spex); if (chain.length === 1) _spex.y = K.rotation.y; perClamp(n, _spex); K.rotation.copy(_spex);   // dragging a part swings it; twist stays on its slider
     }
     J.updateWorldMatrix(true, false); if (J.localToWorld(local.clone()).distanceTo(targetW) < 0.0002) break;
   }
@@ -6095,11 +6136,17 @@ function perFloorUnder() {   // the clay or bed under the pointer, not counting 
   return stickHit(t);
 }
 function perTouchHit(e) { rayFromEvent(e); return !!perDotOnScreen(e) || !!perBodyHit(); }
+// a body part as a handle: its far end swings around its own joint
+function perPart(jn, cap) { const a = cap[1], b = cap[2], end = Math.hypot(...b) >= Math.hypot(...a) ? b : a; return { userData: { dot: [jn, end, [jn]] } }; }
+function perCapAt(P, p) { let bi = 0, bd = 1e9; P.caps.forEach((c, i) => { const ab = c.b.clone().sub(c.a), t = clamp(p.clone().sub(c.a).dot(ab) / (ab.lengthSq() || 1), 0, 1), d = c.a.clone().addScaledVector(ab, t).distanceTo(p) - c.r; if (d < bd) { bd = d; bi = i; } }); return [PCAPS[bi], bd]; }
 function perDown(e) {
   rayFromEvent(e); const P = perCur(); if (!P) return false;
   const m = perDotOnScreen(e);
   if (m && m.userData.dot[2] !== 'move') { const wp = m.getWorldPosition(new THREE.Vector3()); PER.drag = { m, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), wp) }; perShowDots(); capPtr(e); return true; }
   const h = m ? { point: m.getWorldPosition(new THREE.Vector3()) } : perBodyHit(); if (!h) return false;
+  const jn = h.object && h.object.userData.cap ? h.object.userData.cap[0] : 'pelvis';
+  PER.sel = jn; UIS.dirty = true;
+  if (jn !== 'pelvis') { const piv = P.J[jn].getWorldPosition(new THREE.Vector3()); PER.drag = { m: perPart(jn, h.object.userData.cap), plane: new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(new THREE.Vector3()), piv) }; perShowDots(); capPtr(e); return true; }   // the part points where you drag, around its joint, in the plane facing you
   const lp = modelRoot.worldToLocal(h.point.clone()); PER.drag = { move: true, dx: P.x - lp.x, dz: P.z - lp.z }; perShowDots(); capPtr(e); return true;
 }
 function perMove(e) {
@@ -6117,7 +6164,11 @@ function perXR(R, trig, cModel) {
     let best = null, bd = Math.max(8, perMM(P) * 0.05);
     for (const m of P.dots) { const d = modelRoot.worldToLocal(m.getWorldPosition(new THREE.Vector3())).distanceTo(cModel); if (d < bd) { bd = d; best = m; } }
     if (best && best.userData.dot[2] !== 'move') { PER.drag = { m: best }; pulse(R, 0.3, 20); }
-    else if (best || perSD(cModel.x, cModel.y, cModel.z) < 6) { PER.drag = { move: true, dx: P.x - cModel.x, dz: P.z - cModel.z }; pulse(R, 0.3, 20); }
+    else if (best || perSD(cModel.x, cModel.y, cModel.z) < 6) {
+      const [cap] = best ? [PCAPS[0]] : perCapAt(P, cModel); PER.sel = cap[0]; UIS.dirty = true;
+      if (cap[0] !== 'pelvis') PER.drag = { m: perPart(cap[0], cap) }; else PER.drag = { move: true, dx: P.x - cModel.x, dz: P.z - cModel.z };
+      pulse(R, 0.3, 20);
+    }
     perShowDots();
   }
   if (!trig) { if (PER.drag) { PER.drag = null; perShowDots(); } return; }
@@ -6129,11 +6180,11 @@ function perXR(R, trig, cModel) {
 function perOpen() {
   if (IMP.on || !XFEAT()) return;
   if (UIS.tab === 'climbers' || UIS.tab === 'marbles') setTab('brush');
-  if (!PER.list.length) { PER.list.push(perNew()); PER.cur = 0; toast(renderer.xr.isPresenting ? 'Trigger on a dot to pose, on the body to carry' : 'Drag the dots to pose. Drag the body to move it'); }
+  if (!PER.list.length) { PER.list.push(perNew()); PER.cur = 0; toast(renderer.xr.isPresenting ? 'Trigger on a dot to reach, on a body part to bend it' : 'Drag the dots to reach. Tap a body part to bend it'); }
   if (PER.cur < 0) PER.cur = PER.list.length - 1;
   PER.on = true; PER.show = true; perVisible(); UIS.dirty = true; if (PHONE_ON) document.body.classList.add('sheet');
 }
-function perClose() { PER.on = false; PER.drag = null; perShowDots(); UIS.dirty = true; }
+function perClose() { PER.sel = null; PER.on = false; PER.drag = null; perShowDots(); UIS.dirty = true; }
 function perRemove() { const P = perCur(); if (!P) return; modelRoot.remove(P.root); P.meshes.forEach(m => m.geometry.dispose()); PER.list.splice(PER.cur, 1); PER.cur = PER.list.length - 1; if (!PER.list.length) perClose(); perShowDots(); UIS.dirty = true; }
 function perAdd() { const o = perCur(); const P = perNew(o ? { H: o.H, sc: o.sc, x: clamp(o.x + perMM(o) * 0.35, -HALF + 10, HALF - 10), z: o.z, floor: o.floor } : {}); PER.list.push(P); PER.cur = PER.list.length - 1; perShowDots(); }
 function perClearAll() { for (const P of PER.list) { modelRoot.remove(P.root); P.meshes.forEach(m => m.geometry.dispose()); } PER.list.length = 0; PER.cur = -1; PER.on = false; }
@@ -6141,7 +6192,7 @@ const ftin = (cm) => { const t = Math.round(cm / 2.54), f = Math.floor(t / 12); 
 function drawPerson(X, FW) {
   const P = perCur(); if (!P) { perClose(); return; }
   const xr = renderer.xr.isPresenting, half = (FW - 20) / 2;
-  txt(xr ? 'Trigger on a dot to pose it, on the body to carry it' : 'Drag the dots to pose. Drag the body to move it', X, 232, 26, TH.body, 'left', 700);
+  txt(xr ? 'Trigger: dots reach, a body part bends, the hips carry' : 'Drag dots to reach. Tap a body part to bend it. Hips move it', X, 232, 26, TH.body, 'left', 700);
   slider(X, 286, FW, 'Real height', (P.H - 50) / 170, `${Math.round(P.H)} cm · ${ftin(P.H)}`, (u) => { P.H = Math.round(50 + u * 170); perBuild(P); });
   txt('Model scale', X, 420, 30, TH.sub, 'left', 700);
   const w8 = (FW - 3 * 12) / 4;
@@ -6151,10 +6202,19 @@ function drawPerson(X, FW) {
   txt('Pose', X, 690, 30, TH.sub, 'left', 700);
   const names = Object.keys(PPOSES), w5 = (FW - 4 * 10) / 5;
   names.forEach((n, i) => button(X + (i % 5) * (w5 + 10), 714 + Math.floor(i / 5) * 72, w5, 62, n, { fs: 22, click: () => perPose(P, PPOSES[n]) }));
+  const sel = PER.sel && PER.sel !== 'pelvis' && PJL[PER.sel] ? PER.sel : null;
+  if (sel) {   // fine-tune one joint, inside its real range
+    const L = PJL[sel], nm = perAxisNames(sel), axes = [['x', 0], ['z', 4], ['y', 2]].filter(([k, i]) => nm[k] && L[i + 1] > L[i]), w = (FW - (axes.length - 1) * 16) / axes.length;
+    axes.forEach(([k, i], j) => { const r = P.J[sel].rotation, deg = r[k] / DEG; slider(X + j * (w + 16), 878, w, nm[k], (deg - L[i]) / (L[i + 1] - L[i]), `${Math.round(deg)}°`, (u) => { r[k] = (L[i] + u * (L[i + 1] - L[i])) * DEG; perPlace(P); }); });
+    button(X, 980, half, 70, `Reset ${perJointName(sel).toLowerCase()}`, { fs: 24, click: () => { P.J[sel].rotation.set(0, 0, 0); perPlace(P); } });
+    button(X + half + 20, 980, half, 70, 'Unpick', { fs: 24, click: () => { PER.sel = null; perShowDots(); } });
+    txt(perJointName(sel), X + FW, 690, 30, TH.text, 'right', 900);
+  } else {
   slider(X, 878, half, 'Turn', (P.yaw + 180) / 360, `${Math.round(P.yaw)}°`, (u) => { P.yaw = Math.round(u * 360 - 180); perPlace(P); });
   slider(X + half + 20, 878, half, 'Lift', P.lift / 120, `${Math.round(P.lift)} mm`, (u) => { P.lift = Math.round(u * 120); perPlace(P); });
   button(X, 980, half, 70, 'Copy left side to right', { fs: 24, click: () => perMirror(P) });
   button(X + half + 20, 980, half, 70, PER.list.length > 1 ? `Person ${PER.cur + 1} of ${PER.list.length} ›` : '+ Another person', { fs: 24, click: () => { if (PER.list.length > 1) { PER.cur = (PER.cur + 1) % PER.list.length; perShowDots(); } else perAdd(); } });
+  }
   txt('Joints only bend as far as real ones. With Paint on, brush strokes stick to the body.', X, 1080, 22, TH.dim, 'left', 500);
   const w3 = (FW - 2 * 16) / 3;
   button(X, 1104, w3, 84, 'Done', { on: true, accent: '#2bff88', fs: 30, click: perClose });
