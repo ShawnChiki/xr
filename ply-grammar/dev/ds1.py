@@ -12,6 +12,7 @@ async def main():
         await pg.goto(f'http://127.0.0.1:{port}/index.html');await pg.wait_for_timeout(600)
         await pg.evaluate("d=>{localStorage.clear();localStorage.setItem('plyGrammar.v2',JSON.stringify(d))}",json.load(open(SP+'d_user5.json')));await pg.reload();await pg.wait_for_timeout(3000)
         s0=await pg.evaluate(SIG)
+        await pg.click('.kphase [data-ph=export]');await pg.wait_for_timeout(800)   # My designs is under Export in the Kit look
         await pg.fill('#dsName','Step box');await pg.click('#dsKeep');await pg.wait_for_timeout(300)
         await pg.evaluate("()=>{const b=__blocks[0];b.sizer.scale.y+=10;__net.updateMass(b);__net.save()}");await pg.wait_for_timeout(800)
         s1=await pg.evaluate(SIG)
@@ -19,7 +20,7 @@ async def main():
         s2=await pg.evaluate(SIG)
         print('kept',s0,'| edited',s1,'| opened again',s2,'| back:',s0==s2)
         await pg.click('#undoBtn');await pg.wait_for_timeout(1200);print('undo after open:',await pg.evaluate(SIG))
-        await pg.evaluate("()=>document.querySelector('.tab[data-tab=model]').click()");await pg.wait_for_timeout(500)
+        await pg.wait_for_timeout(300)
         await pg.screenshot(path=SP+'ds_panel.png',clip={'x':0,'y':0,'width':420,'height':850})
         c0=await pg.evaluate("()=>__cam.position.toArray().map(Math.round)");await pg.evaluate("()=>{document.querySelector('#turnBox').click()}");await pg.wait_for_timeout(3000)
         print('turntable camera',c0,'->',await pg.evaluate("()=>__cam.position.toArray().map(Math.round)"))

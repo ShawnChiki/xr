@@ -1894,7 +1894,7 @@ function rebuild(o={}){/* drawn solids that were moved, pushed or copied: see ag
     else{const E=selCleat.b.cleatEdit;if(/#a\d+$/.test(selCleat.key)&&E?.[selCleat.key]&&!E[selCleat.key].off){delete E[selCleat.key];toast('No room for another block there: a rib, a slot or another block is in the way.')}selCleat=null}}
   if(selPanel&&!lastPanels.some(p=>p.label===selPanel))selPanel=null;for(const l of [...selMore])if(!lastPanels.some(p=>p.label===l))selMore.delete(l);
   highlightPanel();updatePanelBar();showEdge();updateSection();const _t2=performance.now();
-  layoutDirty=true;if(view==='sheets'){layout();drawFlat()}
+  layoutDirty=true;if(flatOn()){layout();drawFlat()}
   updateSheetsPanel();updateScrewPanel();updateMachinePanel();refreshThin();
   Object.assign(PERF,{panelize:_tp,meshes:_t2-_t1,nest:performance.now()-_t2,total:performance.now()-_t0});
   if(view==='test'&&typeof buildTest==='function'&&!T.anim)buildTest(true);
@@ -2100,7 +2100,7 @@ function ctxOpen(x,y,title,items){ctxEl.innerHTML='';if(title){const d=document.
 addEventListener('pointerdown',e=>{if(!ctxEl.hidden&&!e.target.closest('#ctx'))ctxClose()},true);addEventListener('keydown',e=>{if(e.key==='Escape')ctxClose()});addEventListener('wheel',ctxClose,{passive:true});
 renderer.domElement.addEventListener('contextmenu',e=>e.preventDefault());
 renderer.domElement.addEventListener('pointerdown',e=>{ctxDown=e.button===2?{x:e.clientX,y:e.clientY}:null});
-renderer.domElement.addEventListener('pointerup',e=>{if(e.button!==2||!ctxDown||xrMode)return;const mv=Math.hypot(e.clientX-ctxDown.x,e.clientY-ctxDown.y);ctxDown=null;if(mv>5)return;ctxMenu(e)});
+renderer.domElement.addEventListener('pointerup',e=>{if(e.button!==2||!ctxDown||xrMode)return;if(typeof sdOn==='function'&&sdOn()&&SD.a){ctxDown=null;sdEnd();$('#hint').textContent=HINTS.mass;return}const mv=Math.hypot(e.clientX-ctxDown.x,e.clientY-ctxDown.y);ctxDown=null;if(mv>5)return;ctxMenu(e)});
 /* what kind of joint an edge is, one click away: the nearest joint to a point on a box */
 function jointNear(b,P,reach){let best=null;for(const jt of b?.joints||[]){const ab=jt.b.clone().sub(jt.a),tt=THREE.MathUtils.clamp(P.clone().sub(jt.a).dot(ab)/ab.lengthSq(),0,1),d=P.distanceTo(jt.a.clone().addScaledVector(ab,tt));if(!best||d<best.d)best={d,jt}}return best&&best.d<(reach||Math.max(2.5*(b.tModel||.75),1.5))?best.jt:null}
 function jointItems(b,jt){const o=b.edgeOpts[jt.key]||{},cur=o.joint||'auto',[fA,fB]=jt.faces,set=(k,v)=>()=>{const c={...(b.edgeOpts[jt.key]||{})};if(v==null)delete c[k];else c[k]=v;if(Object.keys(c).length)b.edgeOpts[jt.key]=c;else delete b.edgeOpts[jt.key];rebuild();save();selEdge={b,key:jt.key};showEdge()},
@@ -2321,6 +2321,7 @@ function layout(){
 const fc=$('#flat'),fx=fc.getContext('2d');let cam={z:4,ox:40,oy:400};
 function fitFlat(){const W=S.sheetW,H=S.sheetH,n=Math.max(1,sheets.length),tw=n*W+(n-1)*W*.08,cw=fc.clientWidth,ch=fc.clientHeight;
   cam.z=Math.min((cw-48)/tw,(ch-140)/H);cam.ox=(cw-tw*cam.z)/2;cam.oy=ch/2+H*cam.z/2+20;}
+var KSPLIT=false;function flatOn(){return view==='sheets'||KSPLIT}
 function drawFlat(){
   const dpr=Math.min(2,devicePixelRatio),cw=fc.clientWidth,ch=fc.clientHeight;
   if(fc.width!==cw*dpr||fc.height!==ch*dpr){fc.width=cw*dpr;fc.height=ch*dpr}
@@ -2475,7 +2476,7 @@ $$('#machineSeg button').forEach(b=>b.onclick=()=>{S.machine=b.dataset.m;updateM
 let sel=null,selCut=null,mode='push',view='mass';
 const ray=new THREE.Raycaster(),mouse=new THREE.Vector2();let down=null;
 renderer.domElement.addEventListener('pointerdown',e=>{down={x:e.clientX,y:e.clientY,giz:tc.axis!==null||secTC.axis!==null}});
-renderer.domElement.addEventListener('pointerup',e=>{if(!down)return;const moved=Math.hypot(e.clientX-down.x,e.clientY-down.y);const g=down.giz;down=null;if(e.button===2)return;/* a right-click belongs to its menu */if(moved>5||g||tc.dragging||secTC.dragging)return;
+renderer.domElement.addEventListener('pointerup',e=>{if(!down)return;const moved=Math.hypot(e.clientX-down.x,e.clientY-down.y);const g=down.giz;down=null;if(e.button===2)return;/* a right-click belongs to its menu */if(moved>5||g||tc.dragging||secTC.dragging)return;if(typeof sdOn==='function'&&sdOn())return;
   const r=renderer.domElement.getBoundingClientRect();mouse.set((e.clientX-r.left)/r.width*2-1,-(e.clientY-r.top)/r.height*2+1);ray.setFromCamera(mouse,camera);
   if(!xrMode&&noteClick(e))return;
   const targets=[],seen=o=>{for(;o;o=o.parent)if(!o.visible)return false;return true};if(sel){sel.cuts.forEach(c=>{if(seen(c.userData.vis))targets.push(c.userData.vis)});if(mode!=='push')sel.carves.forEach(c=>{if(seen(c.userData.vis))targets.push(c.userData.vis)})}
@@ -2514,6 +2515,7 @@ function layOn(h){const b=h.b,n=h.f.pl.n.clone().normalize(),q=new Q().setFromUn
   if(mn.x<1e8)b.pivot.position.sub(new V((mn.x+mx.x)/2,mn.y,(mn.z+mx.z)/2));updateMass(b);if(sel!==b)select(b);showFace(null);renderModelPanel();schedule();save();toast('Laid on that face.')}
 function attachGizmo(){
   if(view==='test'||view==='build'){tc.detach();return}
+  if(mode==='draw'||mode==='erase'){$$('#gizmoSeg [data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));$('#tiltFree').hidden=true;tc.detach();return}
   $('#tiltFree').hidden=mode!=='tilt'||xrMode;
   if(mode==='tilt'&&!xrMode&&shapeView()){$$('#gizmoSeg [data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===mode));if(tilt.target){tc.setMode('rotate');tc.setSpace('local');tc.showX=true;tc.showY=tc.showZ=!tilt.target.hinge;tc.attach(tiltH)}else tc.detach();return}
   tc.showX=tc.showY=tc.showZ=true;
@@ -2527,7 +2529,7 @@ function attachGizmo(){
   tc.attach(selCut?(cv&&gm==='scale'?selCut.userData.sizer:selCut):(gm==='scale'?sel.sizer:sel.pivot));
   $$('#gizmoSeg [data-mode]').forEach(b=>{b.setAttribute('aria-pressed',b.dataset.mode===mode);if(b.dataset.mode==='scale')b.disabled=!!selCut&&!cv});
 }
-function setMode(m,quiet){if((m==='push'||m==='tilt'||m==='lay')&&!shapeView())setView('mass');if(m!=='tilt')tilt.target=null;mode=m;$$('#gizmoSeg [data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m));if(!quiet)attachGizmo()}
+function setMode(m,quiet){if((m==='draw'||m==='erase')&&view!=='mass')setView('mass');else if((m==='push'||m==='tilt'||m==='lay')&&!shapeView())setView('mass');if(m!=='draw'&&typeof sdEnd==='function')sdEnd();document.body.classList.toggle('sdraw',m==='draw'||m==='erase');document.body.classList.toggle('serase',m==='erase');if(m!=='tilt')tilt.target=null;mode=m;$$('#gizmoSeg [data-mode]').forEach(b=>b.setAttribute('aria-pressed',b.dataset.mode===m));if(!quiet)attachGizmo()}
 $$('#gizmoSeg [data-mode]').forEach(b=>b.onclick=()=>setMode(b.dataset.mode));
 let snap=true;function applySnap(){tc.setTranslationSnap(snap?1:null);tc.setRotationSnap(snap?THREE.MathUtils.degToRad(15):null);tc.setScaleSnap(snap?1:null);$('#snapBtn').setAttribute('aria-pressed',snap)}
 $('#snapBtn').onclick=()=>{snap=!snap;applySnap()};applySnap();
@@ -2720,10 +2722,10 @@ $$('[data-k]').forEach(el=>el.addEventListener('change',()=>{const k=el.dataset.
   if(k==='scaleDen'&&(old===1)!==(S[k]===1)){Object.assign(S,S[k]===1?FULL_DEF:MODEL_DEF);S.rateSet=true;syncInputs()}
   updateMachinePanel();if(k==='keyShape'||k==='fitTol'||k==='bitD'||k==='fullThk'||k==='stock'||k==='scaleDen')setTimeout(drawKeyDg,400);
   if(TEST_KEYS.has(k)){save();if(view==='test')buildTest(true);return}
-  if(k==='showPaths'){save();if(view==='sheets')drawFlat();return}
+  if(k==='showPaths'){save();if(flatOn())drawFlat();return}
   if(k==='priceOn'){$('#price').hidden=!S.priceOn;if(S.priceOn)updateSheetsPanel(true);save();return}
   if(k==='sheetCost'||k==='screwCost'||k==='feed'||k==='shopRate'){S.rateSet=true;updateCost();save();return}
-  if((k==='sheetW'||k==='sheetH'||k==='gap')&&!S.splice){updateSheetsPanel();if(view==='sheets'){fitFlat();drawFlat()}save();return}
+  if((k==='sheetW'||k==='sheetH'||k==='gap')&&!S.splice){updateSheetsPanel();if(flatOn()){fitFlat();drawFlat()}save();return}
   schedule()}));
 /* diagrams: a field and its dimension light up together */
 function lite(k,on){const el=document.querySelector(`[data-k="${k}"]`);if(!on&&el&&document.activeElement===el)return;
@@ -3305,7 +3307,7 @@ async function trySplits(){if(splitBusy)return;splitBusy=true;const say=m=>{cons
     const trials=cands.map(c=>[c]);for(let i=0;i<Math.min(3,cands.length);i++)for(let j=i+1;j<Math.min(3,cands.length);j++)trials.push([cands[i],cands[j]]);
     say('Trying '+trials.length+' ways of splitting a part…');await new Promise(r=>setTimeout(r,30));
     for(const tr of trials){tr.forEach(c=>{(c.b.forceSplit=c.b.forceSplit||{})[c.label]=2});dirty=true;rebuild();layoutDirty=true;layout();
-      if(sheets.length<n0){save();updateSheetsPanel(true);if(view==='sheets'){fitFlat();drawFlat()}
+      if(sheets.length<n0){save();updateSheetsPanel(true);if(flatOn()){fitFlat();drawFlat()}
         say(`Split ${tr.map(c=>c.label).join(' and ')} into two keyed pieces${tr.length>1?' each':''}: ${n0} sheets down to ${sheets.length}, saving ${money((n0-sheets.length)*S.sheetCost)}. Glue and mallet the halves together before that part goes in.`);renderSplitUI();return}
       tr.forEach(c=>{delete c.b.forceSplit[c.label]});await new Promise(r=>setTimeout(r,0))}
     dirty=true;rebuild();updateSheetsPanel(true);say(`No split of one or two parts gets under ${n0} sheets. A slightly smaller obstacle would.`)}
@@ -3326,7 +3328,7 @@ function drawKeyDg(){const el=$('#keyDg');if(!el)return;const k=scl(),t=thkModel
   if(nt)nt.textContent=`The socket is cut ${inch(G.ftol)} bigger than the key all round (that is Fit gap per side, under Joints), so the key goes in with glue and a mallet tap. Two keys go on every seam that has room for them, and each one points whichever way leaves the most wood around its head.`+(cl.length?` In this design the closest a key comes to a slot or an edge is ${inch(Math.min(...cl))}.`:'')}
 function renderSplitUI(){drawKeyDg();const n=blocks.reduce((a,b)=>a+Object.keys(b.forceSplit||{}).length,0),el=$('#splitUndo');if(el){el.hidden=!n;el.textContent=n>1?`Rejoin the ${n} split parts`:'Rejoin the split part'}}
 $('#splitTry').onclick=trySplits;$('#pSplit').onclick=()=>{$('#priceCard').hidden=true;trySplits()};
-$('#splitUndo').onclick=()=>{blocks.forEach(b=>{b.forceSplit={}});dirty=true;rebuild();save();updateSheetsPanel(true);if(view==='sheets'){fitFlat();drawFlat()}$('#splitNote').textContent='Parts rejoined.';renderSplitUI()};
+$('#splitUndo').onclick=()=>{blocks.forEach(b=>{b.forceSplit={}});dirty=true;rebuild();save();updateSheetsPanel(true);if(flatOn()){fitFlat();drawFlat()}$('#splitNote').textContent='Parts rejoined.';renderSplitUI()};
 $('#priceChip').onclick=()=>{const c=$('#priceCard'),open=c.hidden;c.hidden=!open;$('#priceChip').setAttribute('aria-expanded',open);if(open&&(dirty||sheetsStale)){freshen();updateSheetsPanel(true)}};
 $('#priceHide').onclick=()=>{S.priceOn=false;$('#price').hidden=true;$('#priceCard').hidden=true;syncInputs();save();toast('Price tag hidden. Bring it back in Sheets › Cost.')};
 $('#priceRates').onclick=()=>{$('#priceCard').hidden=true;if($('.tab[data-tab=sheets]').getAttribute('aria-selected')!=='true'||$('#app').classList.contains('collapsed'))$('.tab[data-tab=sheets]').click();setTimeout(()=>$('#sheetCost')?.scrollIntoView({block:'center'}),60)};
@@ -3364,7 +3366,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{const on=t.getAttribute('aria-selected')===
   $$('.sec').forEach(s=>s.hidden=s.dataset.sec!==t.dataset.tab);
   const tb=t.dataset.tab;if(tb==='sheets'){freshen();if(sheetsStale)updateSheetsPanel(true)}
   if(tb==='test')setView('test');else if(tb==='build')setView('build');else if(tb==='sheets'||tb==='machine')setView('sheets');else if((tb==='joints'||tb==='marks')&&view!=='panels')setView('panels');else if(tb==='model'&&(view==='sheets'||view==='test'||view==='build'))setView('mass');resize()});
-const HINTS={mass:'Push (P): drag a face to push or pull it, an edge to move both its faces, a corner to move all three. Tilt (T): click a face and it hinges on the edge nearest your click; turn the ring to swing it in. Free (or Shift+click) tilts about the middle instead. Lay flat: click the face it should sit on. Planes (V) hides the cut planes. Move (W), Rotate (E), Size (R) use the gumball.',panels:'Click a part to hide or isolate it (H, I); Shift+click picks several. Right-click anything for its menu. Section has Turn, to swing the cut to any angle. Push and Tilt work here too. A red ring is a screw clash: fix it in Screws & labels.',sheets:'Drag to pan, scroll or pinch to zoom. Dashed orange is the bit path, green crosses are drill points.',build:'Back and Next step through the build. Click any part to jump to its step. Drag to orbit.',test:'Click the ground ring to pick where the hit comes from, then Hit. Click the top to land on it. Red tips, orange slides, green holds.'};
+const HINTS={mass:'Draw (D): tap where a line starts, then where it ends, and on round the shape; tap the first corner to close it. Drag a face you drew to pull it out as a block. Erase (X): tap a line, a corner or a box. Push (P): drag a face to push or pull it, an edge to move both its faces, a corner to move all three. Tilt (T): click a face and it hinges on the edge nearest your click; turn the ring to swing it in. Free (or Shift+click) tilts about the middle instead. Lay flat: click the face it should sit on. Planes (V) hides the cut planes. Move (W), Rotate (E), Size (R) use the gumball.',panels:'Click a part to hide or isolate it (H, I); Shift+click picks several. Right-click anything for its menu. Section has Turn, to swing the cut to any angle. Push and Tilt work here too. A red ring is a screw clash: fix it in Screws & labels.',sheets:'Drag to pan, scroll or pinch to zoom. Dashed orange is the bit path, green crosses are drill points.',build:'Back and Next step through the build. Click any part to jump to its step. Drag to orbit.',test:'Click the ground ring to pick where the hit comes from, then Hit. Click the top to land on it. Red tips, orange slides, green holds.'};
 /* tips sit behind a small button and start closed; a live read-out while you drag (a size, a distance) shows either way */
 function syncTips(){$('#tips').classList.toggle('open',!!S.tipOpen);$('#tipBtn').setAttribute('aria-expanded',!!S.tipOpen)}
 $('#tipBtn').onclick=()=>{S.tipOpen=!S.tipOpen;syncTips();save()};
@@ -3375,11 +3377,11 @@ function showPlanes(){const on=view==='mass'&&S.showPlanes!==false;blocks.forEac
 function togglePlanes(){S.showPlanes=S.showPlanes===false;if(S.showPlanes===false&&selCut){selCut=null}showPlanes();attachGizmo();renderModelPanel();save()}
 function setView(v){view=v;skDraw();if(typeof figShow==='function')figShow();if(v!=='mass')freshen();showPlanes();$$('#viewSeg button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.view===v));
   massGroup.visible=v==='mass';panelGroup.visible=v==='panels';if(gapMesh)gapMesh.visible=v==='panels';testGroup.visible=v==='test';asmGroup.visible=v==='build';if(v==='test'){T.anim=null;buildTest()}if(v==='build')buildAsm(true);$('#explodeSeg').hidden=v!=='panels';$('#noteSeg').hidden=v!=='panels'&&v!=='mass';if(v!=='panels'&&v!=='mass'){noteMode=false;notePopClose()}drawNotes();renderNotes();$('#explodeBtn').hidden=v!=='panels';updatePanelBar();updateSection();showEdge();
-  $('#flat').hidden=v!=='sheets';host.style.visibility=v==='sheets'?'hidden':'visible';$('#gizmoSeg').style.visibility=v==='sheets'||v==='test'||v==='build'?'hidden':'visible';
+  $('#flat').hidden=v!=='sheets'&&!KSPLIT;host.style.visibility=v==='sheets'?'hidden':'visible';$('#gizmoSeg').style.visibility=v==='sheets'||v==='test'||v==='build'?'hidden':'visible';
   if(v==='build'&&$('.tab[data-tab=build]').getAttribute('aria-selected')!=='true')$('.tab[data-tab=build]').click();
   if(v==='test'&&$('.tab[data-tab=test]').getAttribute('aria-selected')!=='true')$('.tab[data-tab=test]').click();
   $('#hint').textContent=HINTS[v];attachGizmo();
-  if(v==='sheets'){layoutDirty=true;layout();fitFlat();drawFlat()}}
+  if(v==='sheets'||KSPLIT){layoutDirty=true;layout();fitFlat();drawFlat()}}
 $$('#viewSeg button').forEach(b=>b.onclick=()=>setView(b.dataset.view));
 
 addEventListener('keydown',e=>{if(e.target.closest('input,select,textarea'))return;const k=e.key.toLowerCase();
@@ -3398,7 +3400,7 @@ addEventListener('keydown',e=>{if(e.target.closest('input,select,textarea'))retu
 var xrMode=null;
 function applyTheme(){scene.background=xrMode==='ar'?null:new THREE.Color(tok('--stage'));if(grid){world.remove(grid);grid.geometry.dispose()}
   grid=new THREE.GridHelper(288,24,new THREE.Color(tok('--grid')),new THREE.Color(tok('--grid')));grid.material.transparent=true;grid.material.opacity=.9;world.add(grid);
-  if(sel)sel.lines.material.color.set(tok('--accent'));if(view==='sheets')drawFlat()}
+  if(sel)sel.lines.material.color.set(tok('--accent'));if(flatOn())drawFlat()}
 matchMedia('(prefers-color-scheme: dark)').addEventListener('change',applyTheme);
 new MutationObserver(applyTheme).observe(document.documentElement,{attributes:true,attributeFilter:['data-theme']});
 
@@ -3660,10 +3662,12 @@ function skEraseEnd(){if(!skMarkV.size&&!skMarkE.size)return;const nv=skMarkV.si
 /* ---- grip near the pen tip: take hold of a corner, a line or a face and move it; the solver keeps every face flat ---- */
 function skGrabStart(c,h){const fr=skFrame(c),P0={};for(const id of h.ids)P0[id]=world.localToWorld(skV(SKX[id]));
   const d={kind:h.kind,ids:h.ids,id:h.id,key:h.key,P0,f0:fr,F:SKF,hold:skHold(h.ids),before:JSON.stringify(SK),X0:JSON.stringify(SKX)};
-  if(h.kind==='face'){d.c0=world.localToWorld(skV(h.c));d.n0=skV(h.n).transformDirection(world.matrixWorld).normalize();d.island=SKF.faces.some(g=>g.holes.some(H=>EW.faceKey(H)===h.key))}
+  if(h.kind==='face'){d.c0=world.localToWorld(skV(h.c));d.n0=skV(h.n).transformDirection(world.matrixWorld).normalize();d.island=SKF.faces.some(g=>g.holes.some(H=>EW.faceKey(H)===h.key));
+    /* a face on its own (no other face along its sides): pulled out, it keeps its loop as the block's bottom */
+    const f=SKF.faces.find(x=>x.key===h.key),mine=new Set(f?f.ids:[]);d.lone=!!f&&!d.island&&!SKF.faces.some(g=>g!==f&&g.ids.filter(id=>mine.has(id)).length>=2)}
   c.userData.skGrab=d;buzz(c,.5,30);menuMsg=h.kind==='face'?(d.island?'Push or pull: it comes out as a block.':'Holding a face. Trigger: pull it out as a new block.'):h.kind==='edge'?'Holding a line.':'Holding a corner. Drop it on another corner to join them.';drawMenu()}
 function skGrabMove(c){const d=c.userData.skGrab,fr=skFrame(c);let T=fr.p.clone().sub(d.f0.p);
-  if(d.island&&!d.extruded){const push=T.dot(d.n0);if(Math.abs(push)<.015)return;skExtrude(c,Math.sign(push),Math.abs(push));T=fr.p.clone().sub(d.f0.p)}
+  if((d.island||d.auto)&&!d.extruded){const push=T.dot(d.n0)*(xrMode?1:.0254/world.scale.x);if(Math.abs(push)<.015)return;skExtrude(c,Math.sign(push),Math.abs(push));T=fr.p.clone().sub(d.f0.p)}
   const R=fr.q.clone().multiply(d.f0.q.clone().invert()),targets={};
   for(const id of d.ids){let w;if(d.kind==='face'){const t=d.n0.clone().multiplyScalar(T.dot(d.n0));w=d.P0[id].clone().sub(d.c0).applyQuaternion(S.skTilt===false?skQ.identity():R).add(d.c0).add(t)}else w=d.P0[id].clone().add(T);
     targets[id]=world.worldToLocal(w).toArray()}
@@ -3679,7 +3683,7 @@ function skGrabMove(c){const d=c.userData.skGrab,fr=skFrame(c);let T=fr.p.clone(
 function skExtrude(c,dir,dist){const d=c.userData.skGrab;if(!d||d.kind!=='face'||d.extruded)return;const f=d.F.faces.find(x=>x.key===d.key);if(!f)return;
   let n=EW.planeOf(f.ids.map(id=>SKX[id])).n;const nw=skV(n).transformDirection(world.matrixWorld).normalize(),fr=skFrame(c);
   const s=dir?dir*Math.sign(nw.dot(d.n0)||1):(Math.sign(fr.p.clone().sub(d.c0).dot(nw))||1);if(s<0)n=EW.V.mul(n,-1);
-  SK=JSON.parse(d.before);const X0=JSON.parse(d.X0),ex=EW.extrude(SK,f,X0,n,Math.max(.004,dist||0)*skK(),d.island);
+  SK=JSON.parse(d.before);const X0=JSON.parse(d.X0),ex=EW.extrude(SK,f,X0,n,Math.max(.004,dist||0)*skK(),d.island||d.lone);
   d.hold=skHold(d.ids);const o=EW.build(SK,skOpts({warm:X0,hold:d.hold}));SKF=o.F;SKX=o.X;d.F=SKF;
   const nf=SKF.faces.find(x=>x.key===ex.key),ids=nf?nf.all:ex.ids,P0={};for(const id of ids)P0[id]=world.localToWorld(skV(SKX[id]));
   Object.assign(d,{ids,P0,key:ex.key,extruded:true,island:false,f0:fr,c0:world.localToWorld(skV(EW.planeOf((nf?nf.ids:ex.ids).map(id=>SKX[id])).c)),n0:skV(n).transformDirection(world.matrixWorld).normalize()});
@@ -3934,7 +3938,7 @@ function setFloor(h){XR.floorH=Math.round(Math.max(-.3,Math.min(1.8,h))*100)/100
 function floorStep(on){XR.step=on?'floor':null;floorGrid.visible=on;menu.visible=true;
   if(!on)menuMsg=view!=='mass'?'Panels view: tap a joint to change it, or pull a face or an edge to reshape.':XR.tool==='push'?'Point at a face, an edge or a corner and pull the trigger to drag it.':'Pen: hold the trigger and draw a line in the air.';drawMenu()}
 /* the menu: one canvas on the left controller */
-const PG_VERSION='1.27',MW=1200,MH=1500;const menuCv=document.createElement('canvas');menuCv.width=MW;menuCv.height=MH;const menuTex=new THREE.CanvasTexture(menuCv);menuTex.colorSpace=THREE.SRGBColorSpace;menuTex.anisotropy=4;
+const PG_VERSION='1.28',MW=1200,MH=1500;const menuCv=document.createElement('canvas');menuCv.width=MW;menuCv.height=MH;const menuTex=new THREE.CanvasTexture(menuCv);menuTex.colorSpace=THREE.SRGBColorSpace;menuTex.anisotropy=4;
 const menu=new THREE.Mesh(new THREE.PlaneGeometry(.27,.27*MH/MW),new THREE.MeshBasicMaterial({map:menuTex,transparent:true,depthWrite:false}));menu.visible=false;menu.renderOrder=15;
 let menuMsg='Point at a face, an edge or a corner and pull the trigger to drag it.';
 const MX=menuCv.getContext('2d');
@@ -3952,7 +3956,7 @@ const XR_STEPS=[{id:'mass',name:'Massing',sub:'shape the boxes',col:'#4FC3FF',ic
   {id:'panels',name:'Panels',sub:'parts and joints',col:'#FF8A1F',icon:['M3 13h4v-3h3v3h4v-3h3v3h4v7H3z','M3 4h18v4']},
   {id:'build',name:'Build',sub:'how it goes together',col:'#FFD23F',icon:['M3 20h18','M5 14h14v6H5z','M8 8h8v6H8z','M12 2.5v3.5M10 4.5l2 2 2-2']},
   {id:'settings',name:'Settings',sub:'the same on every step',col:'#C9CED6',icon:'gear'}];
-let menuCropH=MH;
+let menuCropH=MH;var KITXR=false;
 const xrStepNow=()=>XR.page==='settings'||XR.step==='floor'||XR.step==='room'?'settings':view==='panels'?'panels':view==='build'?'build':'mass';
 const mFont=(wt,px,fam)=>`${wt} ${px}px ${fam==='mono'?'"JetBrains Mono",ui-monospace,Menlo,monospace':fam==='disp'?'"Chakra Petch",system-ui,sans-serif':'Inter,system-ui,-apple-system,sans-serif'}`;
 function mFit(s,x,y,maxW,px,wt=700){MX.font=mFont(wt,px);let k=px;while(k>18&&MX.measureText(s).width>maxW){k-=2;MX.font=mFont(wt,k)}MX.fillText(s,x,y)}
@@ -3978,8 +3982,8 @@ function mCard(y,label,col,rows,note){const x=MPX+MP,w=MIW,pad=18,rh=88,nl=note?
   return y+h+16}
 function mGear(cx,cy,r){MX.beginPath();MX.arc(cx,cy,r*.42,0,7);MX.stroke();for(let i=0;i<8;i++){const a=i*Math.PI/4;MX.beginPath();MX.moveTo(cx+Math.cos(a)*r*.62,cy+Math.sin(a)*r*.62);MX.lineTo(cx+Math.cos(a)*r,cy+Math.sin(a)*r);MX.stroke()}}
 function mTiles(){const now=xrStepNow();XR_STEPS.forEach((s,i)=>{const y=i*(MRAIL+MTG),on=s.id===now,id=XR.W.length,hov=XR.hover===id;
-    MX.fillStyle=on?s.col:'#1C1F26';MX.beginPath();MX.roundRect(0,y,MRAIL,MRAIL,22);MX.fill();if(hov){MX.strokeStyle='#FFFFFF';MX.lineWidth=5;MX.stroke()}
-    const ink=on?'#15181D':s.col;MX.font=mFont(600,22,'mono');MX.fillStyle=on?'#15181D':'#7D8591';MX.textAlign='left';MX.textBaseline='top';MX.fillText(String(i+1),14,y+10);
+    MX.fillStyle=on?s.col:KITXR?'#E2462B':'#1C1F26';MX.beginPath();MX.roundRect(0,y,MRAIL,MRAIL,22);MX.fill();if(hov){MX.strokeStyle='#FFFFFF';MX.lineWidth=5;MX.stroke()}
+    const ink=on?'#15181D':KITXR?'#FFFFFF':s.col;MX.font=mFont(600,22,'mono');MX.fillStyle=on?'#15181D':KITXR?'#FFD9D2':'#7D8591';MX.textAlign='left';MX.textBaseline='top';MX.fillText(String(i+1),14,y+10);
     MX.save();MX.translate(MRAIL/2-30,y+30);MX.scale(2.5,2.5);MX.strokeStyle=ink;MX.lineWidth=1.8;MX.lineJoin='round';MX.lineCap='round';
     if(s.icon==='gear')mGear(12,12,9);else s.icon.forEach(d=>MX.stroke(new Path2D(d)));MX.restore();
     MX.font=mFont(700,25);MX.fillStyle=on?'#15181D':'#E9ECF1';MX.textAlign='center';MX.textBaseline='middle';MX.fillText(s.name,MRAIL/2,y+MRAIL-24);
@@ -4027,7 +4031,7 @@ function drawMenu(){XR.W=[];MX.clearRect(0,0,MW,MH);const later=(f,msg)=>()=>{me
         if(ds.length)rows.push(ds.map((e,i)=>[e.n,{sub:dsWhen(e.t),fs:26,click:()=>dsOpen(i)}]));y=mCard(y,'Designs','#4FC3FF',rows)}
       const c=XR.price;y=mCard(y,'Price','#FF8A1F',[[[c?`≈ ${money(c.cost)}`:'Work it out',{sub:c?`${c.sheets} sheet${c.sheets===1?'':'s'} · ${hours(c.mins)} cutting`:'sheets and cutting time',click:()=>{menuMsg='Working out the price…';drawMenu();setTimeout(()=>{freshen();updateSheetsPanel(true);menuMsg='Price updated.';drawMenu()},50)}}]]])}
     else if(st==='mass'){
-      y=mCard(y,'Tool','#4FC3FF',[[['Push / pull',{on:XR.tool==='push',tick:'#19B5A1',click:()=>skTool('push')}],['Pen',{on:XR.tool==='pen',tick:'#E5392B',click:()=>skTool('pen')}],['Eraser',{on:XR.tool==='erase',tick:'#FF2D95',click:()=>skTool('erase')}]]],
+      y=mCard(y,'Tool','#4FC3FF',[KITXR?[['Draw',{on:XR.tool==='pen',tick:'#E5392B',click:()=>skTool('pen')}],['Push / pull',{on:XR.tool==='push',tick:'#19B5A1',click:()=>skTool('push')}],['Erase',{on:XR.tool==='erase',tick:'#FF2D95',click:()=>skTool('erase')}]]:[['Push / pull',{on:XR.tool==='push',tick:'#19B5A1',click:()=>skTool('push')}],['Pen',{on:XR.tool==='pen',tick:'#E5392B',click:()=>skTool('pen')}],['Eraser',{on:XR.tool==='erase',tick:'#FF2D95',click:()=>skTool('erase')}]]],
         XR.tool==='push'?'Trigger a face, an edge or a corner and drag. Grip a box, cut or cut-out to move it.':XR.tool==='pen'?'Each stroke is one straight line. A closed flat loop is a face; faces that close up are a solid.':'Rub over a line to take it out. Solids made from it open up again.');
       if(XR.tool==='push')y=mCard(y,'Add','#4FC3FF',[[['Box',{click:()=>menuDo('box')}],['Cut',{click:()=>menuDo('cut')}],['Cut-out',{click:()=>menuDo('carve')}],['Figure',{tick:'#6C3BFF',click:xrAddFigure}]]]);
       else y=mCard(y,'Pen','#E5392B',[[['Square up',{on:S.skSquare!==false,sub:S.skSquare!==false?'on':'off',click:()=>{S.skSquare=S.skSquare===false;menuMsg=S.skSquare?'Square up: lines that are nearly upright, level or square to the rest become exactly so.':'Square up is off: lines stay as you draw them.';save();drawMenu()}}],
@@ -4183,8 +4187,8 @@ if(navigator.xr){Promise.all(['immersive-vr','immersive-ar'].map(m=>navigator.xr
   if(!v&&!a)return;$('#xrSeg').hidden=false;$('#vrBtn').hidden=!v;$('#arBtn').hidden=!a})}
 
 /* ---------------- boot ---------------- */
-function resize(){const r=$('#stage').getBoundingClientRect();renderer.setSize(r.width,r.height,false);renderer.domElement.style.width='100%';renderer.domElement.style.height='100%';
-  camera.aspect=r.width/Math.max(1,r.height);camera.updateProjectionMatrix();if(view==='sheets'){fitFlat();drawFlat()}}
+function resize(){const r=$('#three').getBoundingClientRect();renderer.setSize(r.width,r.height,false);renderer.domElement.style.width='100%';renderer.domElement.style.height='100%';
+  camera.aspect=r.width/Math.max(1,r.height);camera.updateProjectionMatrix();if(flatOn()){fitFlat();drawFlat()}}
 addEventListener('resize',resize);new ResizeObserver(resize).observe($('#stage'));
 if(innerWidth<760)app.classList.add('collapsed');
 let tT;function toast(m){const t=$('#toast');t.textContent=m;t.classList.add('on');clearTimeout(tT);tT=setTimeout(()=>t.classList.remove('on'),1900)}
