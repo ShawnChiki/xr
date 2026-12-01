@@ -146,7 +146,7 @@ const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
 const C = { ink: '#0b0b0b', white: '#ffffff', red: '#E8212B', yellow: '#FFD400', blue: '#1E5BFF', blue2: '#0E3BB5', green: '#19B34A',
   orange: '#FF7A00', pink: '#FF2D95', purple: '#6A2BFF', teal: '#00B3A6', grey: '#D9D9D9', hover: '#FFF3B0', rail: '#FF3355', railHi: '#FF6680', bar: '#2350E6', track: '#E4E4E4' };
 const FONT = 'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
-const APP = { name: 'Chiki Kit Alpha', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.31', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
+const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.32', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -223,13 +223,25 @@ const SETTINGS = [
   { id: 'ctrlCol', page: 'app', sec: 'Colours', label: 'Controller colour', type: 'choice', def: 'gold', opts: [['gold', 'Shiny gold'], ['#FFD400', 'Yellow'], ['#f2f2f2', 'White'], ['#FF7A00', 'Orange'], ['#FF2D95', 'Pink'], ['#1E5BFF', 'Blue'], ['#19B34A', 'Green'], ['#2a2a2a', 'Black']] },
   { id: 'haptics', page: 'app', sec: 'Headset', label: 'Buzz strength', type: 'slider', min: 0, max: 10, step: 1, def: 5, on: 'vr' },
   { id: 'longTest', page: 'app', sec: 'Testing', label: 'Long panel test (40 extra rows)', type: 'toggle', def: false },
-  { id: 'experimental', page: 'app', sec: 'Experimental', label: 'Experimental features', type: 'toggle', def: false, help: () => (S.experimental ? 'On: Solids (blocks, balls, tubes and cones that Add or Cut) shows under Design › How you model, and you can import a model below. These may still be rough.' : 'Off: only the finished tools show. Turn on to try Solids modeling and importing models.') },
+  { id: 'ptool', page: 'paint', label: 'Paint with', type: 'choice', def: 'brush', opts: [['brush', 'Brush'], ['fill', 'Fill'], ['image', 'Image']] },
+  { id: 'psize', page: 'paint', label: 'Brush size', type: 'choice', def: 0.01, show: () => S.ptool === 'brush', opts: [[0.003, 'Fine'], [0.01, 'Medium'], [0.025, 'Thick'], [0.06, 'Fat']] },
+  { id: 'pisz', page: 'paint', label: 'Picture size', type: 'slider', min: 0.02, max: 1.5, def: 0.15, fmt: (v) => LEN(v * 100) },
+  { id: 'prot', page: 'paint', label: 'Picture turn', type: 'slider', min: -180, max: 180, def: 0, fmt: (v) => Math.round(v) + '°' },
+  { id: 'prep', page: 'paint', label: 'Repeat it as a pattern', type: 'toggle', def: true },
+  { id: 'experimental', page: 'app', sec: 'Experimental', label: 'Experimental features', type: 'toggle', def: false, help: () => (S.experimental ? 'On: a Paint step after Design (brush, fill and images that print on the parts), Solids under Design › How you model, and importing a model below. These may still be rough.' : 'Off: only the finished tools show. Turn on to try Solids modeling and importing models.') },
 ];
 const SET = Object.fromEntries(SETTINGS.map((s) => [s.id, s]));
 const S = Object.fromEntries(SETTINGS.map((s) => [s.id, s.def]));
 const touched = new Set();                // settings you changed yourself (the headset never overrides those)
 const onSet = {};                         // id -> function run after a change
 onSet.groundTrim = () => { syncMeshes(); skDraw(); asm.dirty = true; dirtyAll(); };   // re-cut what's on screen and the paper
+onSet.experimental = () => refreshPhases();
+let picEdit = 0; const selIm = () => (typeof paintSel === 'number' ? scn.paint.im[paintSel] : null);
+const picSet = (fn) => { const m = selIm(); if (!m) return; const now = performance.now(); if (now - picEdit > 800) beginEdit(); picEdit = now; fn(m); paintChanged(true); clearTimeout(picSet.t); picSet.t = setTimeout(() => paintChanged(false), 300); };
+onSet.pisz = (v) => picSet((m) => { m.w = +(+v).toFixed(3); });
+onSet.prot = (v) => picSet((m) => { m.r = (+v * Math.PI) / 180; });
+onSet.prep = (v) => picSet((m) => { m.rep = !!v; });
+function selectPlaced(i) { paintSel = i; const m = scn.paint.im[i]; if (m) { S.pisz = m.w; S.prot = Math.round((m.r * 180) / Math.PI); S.prep = !!m.rep; } if (S.ptool !== 'image') set('ptool', 'image'); dirtyAll(); }
 onSet.material = (v) => { const L = THICK[v]; if (L && !L.includes(S.thick)) set('thick', v === 'card' ? 0.3 : v === 'chipboard' ? 1 : L[0]); };
 // settings that decide how the model is cut into paper parts are part of the shared model, so every player sees the same parts
 const SHARED = ['material', 'thick', 'groundTrim', 'paper', 'scaleDen', 'paperSides', 'tabMode', 'tabW', 'paperCol', 'paperPat', 'faceLabels'];
@@ -257,8 +269,9 @@ function applyHeadsetDefaults() {
 // =====================================================================================================
 // KIT: phases (the icon rail down the left side) and their pages
 // =====================================================================================================
-const PHASES = [
+const ALL_PHASES = [
   { id: 'design', name: 'Design', icon: 'cube', col: C.orange },
+  { id: 'paint', name: 'Paint', icon: 'paint', col: C.pink, exp: true },   // experimental: only when App › Experimental is on
   { id: 'prefab', name: 'Prefab', icon: 'sheet', col: '#8B4A1E' },
   { id: 'assemble', name: 'Assemble', icon: 'stack', col: C.green },
   { id: 'test', name: 'Test', icon: 'test', col: C.purple },
@@ -268,7 +281,8 @@ const PHASES = [
   { id: 'app', name: 'App', icon: 'gear', col: '#3A3A3A' , set: true },
   { id: 'about', name: 'About', icon: 'info', col: C.blue , set: true },
 ];
-const PH = Object.fromEntries(PHASES.map((p) => [p.id, p]));
+let PHASES = ALL_PHASES.filter((p) => !p.exp);
+const PH = Object.fromEntries(ALL_PHASES.map((p) => [p.id, p]));
 
 // =====================================================================================================
 // KIT: canvas drawing helpers + icons
@@ -482,7 +496,7 @@ function makeL(w, c, x, width) {
     const cur = paintColor(), hsv = hexToHsv(cur); if ((hsv.s < 0.02 || hsv.v < 0.02) && pickHue !== null) hsv.h = pickHue;
     rr(c, x, L.y, 120, 84, 16); c.fillStyle = cur; c.fill(); c.lineWidth = 5; c.strokeStyle = C.ink; c.stroke();
     c.font = `800 30px ${FONT}`; c.fillStyle = C.ink; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(cur.toUpperCase(), x + 140, L.y + 28);
-    c.font = `600 22px ${FONT}`; c.fillStyle = '#444'; c.fillText('on ' + { shapes: 'new shapes', sky: 'the sky', ground: 'the ground' }[S.paintWhat], x + 140, L.y + 62);
+    c.font = `600 22px ${FONT}`; c.fillStyle = '#444'; c.fillText(paintMode() ? 'to paint with' : 'on ' + { shapes: 'new shapes', sky: 'the sky', ground: 'the ground' }[S.paintWhat], x + 140, L.y + 62);
     L.y += 102;
     const cols = 6, cw = (width - 10 * (cols - 1)) / cols;
     PALETTE.forEach((hex, i) => {
@@ -677,6 +691,7 @@ function uiPointer(w, kind, x, y) {
   if (kind === 'up') {
     if (w.ptr && w.ptr.pan) { const P = w.ptr.pan; w.ptr = null; w.dirty = true; if (!P.moved) P.h.set(x, toPage(w, y)); return; }
     const pk = w.press, scrolled = w.ptr && w.ptr.scrolling; if (w.ptr && w.ptr.pending && !scrolled) w.ptr.pending.set(x, toPage(w, y));
+    if (w.drag && w.drag.end) w.drag.end();
     w.press = null; w.drag = null; w.ptr = null; w.dirty = true;
     if (!pk || scrolled) return;
     const hd = boxHit(w.head, x, y) || boxHit(w.rail, x, y);
@@ -747,7 +762,7 @@ const scene = new THREE.Scene();
 const camera = new THREE.PerspectiveCamera(55, 1, 0.01, 600);
 const world = new THREE.Group(); scene.add(world);
 const SKY = '#2FA8FF';   // a brighter sky blue than the drawing lines (C.blue), so lines read against it
-const scn = { objs: [], sk: null, fc: {}, seams: [], sky: SKY, ground: '#19B34A', mr: false, ov: 0 };   // what is shared and undoable
+const scn = { objs: [], sk: null, fc: {}, seams: [], sky: SKY, ground: '#19B34A', mr: false, ov: 0, paint: { st: [], im: [] }, imgs: {} };   // (paint and imgs: experimental Paint)   // what is shared and undoable
 const sky = new THREE.Mesh(new THREE.SphereGeometry(300, 32, 16), new THREE.ShaderMaterial({
   side: THREE.BackSide, depthWrite: false, uniforms: { top: { value: new THREE.Color() }, low: { value: new THREE.Color() } },
   vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
@@ -794,9 +809,9 @@ function syncMeshes() {
   for (const [id, m] of meshes) if (!live.has(id)) { world.remove(m); m.material.dispose(); meshes.delete(id); }
 }
 const hist = { u: [], r: [] };
-const snap = () => JSON.stringify({ objs: scn.objs, sk: scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf() });
+const snap = () => JSON.stringify({ objs: scn.objs, sk: scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf(), paint: scn.paint });
 const okSeams = (a) => (Array.isArray(a) ? a.filter((m) => m && okArr(m.p, 3) && (m.k === 'fold' || m.k === 'cut')).slice(0, 4000) : []);
-function restore(t) { const d = JSON.parse(t); scn.objs = d.objs; scn.sk = d.sk || scn.sk; scn.fc = d.fc || {}; scn.seams = okSeams(d.seams); scn.sky = d.sky; scn.ground = d.ground; applyPf(d.pf); changed(); }
+function restore(t) { const d = JSON.parse(t); scn.objs = d.objs; scn.sk = d.sk || scn.sk; scn.fc = d.fc || {}; scn.seams = okSeams(d.seams); scn.sky = d.sky; scn.ground = d.ground; applyPf(d.pf); scn.paint = okPaint(d.paint); changed(); }
 function beginEdit() { hist.u.push(snap()); if (hist.u.length > 100) hist.u.shift(); hist.r.length = 0; }
 function skTidy() {   // in Planes: dissolve corners that just sit in the middle of a straight line
   if (!EW || !scn.sk || !SKX) return; let n = 0;
@@ -808,17 +823,18 @@ function skTidy() {   // in Planes: dissolve corners that just sit in the middle
   return n;
 }
 function changed(remote, built) {
+  bumpPaint();   // (faces moved: the paint pictures are redrawn)
   if (!remote && planes() && skTidy()) built = false;   // tidied: work the drawing out again
   syncMeshes(); rebuildCSG(); asm.dirty = true; if (built) { skDraw(); } else skRebuild(); if (sel && !selValid()) sel = null; applyLook(); if (!remote) { scn.ov = Date.now(); Net.sceneChanged(); } scheduleSave(); dirtyAll(); }
 function undo() { if (!hist.u.length) return toast('Nothing to undo'); hist.r.push(snap()); restore(hist.u.pop()); buzz(0.4, 25); }
 function redo() { if (!hist.r.length) return toast('Nothing to redo'); hist.u.push(snap()); restore(hist.r.pop()); buzz(0.4, 25); }
 let clearArm = 0;
 function clearAll() { if (performance.now() > clearArm) { clearArm = performance.now() + 3000; dirtyAll(); setTimeout(dirtyAll, 3100); return; } clearArm = 0; if (scn.objs.length || (scn.sk && scn.sk.e.length)) { beginEdit(); scn.objs = []; if (EW) scn.sk = EW.emptySketch(); scn.fc = {}; scn.seams = []; skCancel(); setSel(null); changed(); } }
-const paintColor = () => (S.paintWhat === 'sky' ? scn.sky : S.paintWhat === 'ground' ? scn.ground : S.color);
+const paintColor = () => (paintMode() ? S.color : S.paintWhat === 'sky' ? scn.sky : S.paintWhat === 'ground' ? scn.ground : S.color);
 let paintEdit = 0;
 function setPaint(hex, dragging) {
   const now = performance.now();
-  if (S.paintWhat === 'shapes') set('color', hex);
+  if (S.paintWhat === 'shapes' || paintMode()) set('color', hex);
   else { if (!dragging || now - paintEdit > 800) beginEdit(); paintEdit = now; scn[S.paintWhat] = hex; changed(); }
   if (!dragging) { recent = [hex].concat(recent.filter((h) => h !== hex)).slice(0, 8); }
   else { clearTimeout(setPaint.t); setPaint.t = setTimeout(() => { recent = [hex].concat(recent.filter((h) => h !== hex)).slice(0, 8); dirtyAll(); }, 500); }
@@ -853,7 +869,7 @@ const v3 = { sub: (a, b) => [a[0] - b[0], a[1] - b[1], a[2] - b[2]], dot: (a, b)
   norm: (a) => { const l = Math.hypot(a[0], a[1], a[2]) || 1; return [a[0] / l, a[1] / l, a[2] / l]; }, len: (a) => Math.hypot(a[0], a[1], a[2]) };
 function newell(P) { const n = [0, 0, 0]; for (let i = 0; i < P.length; i++) { const a = P[i], b = P[(i + 1) % P.length]; n[0] += (a[1] - b[1]) * (a[2] + b[2]); n[1] += (a[2] - b[2]) * (a[0] + b[0]); n[2] += (a[0] - b[0]) * (a[1] + b[1]); } return n; }
 (async () => {
-  for (const u of ['../edgewise/core.js', './edgewise-core.js']) { try { EW = await import(u); break; } catch (e) { /* try the next place */ } }
+  for (const u of ['./edgewise-core.js', '../edgewise/core.js']) { try { EW = await import(u); break; } catch (e) { /* try the next place */ } }
   if (EW && !scn.sk) scn.sk = EW.emptySketch(); skRebuild(); dirtyAll();
 })();
 const skOpts = (x) => Object.assign({ square: S.square, squareDeg: 10, floor: true, floorR: 0.03, flat: 1, minTol: 0.012, rel: 0.18, iters: 60 }, x);
@@ -905,11 +921,13 @@ function skDraw() {
   if (!scn.sk) return;
   const ws = world.scale.x || 1, r = 0.0035 / ws, selV = sel && sel.kind === 'body' ? new Set(sel.verts) : null, asmOn = false;
   const fs = skFaces(), loops = skLoops(fs), faceEdge = new Set();
+  let painted = false; if (hasPaint() && !liveEditing() && !skDraw.busy) { skDraw.busy = true; try { if (asm.dirty || asm.painted !== true) asmBuild(); painted = !!asm.byFace; } finally { skDraw.busy = false; } }   // Paint: faces wear their part's paint picture
   fs.forEach((f, i) => {
     const st = asmOn ? asmState(f.key) : 'done'; if (st === 'hide') return;
     const g = faceGeom(loops[i]); if (!g) return;
+    let pmap = null; if (painted) { const P = g.attributes.position, pts = []; for (let j = 0; j < P.count; j++) pts.push([P.getX(j), P.getY(j), P.getZ(j)]); const r = paintUV(f.key, pts); if (r) { g.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(r.uv.flat()), 2)); pmap = r.pp.tex; } }
     const col = st === 'now' ? C.yellow : (scn.fc && scn.fc[f.key]) || '#FF7A00', picked = selV && loops[i].some((id) => selV.has(id));
-    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: col, side: THREE.DoubleSide, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
+    const m = new THREE.Mesh(g, new THREE.MeshStandardMaterial({ color: pmap ? '#ffffff' : col, map: pmap, side: THREE.DoubleSide, roughness: 0.7, polygonOffset: true, polygonOffsetFactor: -1, polygonOffsetUnits: -4,
       transparent: !!f.open, opacity: f.open ? 0.35 : 1, emissive: picked ? 0x332a00 : 0x000000 }));
     m.userData = { face: f.key, verts: loops[i], own: true }; m.castShadow = S.shadows; m.receiveShadow = true; skGroup.add(m);
     loops[i].forEach((id, k) => { const o2 = loops[i][(k + 1) % loops[i].length]; faceEdge.add(id < o2 ? id + '-' + o2 : o2 + '-' + id); });
@@ -1105,6 +1123,18 @@ function skNear(P, rad) {
 function projPx(p, rec, cam) { const v = new THREE.Vector3(...p).applyMatrix4(world.matrixWorld).project(cam); return v.z > 1 ? null : [rec.rect.x + ((v.x + 1) / 2) * rec.rect.w, rec.rect.y + ((1 - v.y) / 2) * rec.rect.h]; }
 const recCam = (rec) => (isView(rec.type) ? rec.view.cam : rec.type === 'camera' && calib.ok ? calib.cam : null);
 function localRay(rc) { world.updateMatrixWorld(true); const inv = new THREE.Matrix4().copy(world.matrixWorld).invert(); const o = rc.ray.origin.clone().applyMatrix4(inv), d = rc.ray.direction.clone().transformDirection(inv); return { o, d }; }
+function paintPick(e, rec) {   // the face under the pointer and the spot on it (Paint)
+  const rc = screenRay(e, rec); if (!rc) return null; const h = rc.intersectObjects(skGroup.children.filter((c) => c.userData.face), false)[0];
+  return h ? { face: h.object.userData.face, p: world.worldToLocal(h.point.clone()).toArray() } : null;
+}
+function paintDo(h, first) { if (S.ptool === 'brush') paintAt(h.face, h.p, first); else if (S.ptool === 'fill') { if (first) fillAt(h.face); } else imageAt(h.face, h.p, first); }
+function paintGest(h) { const first = gest.pfirst; gest.pfirst = false; paintDo(h, first); }
+const vrRay = new THREE.Raycaster();
+function vrPaintPick(R) {   // headset: the face the controller's laser points at
+  R.obj.updateMatrixWorld(); const o = new THREE.Vector3().setFromMatrixPosition(R.obj.matrixWorld), d = new THREE.Vector3(0, 0, -1).transformDirection(R.obj.matrixWorld);
+  vrRay.set(o, d); const h = vrRay.intersectObjects(skGroup.children.filter((c) => c.userData.face), false)[0];
+  return h ? { face: h.object.userData.face, p: world.worldToLocal(h.point.clone()).toArray() } : null;
+}
 function skScreenPick(e, rec) {   // a corner within 12 px, an edge within 9 px, else the face under the pointer
   const cam = recCam(rec); if (!cam || !scn.sk) return null; const m = [e.clientX, e.clientY];
   let best = null, bd = 12;
@@ -1577,6 +1607,7 @@ function buttonLook(hand, st) {
   const info = TOOLINFO[st.tool] || TOOLINFO.place, nxt = TOOLINFO[st.last] || TOOLINFO.move, shp = SHAPES[(SHAPES.indexOf(st.shape) + 1) % SHAPES.length];
   if (st.ask) return { trigger: [info.col, info.icon, info.ink], lower: [C.green, 'check', '#fff'], upper: [C.red, 'x', '#fff'], grip: [C.blue2], stick: ['#202020'] };
   if (st.del) return { trigger: [info.col, info.icon, info.ink], lower: [C.red, 'x', '#fff'], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // holding a piece: A deletes it
+  if (st.paint) { const [pt, pc] = st.paint.split(' '); const lt = parseInt(pc.slice(1, 3), 16) * 0.3 + parseInt(pc.slice(3, 5), 16) * 0.59 + parseInt(pc.slice(5, 7), 16) * 0.11 > 150; return { trigger: [pc, pt === 'image' ? 'sheet' : pt === 'fill' ? 'drop' : 'paint', lt ? C.ink : '#fff'], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [pc] }; }   // Paint: the trigger paints in your colour
   if (st.placing) return { trigger: [C.yellow, 'phone', C.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: [C.green, 'check', '#fff'], grip: [C.blue2], stick: [info.col] };
   return { trigger: [info.col, info.icon, info.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // right stick: the tool's colour (it sets the tool size)
 }
@@ -1593,7 +1624,7 @@ function pressButtons(model, bits) {
   [['trigger', 1], ['grip', 2], ['lower', 4], ['upper', 8], ['stick', 16]].forEach(([k, b]) => { for (const m of partMeshes(model, k)) if (m.material && m.material.color && m.userData.base) { m.material.color.copy(m.userData.base); if (bits & b) m.material.color.lerp(WHITE3, 0.55); } });
 }
 const holdingSk = () => ['right', 'left'].some((h) => xs.use[h] && xs.use[h].type === 'skgrab') || !!xs.trigSk;
-const myLook = () => ({ tool: S.tool, last: xs.lastTool, shape: S.shape, placing: !!xs.place, ask: !!askIn, del: holdingSk() });
+const myLook = () => ({ tool: S.tool, last: xs.lastTool, shape: S.shape, placing: !!xs.place, ask: !!askIn, del: holdingSk(), paint: paintMode() ? S.ptool + ' ' + S.color : '' });
 function refreshButtons() {
   paintButtons(models.left, myLook()); paintButtons(models.right, myLook());
   tip.material.color.set(S.tool === 'place' || S.tool === 'paint' ? S.color : TOOLINFO[S.tool].col);
@@ -1746,7 +1777,8 @@ function xrFrame(dt, L, R) {
       else if (paperHit) { pickPaper(paperHit.fi); buzz(0.3, 15); }
     }
     else if (down) {
-      if (xs.dropper) takeColour(pl ? (under && under.face ? (scn.fc && scn.fc[under.face]) || '#FF7A00' : null) : under ? under.c : null);
+      if (paintMode() && pl) xs.vpaint = 1;   // Paint: the trigger paints where the laser lands
+      else if (xs.dropper) takeColour(pl ? (under && under.face ? (scn.fc && scn.fc[under.face]) || '#FF7A00' : null) : under ? under.c : null);
       else if (gh) { const base = selBase(); if (base) { beginEdit(); const d = gh.object.userData; xs.gdrag = { h: d, axis: d.dir ? d.dir.clone().applyQuaternion(gumVR.quaternion).normalize() : null, c: gumVR.position.clone(), start: tipW.clone(), base }; buzz(0.4, 20); } }
       else if (S.tool === 'place') { if (pl) xs.stroke = [tipL.toArray().map(r4)]; else placeAt(tipL, ws, null); }
       else if (S.tool === 'move') {   // Select: trigger on a shape pushes / pulls the face nearest your tip (grip carries the whole thing)
@@ -1760,6 +1792,7 @@ function xrFrame(dt, L, R) {
     }
     if (xs.gdrag) { applySel(toLocalM(gumVRDelta(xs.gdrag, tipW)), xs.gdrag.base, !trig); if (!trig) xs.gdrag = null; else liveSync(); }
     if (xs.push) { const t = tipL.clone().sub(xs.push.tip0).dot(xs.push.n); xs.push.face ? facePushApply(xs.push, t, !trig) : pushApply(xs.push, t, !trig); if (!trig) xs.push = null; }
+    if (xs.vpaint) { if (trig) { const h = vrPaintPick(R); if (h) { const first = xs.vpaint === 1; paintDo(h, first); xs.vpaint = 2; if (first) buzz(0.3, 15); } } else { xs.vpaint = 0; paintEnd(); if (S.ptool === 'image') paintChanged(false); } }
     if (xs.trigSk) { if (trig) skGrabMove(R, xs.trigSk); else { skGrabEnd(xs.trigSk); xs.trigSk = null; refreshButtons(); } }
     if (xs.held) { applySel(toLocalM(R.obj.matrixWorld.clone().multiply(xs.held.M0)), xs.held.base, !trig); if (!trig) xs.held = null; else liveSync(); }
     if (xs.stroke) {   // a stroke in the air becomes one straight edge
@@ -2088,6 +2121,8 @@ glCanvas.addEventListener('pointerdown', (e) => {
   if (gest.mode !== 'maybe') return;
   if (rec.type === 'build') { gest.paperPick = true; return; }   // the build view: drag orbits, a tap picks a face
   if (e.button === 2 && draw.a) { skCancel(); gest.mode = 'none'; return; }
+  if (paintMode() && planes() && isView(rec.type)) {   // Paint: on a face, brush / fill / place; off the model, drag orbits as usual
+    const h = paintPick(e, rec); if (h) { gest.mode = 'paint'; gest.pfirst = true; paintGest(h); return; } gest.sk = false; return; }
   if (seamOn()) { if (seamPick(e, rec)) { beginEdit(); gest.mode = 'brush'; gest.seam = true; gest.did = seamMark(seamPick(e, rec)); return; } gest.paperPick = true; }   // not on an edge: a tap picks a face, a drag still edits (Select) or orbits
   if (xs.dropper) { pickColourAt(e, rec); gest.mode = 'none'; return; }
   if (planes()) {   // the sketch: tap to draw / select / paint / erase; drag orbits (paint and erase brush across faces); a drag that starts on a face moves its body
@@ -2190,12 +2225,14 @@ glCanvas.addEventListener('pointermove', (e) => {
   else if (gest.mode === 'drag') { const rc = screenRay(e, gest.rec), p = new THREE.Vector3(); if (rc && rc.ray.intersectPlane(gest.plane, p)) { const lp = world.worldToLocal(p).add(gest.off); gest.o.p = lp.toArray().map(r4); syncMeshes(); liveSync(); } }
   else if (gest.mode === 'push') { const t = pushDist(e, gest.rec, gest.push.at, gest.push.n) - gest.push.t0; gest.push.face ? facePushApply(gest.push, t, false) : pushApply(gest.push, t, false); }
   else if (gest.mode === 'skgrab') skGrabMove(skScreenFrame(gest.d, e), gest.d);
+  else if (gest.mode === 'paint') { const h = paintPick(e, gest.rec); if (h) paintGest(h); }
   else if (gest.mode === 'bodydrag') { const rc = screenRay(e, gest.rec), p = new THREE.Vector3(); if (rc && rc.ray.intersectPlane(gest.plane, p)) { const d = world.worldToLocal(p).sub(gest.start); applySel(new THREE.Matrix4().makeTranslation(d.x, d.y, d.z), gest.base, false); } }
   else if (gest.mode === 'brush') gest.seam ? (seamMark(seamPick(e, gest.rec)) && (gest.did = true)) : gest.sk ? skBrush(e, gest.rec) : brushAt(pickAt(e, gest.rec));
 });
 glCanvas.addEventListener('pointermove', (e) => { if (ptrs.size) return; const rec = areaAt(e.clientX, e.clientY); skHover(e, rec); if (seamOn()) seamHover(rec && isView(rec.type) ? seamPick(e, rec) : null); });
 function endPtr(e) {
   if (!ptrs.delete(e.pointerId) || !gest) return;
+  if (gest.mode === 'paint') { paintEnd(); if (S.ptool === 'image') paintChanged(false); gest = null; return; }
   if (gest.mode === 'pinch') { if (ptrs.size === 0) gest = null; return; }
   if (gest.mode === 'maybe' && gest.paperPick) { const rc = screenRay(e, gest.rec); if (rc) pickPaper(paperFaceAt(rc.ray)); gest = null; return; }
   if (gest.mode === 'maybe' && gest.sk) {
@@ -2269,7 +2306,7 @@ function peerHub(code, onStatus) {
 let spect = null, debugSpect = null, debugPeers = [];
 const netLog = [];   // the last messages this device sent (for testing)   // set while this screen is watching a headset: that headset's presence
 const Net = (() => {
-  let room = null, status = 'off', code = '', peers = [], presAcc = 0, lastPres = '', chunks = new Map(), needAt = 0, sendT = 0;
+  let room = null, status = 'off', code = '', peers = [], presAcc = 0, lastPres = '', chunks = new Map(), imChunks = new Map(), needAt = 0, sendT = 0;
   const handlers = {};   // topic -> [fn(data)]: page features register with Net.on before or after the link opens
   const peerList = () => { try { return room && room.peers ? room.peers() || [] : peers; } catch (e) { return peers; } };
   function hook(r) {
@@ -2277,15 +2314,19 @@ const Net = (() => {
     if (r.onPeers) try { r.onPeers((list) => { peers = list || []; }); } catch (e) { /* older room */ }
     r.on('sc', (m) => { if (!m || m.sameTab) return; const d = m.data; if (!d || typeof d.s !== 'string' || !(d.n > 0) || d.n > 400) return;
       let c = chunks.get(d.ov); if (!c) { c = { parts: [], got: 0 }; chunks.set(d.ov, c); } if (c.parts[d.i] === undefined) { c.parts[d.i] = d.s; c.got++; }
-      if (c.got === d.n) { chunks.delete(d.ov); if (d.ov > scn.ov) try { const v = JSON.parse(c.parts.join('')); if (Array.isArray(v.objs)) { scn.objs = v.objs.filter((o) => o && GEO[o.k] && okArr(o.p, 3) && okArr(o.q, 4) && okS(o.s) && /^#[0-9a-f]{6}$/i.test(o.c)).slice(0, 2000); if (validSk(v.sk)) scn.sk = v.sk; scn.seams = okSeams(v.seams); applyPf(v.pf); remoteLive = v.live ? performance.now() + 600 : 0; if (v.fc && typeof v.fc === 'object') scn.fc = Object.fromEntries(Object.entries(v.fc).filter(([k, c]) => typeof k === 'string' && /^#[0-9a-f]{6}$/i.test(c))); scn.sky = /^#[0-9a-f]{6}$/i.test(v.sky) ? v.sky : scn.sky; scn.ground = /^#[0-9a-f]{6}$/i.test(v.ground) ? v.ground : scn.ground; scn.ov = d.ov; changed(true); } } catch (e) { /* bad data */ } } });
-    r.on('need', (m) => { if (m && !m.sameTab && m.data && m.data.ov <= scn.ov) sendScene(); });
+      if (c.got === d.n) { chunks.delete(d.ov); if (d.ov > scn.ov) try { const v = JSON.parse(c.parts.join('')); if (Array.isArray(v.objs)) { scn.objs = v.objs.filter((o) => o && GEO[o.k] && okArr(o.p, 3) && okArr(o.q, 4) && okS(o.s) && /^#[0-9a-f]{6}$/i.test(o.c)).slice(0, 2000); if (validSk(v.sk)) scn.sk = v.sk; scn.seams = okSeams(v.seams); applyPf(v.pf); remoteLive = v.live ? performance.now() + 600 : 0; if (v.fc && typeof v.fc === 'object') scn.fc = Object.fromEntries(Object.entries(v.fc).filter(([k, c]) => typeof k === 'string' && /^#[0-9a-f]{6}$/i.test(c))); scn.sky = /^#[0-9a-f]{6}$/i.test(v.sky) ? v.sky : scn.sky; scn.ground = /^#[0-9a-f]{6}$/i.test(v.ground) ? v.ground : scn.ground; if (v.paint) scn.paint = okPaint(v.paint); scn.ov = d.ov; changed(true); } } catch (e) { /* bad data */ } } });
+    r.on('im', (m) => { if (!m || m.sameTab) return; const d = m.data; if (!d || typeof d.id !== 'string' || typeof d.s !== 'string' || !(d.n > 0) || d.n > 120 || scn.imgs[d.id]) return;   // pictures (Paint) travel on their own, once
+      let c = imChunks.get(d.id); if (!c) { c = { parts: [], got: 0 }; imChunks.set(d.id, c); } if (c.parts[d.i] === undefined) { c.parts[d.i] = d.s; c.got++; }
+      if (c.got === d.n) { imChunks.delete(d.id); const ok = okImgs({ [d.id]: c.parts.join('') }); if (ok[d.id]) { scn.imgs[d.id] = ok[d.id]; paintRedraw(); } } });
+    r.on('need', (m) => { if (m && !m.sameTab && m.data && m.data.ov <= scn.ov) { sendScene(); sendImgs(); } });
     for (const t of Object.keys(handlers)) listen(t);
     dirtyAll();
   }
   function listen(t) { if (!room) return; room.on(t, (m) => { if (!m || m.sameTab || !m.data || typeof m.data !== 'object') return; for (const f of handlers[t] || []) try { f(m.data); } catch (e) { /* bad message */ } }); }
+  function sendImgs() { if (!room) return; for (const [id, src] of Object.entries(scn.imgs)) { const n = Math.ceil(src.length / 8000); for (let i = 0; i < n; i++) try { room.emit('im', { id, i, n, s: src.slice(i * 8000, (i + 1) * 8000) }).catch(() => {}); } catch (e) { /* dropped */ } } }
   function sendScene() {
     if (!room) return; const live = liveEditing(), sk = live && scn.sk ? Object.assign({}, scn.sk, { v: scn.sk.v.map((v) => (SKX[v.id] ? Object.assign({}, v, { ends: [SKX[v.id].map(r4)], pin: v.pin ? SKX[v.id].map(r4) : v.pin }) : v)) }) : scn.sk;
-    const s = JSON.stringify({ objs: scn.objs, sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf(), live }), n = Math.max(1, Math.ceil(s.length / 8000));
+    const s = JSON.stringify({ objs: scn.objs, sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf(), live, paint: scn.paint }), n = Math.max(1, Math.ceil(s.length / 8000));
     for (let i = 0; i < n; i++) try { room.emit('sc', { ov: scn.ov, i, n, s: s.slice(i * 8000, (i + 1) * 8000) }).catch(() => {}); } catch (e) { /* dropped */ }
   }
   function myPresence() {
@@ -2322,6 +2363,7 @@ const Net = (() => {
     send(t, data) { netLog.push({ t, data }); if (netLog.length > 60) netLog.shift(); if (!room) return; try { room.emit(t, data).catch(() => {}); } catch (e) { /* dropped */ } },
     count: () => peerList().length,
     sceneChanged() { if (!sendT) sendT = setTimeout(() => { sendT = 0; sendScene(); }, 60); },
+    sendImgs() { sendImgs(); },
     others: () => peerList().concat(debugPeers).filter((p) => p && !(p.sameTab || p.you || p.self || p.isSelf) && p.presence && p.presence.v === 1),
     frame(dt) {
       if (!room) return;
@@ -2861,7 +2903,7 @@ function asmBuild() {
     for (const list of inc) for (let x = 0; x < list.length; x++) for (let y = x + 1; y < list.length; y++) { const a2 = list[x], b2 = list[y]; if (v3.dot(N[a2], N[b2]) > 0.9999 && Math.abs(off[a2] - off[b2]) < 1e-4) par[find(a2)] = find(b2); } }
   { const first = new Map(); tgrp.forEach((g, i) => { if (g < 0) return; if (first.has(g)) par[find(i)] = find(first.get(g)); else first.set(g, i); }); }   // one drawn face = one flat piece
   const fmap = new Map(), F = [];
-  tri.forEach((t, i) => { const r = find(i); let f = fmap.get(r); if (f === undefined) { f = F.length; fmap.set(r, f); F.push({ tris: [], n: N[i], col: tcol[i], area: 0, ns: [0, 0, 0] }); } F[f].tris.push(i); const cr = v3.cross(v3.sub(V[t[1]], V[t[0]]), v3.sub(V[t[2]], V[t[0]])); F[f].area += v3.len(cr) / 2; for (let k = 0; k < 3; k++) F[f].ns[k] += cr[k]; });
+  tri.forEach((t, i) => { const r = find(i); let f = fmap.get(r); if (f === undefined) { f = F.length; fmap.set(r, f); F.push({ tris: [], n: N[i], col: tcol[i], area: 0, ns: [0, 0, 0], grp: tgrp[i] }); } F[f].tris.push(i); const cr = v3.cross(v3.sub(V[t[1]], V[t[0]]), v3.sub(V[t[2]], V[t[0]])); F[f].area += v3.len(cr) / 2; for (let k = 0; k < 3; k++) F[f].ns[k] += cr[k]; });
   for (const f of F) { f.n = v3.norm(f.ns); delete f.ns; }
   // outlines: every triangle edge, broken at corners lying along it; pieces that come back the other way cancel out
   const cell = 0.02, grid = new Map(), gk = (x, y, z) => Math.floor(x / cell) + ',' + Math.floor(y / cell) + ',' + Math.floor(z / cell);
@@ -3132,15 +3174,19 @@ function asmBuild() {
     asm.labName = new Map();
     for (const net of nets) for (const e of net.edges) if (e.lab && e.nb >= 0 && e.f != null) { const pa = F[e.f].patch, pb = F[e.nb].patch, self = pa === pb; e.name = name(pa, self ? 'self' + (e.f < e.nb ? 0 : 1) : pb); e.mate = name(pb, self ? 'self' + (e.f < e.nb ? 1 : 0) : pa); if (!asm.labName.has(e.lab)) asm.labName.set(e.lab, [e.name, e.mate]); } }
   // card and chipboard: a part can be turned over, so most of its folds are scored from the top (the side a laser cuts from)
-  if (sheetT() > 0) for (const net of nets) {
+  // painted (experimental Paint): the outside goes up too, so the paint is printed on the side that shows
+  if (sheetT() > 0 || hasPaint()) for (const net of nets) {
     const fl = net.edges.filter((e) => e.fold || e.tab || e.underTab), up = (e) => (e.fold ? e.scoreUp : e.outUp);
     if (fl.filter((e) => !up(e)).length <= fl.filter(up).length) continue;
+    for (const fi of net.facets) if (!F[fi].p2) { const m = new Map(); for (const ti of F[fi].tris) for (const vi of tri[ti]) if (!m.has(vi)) m.set(vi, xf(place[fi], F[fi].loc(vi))); F[fi].p2 = m; }
     const M = (q) => [-q[0], q[1]];
     for (const fi of net.facets) if (F[fi].p2) for (const [vi, q] of F[fi].p2) F[fi].p2.set(vi, M(q));
     net.tris = net.tris.map((t) => t.map(M)); net.box = [-net.box[2], net.box[1], -net.box[0], net.box[3]];
     for (const e of net.edges) { e.p = M(e.p); e.q = M(e.q); if (e.ic) e.ic = M(e.ic); if (e.tab) e.tab = e.tab.map(M); if (e.labelAt) e.labelAt = M(e.labelAt); if ('scoreUp' in e) e.scoreUp = !e.scoreUp; if ('outUp' in e) e.outUp = !e.outUp; }
     net.flipped = true;
   }
+  asm.byFace = new Map(); asm.painted = hasPaint();   // drawn face -> its facets (Paint)
+  if (planes() && scn.sk && SKF) { const fs = skFaces(); F.forEach((f, fi) => { const k = f.grp >= 0 && f.grp < fs.length ? fs[f.grp].key : null; f.fkey = k; if (k) (asm.byFace.get(k) || asm.byFace.set(k, []).get(k)).push(fi); }); }
   asm.F = F; asm.V = V; asm.tri = tri; asm.tcol = tcol; asm.tsrc = tsrc; asm.nets = nets; asm.order = order; asm.netOf = netOf; asm.place = place; asm.parent = parent; asm.foldRun = foldRun;
   { const fit = new Set(), over = new Set(); F.forEach((f, fi) => { for (const r of f.runs) if (r.nb >= 0 && netOf[r.nb] !== netOf[fi]) { const pr = Math.min(netOf[fi], netOf[r.nb]) + '-' + Math.max(netOf[fi], netOf[r.nb]), k1 = fi + '|' + r.nb, k2 = r.nb + '|' + fi;
       if (why.fit.has(k1) || why.fit.has(k2)) fit.add(pr); else if (why.over.has(k1) || why.over.has(k2)) over.add(pr); } });
@@ -3291,6 +3337,7 @@ function foldMesh(m) {
 const asmMats = new Map(), asmLineMat = new THREE.LineBasicMaterial({ color: 0x0b0b0b });
 function asmMat(look) {
   let m = asmMats.get(look.key); if (m) return m;
+  if (look.paint) { const tex = new THREE.CanvasTexture(look.paint.cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8, side: THREE.DoubleSide }); asmMats.set(look.key, m); return m; }
   if (look.pat) { const tex = new THREE.CanvasTexture(patTile(look.col, look.pat, 64)); tex.wrapS = tex.wrapT = THREE.RepeatWrapping; tex.colorSpace = THREE.SRGBColorSpace; m = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.8, side: THREE.DoubleSide }); }
   else m = new THREE.MeshStandardMaterial({ color: look.col, roughness: 0.8, side: THREE.DoubleSide });
   asmMats.set(look.key, m); return m;
@@ -3303,8 +3350,9 @@ function asmMeshes() {
     const byPatch = new Map(); for (const fi of net.facets) (byPatch.get(asm.F[fi].patch) || byPatch.set(asm.F[fi].patch, []).get(asm.F[fi].patch)).push(fi);
     for (const [pa, fis] of byPatch) {
       const groups = new Map();   // look -> triangles
-      for (const fi of fis) { const T = asm.place[fi]; for (const ti of asm.F[fi].tris) { const lk = paperLook(ti, net.rank); let g = groups.get(lk.key); if (!g) { g = { lk, pos: [], uv: [], fac: [] }; groups.set(lk.key, g); } g.fac.push(fi);
-        for (const vi of asm.tri[ti]) { g.pos.push(...asm.V[vi]); const a = asm.F[fi].loc(vi); g.uv.push((T.c * a[0] - T.s * a[1] + T.x) / tileM, (T.s * a[0] + T.c * a[1] + T.y) / tileM); } } }
+      const pp = hasPaint() ? partPaint(ni) : null;   // Paint: the paper model wears its part's paint picture
+      for (const fi of fis) { const T = asm.place[fi]; for (const ti of asm.F[fi].tris) { const lk = pp ? { key: 'paint:' + ni, paint: pp } : paperLook(ti, net.rank); let g = groups.get(lk.key); if (!g) { g = { lk, pos: [], uv: [], fac: [] }; groups.set(lk.key, g); } g.fac.push(fi);
+        for (const vi of asm.tri[ti]) { g.pos.push(...asm.V[vi]); if (pp) { const q = flatPos(fi, vi); g.uv.push((q[0] - pp.x0) / pp.w, 1 - (q[1] - pp.y0) / pp.h); continue; } const a = asm.F[fi].loc(vi); g.uv.push((T.c * a[0] - T.s * a[1] + T.x) / tileM, (T.s * a[0] + T.c * a[1] + T.y) / tileM); } } }
       for (const g of groups.values()) {
         const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(g.pos, 3)); geo.setAttribute('uv', new THREE.Float32BufferAttribute(g.uv, 2)); geo.computeVertexNormals();
         const m = new THREE.Mesh(geo, asmMat(g.lk)); m.castShadow = m.receiveShadow = true; m.userData = { net: ni, patch: pa, base: m.material, facets: fis, fac: g.fac };
@@ -3487,7 +3535,8 @@ function layoutSheets() {
     const bf = net.facets.reduce((b, fi) => (asm.F[fi].area > asm.F[b].area ? fi : b), net.facets[0]), big = asm.F[bf].tris.map((ti) => asm.tri[ti].map((vi) => { const q = flatPos(bf, vi); return [q[0] * mm, q[1] * mm]; }));
     let bc = [0, 0], ba = 0; for (const t of big) { const a = Math.abs((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])); bc = [bc[0] + a * (t[0][0] + t[1][0] + t[2][0]) / 3, bc[1] + a * (t[0][1] + t[1][1] + t[2][1]) / 3]; ba += a; } if (ba) bc = [bc[0] / ba, bc[1] / ba];
     const cOf = (ts) => { let c2 = [0, 0], A = 0; for (const t of ts) { const a = Math.abs((t[1][0] - t[0][0]) * (t[2][1] - t[0][1]) - (t[2][0] - t[0][0]) * (t[1][1] - t[0][1])); c2 = [c2[0] + a * (t[0][0] + t[1][0] + t[2][0]) / 3, c2[1] + a * (t[0][1] + t[1][1] + t[2][1]) / 3]; A += a; } return A ? [c2[0] / A, c2[1] / A] : ts[0][0]; };
-    parts.push({ name: net.name, edges: edges.filter((e) => !e.smooth).map((e) => ({ ...e, p: sh(e.p), q: sh(e.q), mid: sh(e.mid), tab: e.tab && e.tab.map(sh), labelAt: e.labelAt && sh(e.labelAt) })), fills: fills.map((f) => ({ ...f, tris: f.tris.map((t) => t.map(sh)) })),
+    const o0 = sh([0, 0]), ex = sh([1, 0]), ey = sh([0, 1]);   // (net mm -> part: for laying the paint picture on it)
+    parts.push({ ni, m: [ex[0] - o0[0], ex[1] - o0[1], ey[0] - o0[0], ey[1] - o0[1], o0[0], o0[1]], name: net.name, edges: edges.filter((e) => !e.smooth).map((e) => ({ ...e, p: sh(e.p), q: sh(e.q), mid: sh(e.mid), tab: e.tab && e.tab.map(sh), labelAt: e.labelAt && sh(e.labelAt) })), fills: fills.map((f) => ({ ...f, tris: f.tris.map((t) => t.map(sh)) })),
       patches: [...pats.values()].map((P0) => { const tris = P0.tris.map((t) => t.map(sh)); return { fi: P0.fi, patch: P0.patch, label: P0.label, tris, c: cOf(tris) }; }), w, h, c: sh(big.length ? bc : [cen[0] / cen[2], cen[1] / cen[2]]) });
   }
   // nesting: biggest part first, each tried in four quarter turns, dropped into the lowest, then leftmost, spot where it
@@ -3580,7 +3629,12 @@ function makeZip(files) {
 function exportGroup() {
   world.updateMatrixWorld(true); const inv = world.matrixWorld.clone().invert(), g = new THREE.Group();
   const add = (geo, m, col, name) => { const gg = geo.clone(); gg.applyMatrix4(inv.clone().multiply(m)); const mm = new THREE.Mesh(gg, new THREE.MeshStandardMaterial({ color: col, roughness: 0.7, side: THREE.DoubleSide })); mm.name = name; g.add(mm); };
-  if (scn.sk) { const fs = skFaces(), loops = skLoops(fs); fs.forEach((f, i) => { const geo = faceGeom(loops[i]); if (geo) { add(geo, world.matrixWorld, (scn.fc && scn.fc[f.key]) || '#FF7A00', 'face-' + (i + 1)); geo.dispose(); } });
+  const pmats = new Map(), painted = hasPaint() && (asm.dirty || asm.painted !== true ? (asmBuild(), true) : true) && asm.byFace;   // Paint: faces carry UVs onto their part's picture, one textured material per part (for Blender)
+  if (scn.sk) { const fs = skFaces(), loops = skLoops(fs); fs.forEach((f, i) => { const geo = faceGeom(loops[i]); if (!geo) return;
+      if (painted) { const P = geo.attributes.position, pts = []; for (let j = 0; j < P.count; j++) pts.push([P.getX(j), P.getY(j), P.getZ(j)]); const r = paintUV(f.key, pts), at = r && faceOnPart(f.key);
+        if (r) { geo.setAttribute('uv', new THREE.BufferAttribute(new Float32Array(r.uv.flat()), 2)); let mat = pmats.get(at.ni); if (!mat) { const tex = new THREE.CanvasTexture(r.pp.cv); tex.colorSpace = THREE.SRGBColorSpace; mat = new THREE.MeshStandardMaterial({ map: tex, roughness: 0.7, side: THREE.DoubleSide }); mat.name = 'paint-' + (asm.nets[at.ni].name || 'part-' + (at.ni + 1)); pmats.set(at.ni, mat); }
+          const gg = geo.clone(); gg.applyMatrix4(inv.clone().multiply(world.matrixWorld)); const mm = new THREE.Mesh(gg, mat); mm.name = 'face-' + (i + 1); g.add(mm); geo.dispose(); return; } }
+      add(geo, world.matrixWorld, (scn.fc && scn.fc[f.key]) || '#FF7A00', 'face-' + (i + 1)); geo.dispose(); });
     groundCaps().forEach((c, ci) => { const geo = capGeom(c); add(geo, world.matrixWorld, c.col, 'ground-cut-' + (ci + 1)); geo.dispose(); }); }
   if (csgMesh.visible) { csgMesh.updateMatrixWorld(true); add(csgMesh.geometry, csgMesh.matrixWorld, '#E8212B', 'solids'); }
   else for (const o of scn.objs) { if (o.cut) continue; const m = meshes.get(o.id); if (m) { m.updateMatrixWorld(true); add(m.geometry, m.matrixWorld, o.c, o.k + '-' + o.id); } }
@@ -3610,6 +3664,126 @@ const HIST = { list: null, all: false };
 const whenET = (iso) => { try { return new Date(iso).toLocaleString('en-US', { timeZone: 'America/Toronto', month: 'short', day: 'numeric', hour: 'numeric', minute: '2-digit' }) + ' ET'; } catch (e) { return ''; } };
 function showVer() { const el = $('tbVer'); if (!el) return; const e = HIST.list && HIST.list[0]; el.textContent = APP.version + (e ? ' · ' + whenET(e.date) : ''); }
 fetch('changes.json', { cache: 'no-cache' }).then((r) => (r.ok ? r.json() : null)).then((d) => { if (!Array.isArray(d) || !d.length) return; HIST.list = d; APP.version = d[0].v; showVer(); dirtyAll(); }).catch(() => { /* no list here */ });
+// ================= PAINT (experimental: App › Experimental) =================
+// Paint lives on the faces: brush strokes and image anchors are stored in each face's own flat coordinates (so they move
+// with the face), fills are scn.fc. Each paper part gets ONE paint picture (a canvas in the part's flat coordinates):
+// fills, then images (they run on across folds, and stop at cut edges), then strokes. The 3D model (as a texture), the
+// sheets, the printout and the GLB export all show that same picture.
+const paintOn = () => !!S.experimental;
+const paintMode = () => paintOn() && (inXR ? menuWin.page === 'paint' : curPhase === 'paint');
+const hasPaint = () => paintOn() && !!scn.paint && (scn.paint.st.length > 0 || scn.paint.im.length > 0);
+const okPaint = (d) => { const o = { st: [], im: [] }; if (!d || typeof d !== 'object') return o;
+  if (Array.isArray(d.st)) o.st = d.st.filter((t) => t && /^#[0-9a-f]{6}$/i.test(t.c) && okS(t.w) && Array.isArray(t.pts)).map((t) => ({ c: t.c, w: t.w, pts: t.pts.filter((q) => Array.isArray(q) && typeof q[0] === 'string' && isFinite(q[1]) && isFinite(q[2])).slice(0, 4000) })).slice(0, 2000);
+  if (Array.isArray(d.im)) o.im = d.im.filter((m) => m && typeof m.id === 'string' && typeof m.f === 'string' && [m.u, m.v, m.r, m.w].every(isFinite) && m.w > 0).map((m) => ({ id: m.id, f: m.f, u: m.u, v: m.v, r: m.r, w: m.w, rep: !!m.rep })).slice(0, 60);
+  return o; };
+const okImgs = (d) => { const o = {}; for (const [k, v] of Object.entries(d || {})) if (/^[a-z0-9]{4,16}$/.test(k) && typeof v === 'string' && /^data:image\/(jpeg|png|webp);base64,/.test(v) && v.length < 900000) o[k] = v; return o; };
+let paintStamp = 0, paintSel = null;   // paintSel: the image being placed / moved (an index into scn.paint.im) or a library image id
+const bumpPaint = () => { paintStamp++; paintCv.clear(); };
+function paintRedraw() { bumpPaint(); skDraw(); if (asm.nets && !asm.dirty && asm.painted === hasPaint()) asmMeshes(); dirtyAll(); }   // 3D model, paper model and sheets
+function refreshPhases() {   // the Paint tab comes and goes with Experimental
+  PHASES = ALL_PHASES.filter((p) => !p.exp || paintOn());
+  const el = $('rail'); if (el) el.innerHTML = ''; for (const q of document.querySelectorAll('#topbar [data-shot], #topbar .railset')) q.remove();
+  if (!PHASES.some((p) => p.id === curPhase)) setPhase('design'); if (inXR && !PHASES.some((p) => p.id === menuWin.page)) menuWin.page = 'design';
+  drawRail(); if (asm.painted !== undefined && asm.painted !== hasPaint()) asm.dirty = true; paintRedraw(); syncPaint();
+}
+// --- where things are: a face's own flat frame, and a facet's map from 3D onto its part
+let frameCache = null;
+function faceFrame(key) {
+  if (!frameCache || frameCache.stamp !== paintStamp) { frameCache = { stamp: paintStamp, m: new Map() }; if (scn.sk && SKF) { const fs = skFaces(), loops = skLoops(fs); fs.forEach((f, i) => { const P = loops[i].map((id) => SKX[id]); if (P.length < 3 || P.some((p) => !p)) return; const n = v3.norm(newell(P)), U = v3.norm(v3.sub(P[1], P[0])); frameCache.m.set(f.key, { o: P[0], U, V: v3.cross(n, U), n }); }); } }
+  return frameCache.m.get(key) || null;
+}
+const fromFace = (fr, u, v) => [fr.o[0] + fr.U[0] * u + fr.V[0] * v, fr.o[1] + fr.U[1] * u + fr.V[1] * v, fr.o[2] + fr.U[2] * u + fr.V[2] * v];
+const toFace = (fr, p) => { const d = v3.sub(p, fr.o); return [v3.dot(d, fr.U), v3.dot(d, fr.V)]; };
+function facetMap(fi) {   // 3D point (in this facet's plane) -> its spot on the part, and back
+  const t = asm.tri[asm.F[fi].tris[0]], A = asm.V[t[0]], e1 = v3.sub(asm.V[t[1]], A), e2 = v3.sub(asm.V[t[2]], A), qa = flatPos(fi, t[0]), qb = flatPos(fi, t[1]), qc = flatPos(fi, t[2]);
+  const d11 = v3.dot(e1, e1), d12 = v3.dot(e1, e2), d22 = v3.dot(e2, e2), det = d11 * d22 - d12 * d12 || 1e-12;
+  const b1 = [qb[0] - qa[0], qb[1] - qa[1]], b2 = [qc[0] - qa[0], qc[1] - qa[1]], det2 = b1[0] * b2[1] - b1[1] * b2[0] || 1e-12;
+  return {
+    to2: (p) => { const w = v3.sub(p, A), r1 = v3.dot(w, e1), r2 = v3.dot(w, e2), a = (d22 * r1 - d12 * r2) / det, b = (d11 * r2 - d12 * r1) / det; return [qa[0] + a * b1[0] + b * b2[0], qa[1] + a * b1[1] + b * b2[1]]; },
+    to3: (q) => { const x = q[0] - qa[0], y = q[1] - qa[1], a = (x * b2[1] - y * b2[0]) / det2, b = (b1[0] * y - b1[1] * x) / det2; return [A[0] + a * e1[0] + b * e2[0], A[1] + a * e1[1] + b * e2[1], A[2] + a * e1[2] + b * e2[2]]; },
+  };
+}
+function faceOnPart(key) {   // { ni, fi, to2(u, v), map } for a face that's on a part
+  const L = asm.byFace && asm.byFace.get(key), fr = faceFrame(key); if (!L || !L.length || !fr) return null;
+  const fi = L[0], m = facetMap(fi); return { ni: asm.netOf[fi], fi, fr, map: m, to2: (u, v) => m.to2(fromFace(fr, u, v)) };
+}
+function partSpotToFace(ni, q) {   // a spot on part ni (model units) -> [faceKey, u, v]
+  const net = asm.nets[ni]; if (!net) return null;
+  for (let i = 0; i < net.tris.length; i++) { const t = net.tris[i], s1 = (t[1][0] - t[0][0]) * (q[1] - t[0][1]) - (t[1][1] - t[0][1]) * (q[0] - t[0][0]), s2 = (t[2][0] - t[1][0]) * (q[1] - t[1][1]) - (t[2][1] - t[1][1]) * (q[0] - t[1][0]), s3 = (t[0][0] - t[2][0]) * (q[1] - t[2][1]) - (t[0][1] - t[2][1]) * (q[0] - t[2][0]);
+    if ((s1 >= 0 && s2 >= 0 && s3 >= 0) || (s1 <= 0 && s2 <= 0 && s3 <= 0)) { const fi = net.triF[i], key = asm.F[fi].fkey; if (!key) return null; const fr = faceFrame(key); if (!fr) return null; const uv = toFace(fr, facetMap(fi).to3(q)); return [key, uv[0], uv[1]]; } }
+  return null;
+}
+// --- pictures: the uploaded images, decoded once
+const imgEls = new Map();
+function imgEl(id) { const src = scn.imgs[id]; if (!src) return null; let e = imgEls.get(id); if (e && e.src === src) return e.complete && e.naturalWidth ? e : null; e = new Image(); e.onload = () => paintRedraw(); e.src = src; imgEls.set(id, e); return null; }
+// --- one paint picture per part
+const paintCv = new Map();
+function partPaint(ni) {
+  if (!hasPaint() || !asm.nets || !asm.nets[ni]) return null;
+  const hit = paintCv.get(ni); if (hit && hit.stamp === paintStamp && hit.asm === asm.nets) return hit;
+  const net = asm.nets[ni], [x0, y0, x1, y1] = net.box, mm = 1000 / +S.scaleDen, w = Math.max(1e-4, x1 - x0), h = Math.max(1e-4, y1 - y0);
+  const k = Math.min(2048 / Math.max(w, h), 10 * mm), W = Math.max(2, Math.ceil(w * k)), H = Math.max(2, Math.ceil(h * k));
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d');
+  g.setTransform(k, 0, 0, k, -x0 * k, -y0 * k);
+  const clip = () => { g.beginPath(); for (const t of net.tris) { g.moveTo(t[0][0], t[0][1]); g.lineTo(t[1][0], t[1][1]); g.lineTo(t[2][0], t[2][1]); g.closePath(); } };
+  // fills: each face's colour, overlapped a hair so there are no seams between triangles
+  for (let i = 0; i < net.tris.length; i++) { const t = net.tris[i], col = asm.F[net.triF[i]].col; g.beginPath(); g.moveTo(t[0][0], t[0][1]); g.lineTo(t[1][0], t[1][1]); g.lineTo(t[2][0], t[2][1]); g.closePath(); g.fillStyle = typeof col === 'string' ? col : '#FF7A00'; g.fill(); g.lineWidth = 1.5 / k; g.strokeStyle = g.fillStyle; g.stroke(); }
+  g.save(); clip(); g.clip();
+  for (const m of scn.paint.im) {   // images: anchored on a face, carried on across the whole part
+    const at = faceOnPart(m.f), img = imgEl(m.id); if (!at || at.ni !== ni || !img) continue;
+    const c = at.to2(m.u, m.v), d = at.to2(m.u + 1, m.v), ang = Math.atan2(d[1] - c[1], d[0] - c[0]) + m.r, sc = m.w / img.naturalWidth;
+    g.save(); g.translate(c[0], c[1]); g.rotate(ang); g.scale(sc, sc);
+    if (m.rep) { g.fillStyle = g.createPattern(img, 'repeat'); g.translate(-img.naturalWidth / 2, -img.naturalHeight / 2); const R = (Math.hypot(w, h) * 2) / sc; g.fillRect(-R, -R, 2 * R, 2 * R); }
+    else g.drawImage(img, -img.naturalWidth / 2, -img.naturalHeight / 2);
+    g.restore();
+  }
+  g.lineCap = 'round'; g.lineJoin = 'round';
+  for (const st of scn.paint.st) {   // brush strokes: continuous over folds inside this part
+    g.strokeStyle = st.c; g.lineWidth = st.w; let on = false, prev2 = null, prev3 = null, prevF = null; g.beginPath();
+    for (const q of st.pts) { const at = faceOnPart(q[0]); if (!at || at.ni !== ni) { on = false; continue; } const p2 = at.to2(q[1], q[2]), p3 = fromFace(at.fr, q[1], q[2]);
+      // across a fold the two spots sit side by side on the part; across a cut they land far apart, so the line lifts there
+      const joined = on && (q[0] === prevF || Math.hypot(p2[0] - prev2[0], p2[1] - prev2[1]) < v3.len(v3.sub(p3, prev3)) * 1.6 + st.w * 2);
+      if (joined) g.lineTo(p2[0], p2[1]); else { g.moveTo(p2[0], p2[1]); g.lineTo(p2[0] + 1e-6, p2[1]); } on = true; prev2 = p2; prev3 = p3; prevF = q[0]; }
+    g.stroke();
+  }
+  g.restore();
+  let tex = hit && hit.tex; if (tex) { tex.image = cv; tex.needsUpdate = true; } else { tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace; tex.anisotropy = 4; }
+  const out = { stamp: paintStamp, asm: asm.nets, cv, tex, x0, y0, w: W / k, h: H / k, k }; paintCv.set(ni, out); return out;
+}
+// UVs for a 3D face: each corner's spot on its part's paint picture
+function paintUV(key, P) { const at = faceOnPart(key); if (!at) return null; const pp = partPaint(at.ni); if (!pp) return null; return { pp, uv: P.map((p) => { const q = at.map.to2(p); return [(q[0] - pp.x0) / pp.w, 1 - (q[1] - pp.y0) / pp.h]; }) }; }
+function syncPaint() { if (!paintOn()) return; if (asm.dirty) asmBuild(); bumpPaint(); skDraw(); }
+// --- adding paint
+let pStroke = null;
+function paintAt(key, p3, start) {   // brush: a spot on a face (3D point)
+  const fr = faceFrame(key); if (!fr) return; const uv = toFace(fr, p3).map(r4);
+  if (start || !pStroke) { beginEdit(); pStroke = { c: S.color, w: +S.psize, pts: [] }; scn.paint.st.push(pStroke); }
+  const last = pStroke.pts[pStroke.pts.length - 1]; if (last && last[0] === key && Math.hypot(last[1] - uv[0], last[2] - uv[1]) < pStroke.w * 0.25) return;
+  pStroke.pts.push([key, uv[0], uv[1]]); paintChanged(true);
+}
+function paintEnd() { if (pStroke) { pStroke = null; paintChanged(false); } }
+function fillAt(key) { if (!key || (scn.fc[key] || '').toLowerCase() === S.color.toLowerCase()) return; beginEdit(); scn.fc[key] = S.color; changed(); paintChanged(false); }
+function imageAt(key, p3, start) {   // image tool: place the chosen picture, or slide the one being moved
+  const fr = faceFrame(key); if (!fr) return; const uv = toFace(fr, p3).map(r4);
+  if (typeof paintSel === 'string') { if (!scn.imgs[paintSel]) return; beginEdit(); const ex = Object.values(asm.nets || []).length ? Math.max(0.05, Math.min(0.4, modelSize() * 0.5)) : 0.15; scn.paint.im.push({ id: paintSel, f: key, u: uv[0], v: uv[1], r: 0, w: +ex.toFixed(3), rep: true }); paintSel = scn.paint.im.length - 1; paintChanged(false); return; }
+  if (typeof paintSel === 'number' && scn.paint.im[paintSel]) { if (start) beginEdit(); Object.assign(scn.paint.im[paintSel], { f: key, u: uv[0], v: uv[1] }); paintChanged(true); }
+}
+const modelSize = () => { const xs = Object.values(SKX || {}); if (!xs.length) return 0.3; let lo = [1e9, 1e9, 1e9], hi = [-1e9, -1e9, -1e9]; for (const p of xs) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], p[i]); hi[i] = Math.max(hi[i], p[i]); } return Math.max(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2]); };
+let paintT = 0;
+function paintChanged(live) {   // redraw the pictures (throttled while dragging) and share
+  if (asm.painted !== hasPaint()) asm.dirty = true;
+  scn.ov = Date.now(); const now = performance.now(); if (!live || now - paintT > 60) { paintT = now; paintRedraw(); }
+  try { Net.sceneChanged && Net.sceneChanged(live); } catch (e) { /* solo */ }
+  if (!live) scheduleSave();
+}
+// --- uploading a picture: shrunk to at most 768 px so it travels to other players quickly
+const paintFile = Object.assign(document.createElement('input'), { type: 'file', accept: 'image/*', hidden: true }); document.body.appendChild(paintFile);
+paintFile.addEventListener('change', () => { const f = paintFile.files && paintFile.files[0]; paintFile.value = ''; if (!f) return;
+  const url = URL.createObjectURL(f), im = new Image();
+  im.onload = () => { const sc = Math.min(1, 768 / Math.max(im.width, im.height)), cv = document.createElement('canvas'); cv.width = Math.max(1, Math.round(im.width * sc)); cv.height = Math.max(1, Math.round(im.height * sc)); cv.getContext('2d').drawImage(im, 0, 0, cv.width, cv.height); URL.revokeObjectURL(url);
+    const id = Math.random().toString(36).slice(2, 10); scn.imgs[id] = cv.toDataURL('image/jpeg', 0.85); paintSel = id; set('ptool', 'image'); shareImgs(); scheduleSave(); dirtyAll(); toast('Now tap the model (or a part on the sheets) to place it'); };
+  im.onerror = () => toast('Could not read that picture'); im.src = url; });
+function shareImgs() { try { Net.sendImgs && Net.sendImgs(); } catch (e) { /* solo */ } }
 // --- the design from last time: kept aside at start (a clean slate opens), one button brings it back
 let lastDesign = null;
 const readLast = () => { try { const d = JSON.parse(localStorage.getItem(APP.key + '.last') || 'null'); return d && d.scn ? d : null; } catch (e) { return null; } };
@@ -3617,7 +3791,7 @@ const sceneEmpty = () => !scn.objs.length && !(scn.sk && scn.sk.e && scn.sk.e.le
 function bringBack() {
   const d = lastDesign && lastDesign.scn; if (!d) return;
   beginEdit(); setSel(null);
-  if (validSk(d.sk)) scn.sk = d.sk; if (d.fc) scn.fc = d.fc; scn.seams = okSeams(d.seams); applyPf(d.pf); scn.objs = Array.isArray(d.objs) ? d.objs : []; scn.sky = d.sky || scn.sky; scn.ground = d.ground || scn.ground;
+  if (validSk(d.sk)) scn.sk = d.sk; if (d.fc) scn.fc = d.fc; scn.seams = okSeams(d.seams); applyPf(d.pf); scn.objs = Array.isArray(d.objs) ? d.objs : []; scn.sky = d.sky || scn.sky; scn.ground = d.ground || scn.ground; scn.paint = okPaint(d.paint); if (d.imgs && typeof d.imgs === 'object') scn.imgs = okImgs(d.imgs);
   applyLook(); changed(); toast('Your last design is back');
 }
 // --- the yellow camera on the rail. Screens: every 3D, Build and Sheets area, laid out as on screen (menus left out).
@@ -3807,7 +3981,12 @@ function drawSheets(L, lay, vw) {   // vw: a zoomable view { s, ox, oy, clip } (
     c.font = `700 18px ${FONT}`; c.fillStyle = '#666'; c.textAlign = 'right'; c.textBaseline = 'top'; c.fillText(lay.noPaper ? '' : `Sheet ${si + 1}`, X0 + SW - 10, y0 + 8);
     for (const p of sh.parts) {
       const T = (q) => [X0 + (q[0] + p.x) * s, y0 + (q[1] + p.y) * s];
-      for (const f of p.fills || []) {
+      const pp = hasPaint() && p.ni != null ? partPaint(p.ni) : null;
+      if (pp) {   // painted: the part's paint picture instead of the plain colours
+        c.save(); c.beginPath(); for (const f of p.fills) for (const t of f.tris) { c.moveTo(...T(t[0])); c.lineTo(...T(t[1])); c.lineTo(...T(t[2])); c.closePath(); } c.clip();
+        c.transform(...paintXf(p, pp, s, X0 + p.x * s, y0 + p.y * s)); c.drawImage(pp.cv, 0, 0); c.restore();
+      }
+      if (!pp) for (const f of p.fills || []) {
         if (f.pat) { const tile = patTile(f.col, f.pat, 48), pt = c.createPattern(tile, 'repeat'), k = (PAT_MM * s) / 48; pt.setTransform(new DOMMatrix([k, 0, 0, k, X0 + p.x * s, y0 + p.y * s])); c.fillStyle = pt; c.strokeStyle = lightCol(f.col); }
         else { c.fillStyle = c.strokeStyle = lightCol(f.col); }
         c.lineWidth = 1.2; c.beginPath(); for (const t of f.tris) { c.moveTo(...T(t[0])); c.lineTo(...T(t[1])); c.lineTo(...T(t[2])); c.closePath(); } c.fill(); if (!f.pat) c.stroke();
@@ -3839,11 +4018,23 @@ function drawSheets(L, lay, vw) {   // vw: a zoomable view { s, ox, oy, clip } (
       { const [X, Y] = T(p.c); up(X, Y, () => { c.font = `900 ${clamp(s * 6, 12, 30)}px ${FONT}`; c.fillStyle = C.ink; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(p.name, 0, 0); }); }
       // click a face here to find it in the 3D view
       for (const P0 of p.patches || []) for (const t of P0.tris) { const a = T(t[0]), b = T(t[1]), d = T(t[2]); L.tris = L.tris || []; L.tris.push({ t: [a, b, d], fi: P0.fi }); }
+      (L.pparts = L.pparts || []).push({ p, X0, y0, s });   // (Paint: back from the sheet to the part)
       for (const e of p.edges) if (e.a3 && !e.tab) { L.sedges = L.sedges || []; L.sedges.push({ a: T(e.p), b: T(e.q), a3: e.a3, b3: e.b3 }); }
     }
     if (!vw) L.y += H + 18;
   });
-  const sed = L.sedges || []; L.sedges = null;
+  const sed = L.sedges || []; L.sedges = null; const pparts = L.pparts || []; L.pparts = null;
+  if (paintMode() && L.tris && L.tris.length) {   // Paint: drag on a part to paint it (two fingers still move the sheets)
+    L.tris = null; const hb = vw ? vw.clip : [L.x, yStart, L.w, L.y - yStart]; let started = false;
+    const at = (px, py) => { if (vw && vw.toLocal) [px, py] = vw.toLocal(px, py); const mm = 1000 / +S.scaleDen;
+      for (const r of pparts) { const q = [(px - r.X0) / r.s - r.p.x, (py - r.y0) / r.s - r.p.y]; if (q[0] < -1 || q[1] < -1 || q[0] > r.p.w + 1 || q[1] > r.p.h + 1) continue;
+        const [a, b, c2, d, e, f] = r.p.m, det = a * d - b * c2 || 1e-12, x = q[0] - e, y = q[1] - f, n = [(d * x - c2 * y) / det / mm, (a * y - b * x) / det / mm];
+        const spot = partSpotToFace(r.p.ni, n); if (spot) { const fr = faceFrame(spot[0]); return fr ? [spot[0], fromFace(fr, spot[1], spot[2])] : null; } }
+      return null; };
+    L.hits.push({ k: 'sheetpaint', x: hb[0], y: hb[1], w: hb[2], h: hb[3], drag: true, set: (px, py) => { const h = at(px, py); const first = !started; started = true; if (!h) return;
+        if (S.ptool === 'brush') paintAt(h[0], h[1], first); else if (S.ptool === 'fill') { if (first) fillAt(h[0]); } else imageAt(h[0], h[1], first); },
+      end: () => { started = false; paintEnd(); if (S.ptool === 'image') paintChanged(false); } });
+  }
   if (L.tris && L.tris.length) { const list = L.tris; L.tris = null;
     const hb = vw ? vw.clip : [L.x, yStart, L.w, L.y - yStart];
     L.hits.push({ k: 'sheetpick', x: hb[0], y: hb[1], w: hb[2], h: hb[3], pan: !!vw, drag: !vw, axis: 'x', set: (px, py) => { if (vw && vw.toLocal) [px, py] = vw.toLocal(px, py);
@@ -3853,13 +4044,22 @@ function drawSheets(L, lay, vw) {   // vw: a zoomable view { s, ox, oy, clip } (
       const hit = list.find((h) => inT([px, py], h.t)); asm.pick = hit ? hit.fi : null; dirtyAll();
       if (hit) toast('Face ' + asm.F[hit.fi].label + ' is lit up in the 3D view'); } }); }
 }
+// the paint picture of a part, laid onto its sheet: canvas px -> net units -> mm -> part -> sheet (scale s, offset ox, oy)
+function paintXf(p, pp, s, ox, oy) {
+  const mm = 1000 / +S.scaleDen, [a, b, c2, d, e, f] = p.m, q = (s * mm) / pp.k;
+  const tx = a * mm * pp.x0 + c2 * mm * pp.y0 + e, ty = b * mm * pp.x0 + d * mm * pp.y0 + f;
+  return [a * q, b * q, c2 * q, d * q, ox + tx * s, oy + ty * s];
+}
 function sheetSVG(L) {
   const out = [], f2 = (v) => v.toFixed(2);
   L.sheets.forEach((sh) => {
-    const g = [`<svg xmlns="http://www.w3.org/2000/svg" width="${L.W}mm" height="${L.H}mm" viewBox="0 0 ${L.W} ${L.H}">`, `<rect width="${L.W}" height="${L.H}" fill="#fff"/>`], defs = new Map();
+    const g = [`<svg xmlns="http://www.w3.org/2000/svg" xmlns:xlink="http://www.w3.org/1999/xlink" width="${L.W}mm" height="${L.H}mm" viewBox="0 0 ${L.W} ${L.H}">`, `<rect width="${L.W}" height="${L.H}" fill="#fff"/>`], defs = new Map();
     for (const p of sh.parts) {
       const X = (q) => f2(q[0] + p.x), Y = (q) => f2(q[1] + p.y);
-      for (const f of p.fills) {
+      const pp = hasPaint() && p.ni != null ? partPaint(p.ni) : null;
+      if (pp) { const id = 'cp' + out.length + '_' + sh.parts.indexOf(p); defs.set(id, `<clipPath id="${id}"><path d="${p.fills.flatMap((f) => f.tris).map((t) => 'M' + t.map((q) => X(q) + ' ' + Y(q)).join('L') + 'Z').join('')}"/></clipPath>`);
+        g.push(`<g clip-path="url(#${id})"><image href="${pp.cv.toDataURL('image/jpeg', 0.9)}" xlink:href="${pp.cv.toDataURL('image/jpeg', 0.9)}" width="${pp.cv.width}" height="${pp.cv.height}" transform="matrix(${paintXf(p, pp, 1, p.x, p.y).map((v) => +v.toFixed(5)).join(' ')})"/></g>`); }
+      if (!pp) for (const f of p.fills) {
         let fill = lightCol(f.col); if (f.pat) { const id = 'p' + (f.col + f.pat).replace(/[^a-z0-9]/gi, ''); if (!defs.has(id)) defs.set(id, patSVG(id, f.col, f.pat)); fill = `url(#${id})`; }
         g.push(`<path d="${f.tris.map((t) => 'M' + t.map((q) => X(q) + ' ' + Y(q)).join('L') + 'Z').join('')}" fill="${fill}"${f.pat ? '' : ` stroke="${fill}" stroke-width="0.15"`}/>`);
       }
@@ -4147,6 +4347,23 @@ const PAGES = {
     if (S.longTest) { L.section('Long panel test'); for (let i = 1; i <= 20; i++) L.buttons([{ label: 'Row ' + (i * 2 - 1), on: () => toast('Row ' + (i * 2 - 1)) }, { label: 'Row ' + i * 2, on: () => toast('Row ' + i * 2) }], 64); }
     L.text(`${APP.name} ${APP.version}`, { size: 20, col: '#666' });
   },
+  paint(L) {   // experimental
+    L.text('Experimental. Paint the outside of your model: it shows on the 3D model, on the sheets and on the printout.', { size: 20, col: '#444', after: 6 });
+    L.setting(SET.ptool);
+    L.help({ brush: 'Drag on the model or on a part on the sheets.', fill: 'Tap a face to fill it with the colour.', image: 'Upload a picture, then tap the model or a part to place it. Drag to move it; it runs on around folds and stops at cut edges.' }[S.ptool]);
+    if (S.ptool === 'brush') L.setting(SET.psize);
+    if (S.ptool !== 'image') { L.group('Colour'); L.color(); }
+    if (S.ptool === 'image') {
+      L.group('Pictures');
+      L.buttons([{ label: 'Upload a picture', icon: 'save', kind: 'primary', on: () => { if (inXR) toast('Upload pictures from a phone or computer in this room; they show up here'); else paintFile.click(); } }], 60, 10);
+      const ids = Object.keys(scn.imgs);
+      if (ids.length) { L.text('Tap one, then tap the model to place it:', { size: 20, col: '#444', after: 4 }); L.buttons(ids.map((id, i) => ({ label: 'Picture ' + (i + 1), kind: paintSel === id ? 'primary' : undefined, on: () => { paintSel = id; dirtyAll(); } })), 56, 8, 140); }
+      if (scn.paint.im.length) { L.text('Placed (tap to move or change it):', { size: 20, col: '#444', after: 4 }); L.buttons(scn.paint.im.map((m, i) => ({ label: 'Placed ' + (i + 1), kind: paintSel === i ? 'primary' : undefined, on: () => selectPlaced(i) })), 56, 8, 140); }
+      if (selIm()) { L.setting(SET.pisz); L.setting(SET.prot); L.setting(SET.prep); L.buttons([{ label: 'Remove this picture', icon: 'x', on: () => { beginEdit(); scn.paint.im.splice(paintSel, 1); paintSel = null; paintChanged(false); } }], 56, 10); }
+    }
+    L.group('Start over');
+    L.buttons([{ label: 'Clear all paint', icon: 'x', on: () => { if (!scn.paint.st.length && !scn.paint.im.length) return; beginEdit(); scn.paint = { st: [], im: [] }; paintSel = null; paintChanged(false); toast('Paint cleared (Undo brings it back)'); } }], 56, 10);
+  },
   about(L) {
     L.text(`${APP.name} ${APP.version}: a modeling tool for things made of folded flat material.`, { size: 24, weight: 800, after: 6 });
     L.text('Draw straight lines in the air with a VR headset (or on a screen). Every closed, flat loop of lines becomes a face, and faces that close up become a solid form. Then the form unfolds into flat parts with fold lines, glue tabs and numbered edges, ready to print and cut by hand or cut on a laser, in paper, cardstock or chipboard, with sheet metal planned next. Assemble shows the parts folding back together, step by step.', { size: 21 });
@@ -4208,7 +4425,7 @@ const ABOUT = [
 // =====================================================================================================
 let saveT = 0;
 function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(save, 500); }
-function save() { try { localStorage.setItem(APP.key, JSON.stringify({ S, touched: [...touched], recent, scn: { objs: scn.objs, sk: scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, ov: scn.ov }, keys: KEYS })); } catch (e) { /* private mode */ } }
+function save() { try { localStorage.setItem(APP.key, JSON.stringify({ S, touched: [...touched], recent, scn: { objs: scn.objs, sk: scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, ov: scn.ov, paint: scn.paint, imgs: scn.imgs }, keys: KEYS })); } catch (e) { /* private mode */ } }
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(APP.key) || 'null'); if (!d) return false;
@@ -4226,6 +4443,7 @@ addEventListener('pagehide', save);
 // =====================================================================================================
 load(); lastDesign = readLast();   // settings come back; the scene starts empty (last design kept aside)
 if (!TOOLS.includes(S.tool)) S.tool = 'place';
+PHASES = ALL_PHASES.filter((p) => !p.exp || paintOn());
 showVer(); syncMeshes(); applyLook(); applyQuality(); applyCtrlCol(); applyLayout(); ensureSettings(); refreshButtons(); playersNet(); phoneNet(); Net.start();
 // first visit on a screen (not a headset): a note that this is made for VR, and how to link the two
 (async () => {
@@ -4262,7 +4480,7 @@ renderer.setAnimationLoop((t) => {
   renderPhonePreview(); if (shotXR && renderer.xr.isPresenting) shotFrameXR(); renderAll();
 });
 // handle for tests and tinkering
-window.KIT = { skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
+window.KIT = { screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
 </script>
 <script src="../suggest.js"></script>
 <script src="../updated.js"></script>
