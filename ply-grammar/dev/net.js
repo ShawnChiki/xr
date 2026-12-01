@@ -149,6 +149,7 @@ function netFrame(dt){if(!NET)return;
   if(NET.finalAt&&now>NET.finalAt){NET.finalAt=0;if(NET.sentLive)netSend(false);NET.liveJ=''}
   /* watching the headset from a flat screen */
   if(!xrMode&&xp)netWatch(xp,dt);else if(NET.spect)netUnwatch();
+  netAvatars(peers.filter(p=>!p.sameTab&&p.presence&&p.presence.v===1&&p.presence.r==='xr'&&(xrMode||p!==xp)),dt);
   if(xrMode)netFrusta(flats,dt);else if(NET.fr.size)netFrusta([],dt);
   if(r){NET.presAcc+=dt;if(NET.presAcc>.066){NET.presAcc=0;const t=JSON.stringify(netPresence());if(t!==NET.lastPres){NET.lastPres=t;try{r.presence(JSON.parse(t)).catch(()=>{})}catch(e){}}}}
   if(peers.length!==NET.peersN||(xp?.presence?.vw||'')+(xp?'x':'')!==NET.uiKey){NET.peersN=peers.length;NET.uiKey=(xp?.presence?.vw||'')+(xp?'x':'');tgUI();if(xrMode)drawMenu()}}
@@ -267,7 +268,8 @@ function netPreview(){const pv=NET_PV;if(!NET)return;const f=NET.flats[0],c=f?.p
 
 /* ---- what the wrist menu says about the room: [label, under it, can you type a room number] ---- */
 function netRoomLabel(){if(!NET)return ['Together','',false];const more=Math.max(0,NET.peersN-1);
-  const who=more?(NET.flats.length?NET.flats.map(p=>p.presence.dv==='phone'?'phone':p.presence.dv==='quest'?'Quest':'computer').join(' + ')+' here':more+' more here'):'just you';
+  const xrs=Math.max(0,more-NET.flats.length),kinds=NET.flats.map(p=>p.presence.dv==='phone'?'phone':p.presence.dv==='quest'?'Quest':'computer').concat(xrs?[xrs===1?'1 headset':xrs+' headsets']:[]);
+  const who=more?(kinds.length?kinds.join(' + ')+' here':more+' more here'):'just you';
   if(IN_CLAUDE_ROOM)return ['Together',who,false];
   return ['Room '+(NET.code||'----'),NET.status==='open'?who:NET.status==='off'?'offline':'connecting',true]}
 /* ---- the Together tab and the little pill on the stage ---- */
@@ -290,9 +292,9 @@ function tgUI(){if(!NET||!$('#tgStat'))return;const peers=NET.room?.peers()||[],
   if(document.activeElement!==$('#tgRoom'))$('#tgRoom').value=NET.code;
   $('#tgStat').textContent=IN_CLAUDE_ROOM?(NET.room?'Everyone with this page open is here.':'Open this page on another device.'):NET.status==='open'?'Connected':NET.status==='off'?'Offline':'Connecting…';
   $('#tgStat').dataset.on=NET.status==='open'?'1':'0';
-  const name=q=>(q?.r==='xr'?'Quest headset, in '+({mass:'Massing',panels:'Panels',build:'Build'}[q.vw]||'VR'):q?.dv==='phone'?'Phone':q?.dv==='quest'?'Quest (not in VR)':'Computer')+(q?.hp?' · works out the parts':'');
-  const L=$('#tgList');L.innerHTML='';const rows=[[name({r:xrMode?'xr':'flat',dv:netDev,vw:view,hp:netCanHelp()?1:0})+' (this one)',true]].concat(others.map(p=>[name(p.presence),false]));
-  for(const [t,me] of rows){const d=document.createElement('div');d.className='tgdev'+(me?' me':'');d.textContent=t;L.appendChild(d)}
+  const KN=(()=>{try{return KIT.on}catch(e){return false}})(),name=q=>(q?.r==='xr'?'Quest headset, in '+((KN?{mass:'Design',panels:'Prefab',build:'Assemble'}:{mass:'Massing',panels:'Panels',build:'Build'})[q.vw]||'VR'):q?.dv==='phone'?'Phone':q?.dv==='quest'?'Quest (not in VR)':'Computer')+(q?.hp?' · works out the parts':'');
+  const L=$('#tgList');L.innerHTML='';const rows=[[name({r:xrMode?'xr':'flat',dv:netDev,vw:view,hp:netCanHelp()?1:0})+' (this one)',true,null]].concat(others.map(p=>[name(p.presence),false,p.presence?.r==='xr'&&(xrMode||p!==NET.xrPeer)?avHex(avColor(p.peer)):null]));
+  for(const [t,me,col] of rows){const d=document.createElement('div');d.className='tgdev'+(me?' me':'');d.textContent=t;if(col){const i=document.createElement('i');i.className='avdot';i.style.background=col;d.prepend(i)}L.appendChild(d)}
   if(!others.length){const d=document.createElement('div');d.className='tgdev none';d.textContent=IN_CLAUDE_ROOM?'Nobody else yet.':'Nobody else in room '+NET.code+' yet.';L.appendChild(d)}
   const w=!!NET.spect;$('#tgWatch').hidden=!w;$$('#tgMode button').forEach(b=>b.setAttribute('aria-pressed',b.dataset.m===NET.mode));
   $('#tgPill').hidden=!w;$('#tgPillTxt').textContent=TG_MODES[NET.mode];
