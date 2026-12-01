@@ -168,9 +168,8 @@ function netSpectObjs(){if(NET.so)return NET.so;
     const dot=new THREE.Mesh(new THREE.SphereGeometry(.007,12,8),new THREE.MeshBasicMaterial({color:0xF2A01F,depthTest:false}));dot.renderOrder=20;aim.add(dot);
     const tip=new THREE.Mesh(new THREE.SphereGeometry(.005,14,10),new THREE.MeshBasicMaterial({color:0x15181D}));tip.position.set(0,0,-.02);aim.add(tip);
     const gp={id:'',mapping:'xr-standard',buttons:Array.from({length:7},()=>({pressed:false,touched:false,value:0})),axes:[0,0,0,0]};
-    let fmodel=null;if(!IN_CLAUDE_ROOM)try{if(ctrlFactory){fmodel=ctrlFactory.createControllerModel(grip);grip.add(fmodel)}}catch(e){fmodel=null}
-    const model=ctrlModel(hand==='left'?0x2E5BFF:0xE5392B);grip.add(model);
-    hands[hand]={grip,aim,line,dot,tip,gp,fake:{userData:{hand,grip,fmodel,model,icons:{},decTries:0}},prof:''};
+    const model=kcModel(hand);grip.add(model);   /* the same gold controllers, painted the way the headset's are */
+    hands[hand]={grip,aim,line,dot,tip,gp,model,prof:''};
     hs.traverse(o=>{o.frustumCulled=false})}
   const W={p:new V(),q:new THREE.Quaternion(),s:1};
   return NET.so={hs,head,hands,W}}
@@ -186,10 +185,9 @@ function netWatch(p,dt){const q=p.presence,so=netSpectObjs(),first=!NET.spect||N
     const ln=+a.ln||0,f=a.f|0;H.line.visible=ln>0;H.line.scale.z=Math.max(.01,ln);H.dot.visible=!!(f&1)&&ln>0;H.dot.position.set(0,0,-ln);H.tip.visible=!!(f&2);H.tip.material.color.set(f&4?0xFF2D95:0x15181D);
     if(Array.isArray(a.b)){const g=H.gp,b=a.b;g.buttons[0].value=+b[0]||0;g.buttons[0].pressed=g.buttons[0].value>.5;g.buttons[1].value=+b[1]||0;g.buttons[1].pressed=g.buttons[1].value>.5;
       g.buttons[3].pressed=!!(b[2]&1);g.buttons[4].pressed=!!(b[2]&2);g.buttons[5].pressed=!!(b[2]&4);g.buttons[4].value=g.buttons[4].pressed?1:0;g.buttons[5].value=g.buttons[5].pressed?1:0;g.axes[2]=+b[3]||0;g.axes[3]=+b[4]||0}
-    /* the real controller model, fetched by the same profile the headset uses */
-    const pf=Array.isArray(a.pf)?a.pf.filter(x=>typeof x==='string'&&/^[a-z0-9-]{2,40}$/.test(x)).slice(0,4):[];
-    if(H.fake.userData.fmodel&&pf.length&&pf.join()!==H.prof){H.prof=pf.join();H.grip.dispatchEvent({type:'connected',data:{handedness:hand,profiles:pf.concat(['generic-trigger-squeeze-thumbstick']),gamepad:H.gp,targetRayMode:'tracked-pointer'}})}
-    xrDecorate(H.fake)}
+    /* each button painted for what it does on that headset, lit while pressed */
+    const mm=q.m||{};kcPaint(H.model,{view:q.vw||'mass',tool:['push','pen','erase'].includes(mm.t)?mm.t:'push',del:false,locked:false});
+    if(Array.isArray(a.b))kcPress(H.model,(a.b[0]>.5?1:0)|(a.b[1]>.5?2:0)|(a.b[2]&2?4:0)|(a.b[2]&4?8:0)|(a.b[2]&1?16:0))}
   /* the wrist menu, as the headset has it */
   const m=q.m||{},L=so.hands.left;
   if(menu.parent!==L.grip){menu.parent?.remove(menu);L.grip.add(menu);menuSeat()}

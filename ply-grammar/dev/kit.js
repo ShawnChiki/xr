@@ -39,7 +39,7 @@ function kDockGroup(sec,title,to){const s=$(`.sec[data-sec="${sec}"]`);if(!s)ret
 function kitBuild(){if(KIT.built)return;KIT.built=true;const appEl=$('#app'),panel=$('#panel');
   const bar=kEl('header','kbar');bar.innerHTML=`<div class="kname"><b>Ply <i>Grammar</i></b><span>v${PG_VERSION} · ${PG_BUILT}</span></div>`;
   const shot=kEl('button','kshot',kIcon('shot',20)+'<span>Picture</span>');shot.type='button';shot.title='Save a picture of the view';shot.onclick=kitPicture;bar.appendChild(shot);
-  bar.appendChild(kEl('div','kgap'));const grp=kEl('div','kset');
+  bar.appendChild(kEl('div','kgap'));const grp=kEl('div','kset');KIT.xrHome={p:$('#xrSeg').parentNode,n:$('#xrSeg').nextSibling};
   KTOP.forEach(t=>{const b=kEl('button','',kIcon(t.ic,20)+`<span>${t.n}</span>`);b.type='button';b.dataset.page=t.id;b.title=t.n;b.onclick=()=>kitPage(t.id);grp.appendChild(b)});
   bar.appendChild(grp);appEl.insertBefore(bar,appEl.firstChild);
   const ph=kEl('nav','kphase');ph.setAttribute('aria-label','Phases');
@@ -73,6 +73,7 @@ function kitBuild(){if(KIT.built)return;KIT.built=true;const appEl=$('#app'),pan
   /* the way back from Legacy */
   const tg=$('.sec[data-sec="together"]');const back=kEl('button','btn klegback','New menus (Chiki Kit look)');back.type='button';back.style.marginTop='14px';back.onclick=()=>kitLegacy(false);tg.appendChild(back)}
 function kitDocks(){const ex=$('.sec[data-sec="kexport"]');
+  kDock($('#xrSeg'),$('.kbar'),$('.kbar .kgap'));
   kDockGroup('sheets','Export DXF',ex);kDockGroup('sheets','Take it elsewhere',ex);kDockGroup('model','Design file',ex);kDockGroup('model','My designs',ex)}
 /* the old rail's tabs still do the work: they show a section and pick the view that goes with it */
 function kShow(sec){const appEl=$('#app'),t=$(`.rail .tab[data-tab="${sec}"]`);appEl.classList.remove('collapsed');

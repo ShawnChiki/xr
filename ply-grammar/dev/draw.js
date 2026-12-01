@@ -83,7 +83,9 @@ renderer.domElement.addEventListener('pointerdown',e=>{if(!sdOn()||e.button!==0)
 renderer.domElement.addEventListener('pointermove',e=>{if(!sdOn()){if(sdG&&(sdG.dot.visible||sdG.line.visible))sdEnd();return}
   if(SD.dn&&SD.dn.h){if(!SD.grab){if(Math.hypot(e.clientX-SD.dn.x,e.clientY-SD.dn.y)<5)return;if(!sdGrabStart(SD.dn.h,SD.dn.e)){SD.dn.h=null;orbit.enabled=true;return}}sdGrabMove(e);return}
   if(SD.dn)return;   /* turning the view */
-  if(mode==='draw'&&e.pointerType!=='touch')sdShow(sdSnap(e));else if(sdG)sdG.dot.visible=false},{capture:true});
+  if(e.pointerType!=='touch'){if(mode==='draw')sdShow(sdSnap(e));else if(sdG)sdG.dot.visible=false;
+    /* what a drag (Draw) or a tap (Erase) would take lights up: a corner, a line or a face; in Erase a box too */
+    const h=SD.a?null:sdPick(e,true);skShowPick(h);if(!h&&mode==='erase'){const mh=ray.intersectObjects(blocks.map(b=>b.mesh).filter(Boolean),false).find(secSeen),b=mh?.object.userData.pick;showFaces(b&&b.faces?b.faces:null)}}},{capture:true});
 renderer.domElement.addEventListener('pointerup',e=>{const dn=SD.dn;SD.dn=null;if(!dn)return;orbit.enabled=true;
   if(SD.grab){sdGrabEnd();return}if(!sdOn()||e.button!==0)return;
   if(Math.hypot(e.clientX-dn.x,e.clientY-dn.y)>5)return;

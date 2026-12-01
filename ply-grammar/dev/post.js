@@ -1711,6 +1711,7 @@ function makeBlock(d){
   massGroup.add(b.mesh,b.lines);blocks.push(b);
   b.edgeOpts=d.edgeOpts?JSON.parse(JSON.stringify(d.edgeOpts)):{};
   if(d.sk){b.sk={V:JSON.parse(JSON.stringify(d.sk.V)),F:d.sk.F.map(f=>({key:f.key,ids:f.ids.slice()}))};skAdopt(b)}
+  if(Array.isArray(d.lk)&&d.lk.length)b.lk=JSON.parse(JSON.stringify(d.lk));
   if(d.ribMax)b.ribMax=d.ribMax;if(d.ribAxis)b.ribAxis=d.ribAxis;if(d.glueRibs)b.glueRibs=true;if(d.useAs)b.useAs={...d.useAs};if(d.forceSplit)b.forceSplit={...d.forceSplit};if(d.cleatEdit)b.cleatEdit=JSON.parse(JSON.stringify(d.cleatEdit));if(d.screwEdit)b.screwEdit=JSON.parse(JSON.stringify(d.screwEdit));(d.carves||[]).forEach(c=>makeCarve(b,c));
   (d.cuts||[]).forEach(c=>{let cut;if(c.q){cut=makeCut(b,new V(...c.p),new V(0,0,1));cut.quaternion.fromArray(c.q)}else cut=makeCut(b,new V(...c.p),new V(...c.n));if(c.cid)cut.userData.cid=c.cid});
   updateMass(b);return b;
@@ -2554,7 +2555,7 @@ function rayParam(e,P0,n){const r=renderer.domElement.getBoundingClientRect();mo
   const inv=new THREE.Matrix4().copy(world.matrixWorld).invert(),o=ray.ray.origin.clone().applyMatrix4(inv),d=ray.ray.direction.clone().transformDirection(inv);
   const w=P0.clone().sub(o),b_=n.dot(d),den=1-b_*b_;if(den<1e-4)return null;return (b_*w.dot(d)-w.dot(n))/den}
 /* shared by mouse and headset: start a push on face h, then move it by dl inches */
-function startPush(h,t0){const src=h.f.pl.src;if(!src||src.split)return null;const b=h.b,cut=src.type==='cut'?src.cut:null,cv=src.type==='carve'?src.carve:null,bi=src.type==='box'?src.i:-1;
+function startPush(h,t0){const src=h.f.pl.src;if(!src||src.split)return null;if(typeof faceLocked==='function'&&faceLocked(h.b,h.f))return null;const b=h.b,cut=src.type==='cut'?src.cut:null,cv=src.type==='carve'?src.carve:null,bi=src.type==='box'?src.i:-1;
   return {...h,skKey:src.type==='sk'?src.key:null,skV0:b.sk?JSON.stringify(b.sk.V):null,cut,cv,ci:cv?src.i:-1,bi,n:h.f.pl.n.clone(),s0:b.sizer.scale.clone(),p0:b.pivot.position.clone(),c0:cut?cut.position.clone():null,
     v0:cv?{p:cv.position.clone(),s:cv.userData.sizer.scale.clone()}:null,kids0:[...b.cuts,...b.carves].map(c=>c.position.clone()),t0,moved:false}}
 function pushTo(d,dl){if(snap)dl=Math.round(dl);if(Math.abs(dl)>0)d.moved=true;
@@ -2611,11 +2612,11 @@ function mouseDelta(e,P0){const r=renderer.domElement.getBoundingClientRect();mo
 let hDrag=null;
 renderer.domElement.addEventListener('pointerdown',e=>{if(e.button!==0||mode!=='push')return;const h=faceUnder(e);if(!h)return;const hd=pickHandle(h);
   if(hd&&hd.type!=='face'){const g=startHandle(hd);if(!g)return;orbit.enabled=false;hDrag=g;renderer.domElement.setPointerCapture(e.pointerId);return}
-  const d=startPush(h,rayParam(e,h.P,h.f.pl.n));if(!d)return;orbit.enabled=false;pushDrag=d;
+  const d=startPush(h,rayParam(e,h.P,h.f.pl.n));if(!d){if(faceLocked(h.b,h.f)){toast('That face is locked. Point at it and press B to unlock it.');orbit.enabled=false;addEventListener('pointerup',()=>{orbit.enabled=true},{once:true})}return}orbit.enabled=false;pushDrag=d;
   if(sel!==h.b)select(h.b);renderer.domElement.setPointerCapture(e.pointerId)},{capture:true});
 renderer.domElement.addEventListener('pointermove',e=>{
   if(hDrag){const dl=mouseDelta(e,hDrag.hd.P);if(dl)$('#hint').textContent=dragHandle(hDrag,dl)||HINTS[view];renderer.domElement.style.cursor='grabbing';if(view==='panels')schedule();return}
-  if(!pushDrag){if(tc.dragging)return;const h=faceUnder(e);if(mode==='push')showHandle(pickHandle(h));else{const hd=mode==='tilt'&&h&&!tiltFree&&!e.shiftKey?nearEdge(h):null;if(hd)showHandle(hd);else{hDot.visible=hEdge.visible=false;showFace(h&&h.f)}}renderer.domElement.style.cursor=h?(mode==='push'?'grab':'pointer'):'';return}
+  if(!pushDrag){if(tc.dragging||(typeof sdOn==='function'&&sdOn()))return;const h=faceUnder(e);if(mode==='push')showHandle(pickHandle(h));else{const hd=mode==='tilt'&&h&&!tiltFree&&!e.shiftKey?nearEdge(h):null;if(hd)showHandle(hd);else{hDot.visible=hEdge.visible=false;showFace(h&&h.f)}}renderer.domElement.style.cursor=h?(mode==='push'?'grab':'pointer'):'';return}
   const d=pushDrag,t=rayParam(e,d.P,d.n);if(t==null||d.t0==null)return;
   $('#hint').textContent=pushTo(d,t-d.t0);renderer.domElement.style.cursor='grabbing';if(view==='panels')schedule()});
 /* tilt: click a face, then turn the rings to swing its plane about the face's middle.
@@ -2627,7 +2628,7 @@ const tiltH=new THREE.Object3D();world.add(tiltH);const tilt={target:null};
 function nearEdge(h){let be=null;for(const lp of h.f.cts3||[h.f.poly])for(let i=0;i<lp.length;i++){const A=lp[i],B=lp[(i+1)%lp.length],AB=B.clone().sub(A),L2=AB.lengthSq();if(L2<1e-6)continue;
     const tt=Math.max(0,Math.min(1,h.P.clone().sub(A).dot(AB)/L2)),d=A.clone().addScaledVector(AB,tt).distanceTo(h.P);if(!be||d<be.d)be={d,A,B}}return be&&{type:'edge',A:be.A,B:be.B,faces:[h.f],b:h.b}}
 let tiltFree=false,tiltWarn=0;
-function setTiltTarget(h,hinge){const src=h.f.pl.src;if(!src||src.split){tilt.target=null;attachGizmo();return}
+function setTiltTarget(h,hinge){const src=h.f.pl.src;if(!src||src.split){tilt.target=null;attachGizmo();return}if(faceLocked(h.b,h.f)){toast('That face is locked.');return}
   const c=hinge?hinge.A.clone().add(hinge.B).multiplyScalar(.5):h.f.poly.reduce((a,p)=>a.add(p),new V()).multiplyScalar(1/h.f.poly.length);tiltH.position.copy(c);
   if(hinge){const z=h.f.pl.n.clone().normalize(),x=hinge.B.clone().sub(hinge.A).normalize(),y=new V().crossVectors(z,x).normalize();tiltH.quaternion.setFromRotationMatrix(new THREE.Matrix4().makeBasis(x,y,z))}
   else tiltH.quaternion.setFromUnitVectors(new V(0,0,1),h.f.pl.n);tiltH.userData.block=h.b;
@@ -3366,7 +3367,7 @@ $$('.tab').forEach(t=>t.onclick=()=>{const on=t.getAttribute('aria-selected')===
   $$('.sec').forEach(s=>s.hidden=s.dataset.sec!==t.dataset.tab);
   const tb=t.dataset.tab;if(tb==='sheets'){freshen();if(sheetsStale)updateSheetsPanel(true)}
   if(tb==='test')setView('test');else if(tb==='build')setView('build');else if(tb==='sheets'||tb==='machine')setView('sheets');else if((tb==='joints'||tb==='marks')&&view!=='panels')setView('panels');else if(tb==='model'&&(view==='sheets'||view==='test'||view==='build'))setView('mass');resize()});
-const HINTS={mass:'Draw (D): tap where a line starts, then where it ends, and on round the shape; tap the first corner to close it. Drag a face you drew to pull it out as a block. Erase (X): tap a line, a corner or a box. Push (P): drag a face to push or pull it, an edge to move both its faces, a corner to move all three. Tilt (T): click a face and it hinges on the edge nearest your click; turn the ring to swing it in. Free (or Shift+click) tilts about the middle instead. Lay flat: click the face it should sit on. Planes (V) hides the cut planes. Move (W), Rotate (E), Size (R) use the gumball.',panels:'Click a part to hide or isolate it (H, I); Shift+click picks several. Right-click anything for its menu. Section has Turn, to swing the cut to any angle. Push and Tilt work here too. A red ring is a screw clash: fix it in Screws & labels.',sheets:'Drag to pan, scroll or pinch to zoom. Dashed orange is the bit path, green crosses are drill points.',build:'Back and Next step through the build. Click any part to jump to its step. Drag to orbit.',test:'Click the ground ring to pick where the hit comes from, then Hit. Click the top to land on it. Red tips, orange slides, green holds.'};
+const HINTS={mass:'Draw (D): tap where a line starts, then where it ends, and on round the shape; tap the first corner to close it. Drag a face you drew to pull it out as a block. Erase (X): tap a line, a corner or a box. B locks the face, edge or corner under the pointer (a padlock shows it). Push (P): drag a face to push or pull it, an edge to move both its faces, a corner to move all three. Tilt (T): click a face and it hinges on the edge nearest your click; turn the ring to swing it in. Free (or Shift+click) tilts about the middle instead. Lay flat: click the face it should sit on. Planes (V) hides the cut planes. Move (W), Rotate (E), Size (R) use the gumball.',panels:'Click a part to hide or isolate it (H, I); Shift+click picks several. Right-click anything for its menu. Section has Turn, to swing the cut to any angle. Push and Tilt work here too. A red ring is a screw clash: fix it in Screws & labels.',sheets:'Drag to pan, scroll or pinch to zoom. Dashed orange is the bit path, green crosses are drill points.',build:'Back and Next step through the build. Click any part to jump to its step. Drag to orbit.',test:'Click the ground ring to pick where the hit comes from, then Hit. Click the top to land on it. Red tips, orange slides, green holds.'};
 /* tips sit behind a small button and start closed; a live read-out while you drag (a size, a distance) shows either way */
 function syncTips(){$('#tips').classList.toggle('open',!!S.tipOpen);$('#tipBtn').setAttribute('aria-expanded',!!S.tipOpen)}
 $('#tipBtn').onclick=()=>{S.tipOpen=!S.tipOpen;syncTips();save()};
@@ -3457,7 +3458,7 @@ function cloudPush(){if(!cloud)return;clearTimeout(cloudT);cloudT=setTimeout(asy
   try{const [d,r]=await Promise.all([db.doc('claude/design').get(),db.doc('claude/replies').get()]);if(d.exists)cloudLast=d.data().json||null;if(r.exists){replies={...r.data()};drawNotes();renderNotes()}}catch(e){}
   cloud=db;if(cloudLast===JSON.stringify(serModel()))cloudUI('ok');else cloudPush()})();
 
-const serBlock=b=>({name:b.name,p:b.pivot.position.toArray(),q:b.pivot.quaternion.toArray(),s:b.sizer.scale.toArray(),edgeOpts:b.edgeOpts,
+const serBlock=b=>({name:b.name,p:b.pivot.position.toArray(),q:b.pivot.quaternion.toArray(),s:b.sizer.scale.toArray(),edgeOpts:b.edgeOpts,lk:b.lk&&b.lk.length?b.lk:undefined,
   ribMax:b.ribMax||undefined,ribAxis:b.ribAxis||undefined,glueRibs:b.glueRibs||undefined,useAs:b.useAs&&Object.keys(b.useAs).length?b.useAs:undefined,forceSplit:b.forceSplit&&Object.keys(b.forceSplit).length?b.forceSplit:undefined,sk:b.sk?{V:b.sk.V,F:b.sk.F.map(f=>({key:f.key,ids:f.ids}))}:undefined,cleatEdit:b.cleatEdit&&Object.keys(b.cleatEdit).length?b.cleatEdit:undefined,screwEdit:b.screwEdit&&((b.screwEdit.add||[]).length||(b.screwEdit.del||[]).length)?b.screwEdit:undefined,cuts:b.cuts.map(c=>({cid:c.userData.cid,p:c.position.toArray(),q:c.quaternion.toArray()})),
   carves:b.carves.map(c=>({cid:c.userData.cid,p:c.position.toArray(),q:c.quaternion.toArray(),s:c.userData.sizer.scale.toArray(),tilt:c.userData.tilt&&Object.keys(c.userData.tilt).length?c.userData.tilt:undefined}))});
 const serModel=()=>({app:'ply-grammar',v:3,S,blocks:blocks.map(serBlock),sketch:SK.e.length?SK:undefined,figures:figs&&figs.length?figs.map(serFig):undefined,notes:notes.length?notes:undefined});
@@ -3493,7 +3494,7 @@ function skOpts(x){const k=skK();return Object.assign({square:S.skSquare!==false
 /* corners of finished solids stay exactly where they are, unless the edit touches that solid */
 function skHold(free){const adj=new Map();for(const e of SK.e){(adj.get(e.a)||adj.set(e.a,[]).get(e.a)).push(e.b);(adj.get(e.b)||adj.set(e.b,[]).get(e.b)).push(e.a)}
   const open=new Set(),st=[...(free||[])];while(st.length){const x=st.pop();if(open.has(x))continue;open.add(x);for(const y of adj.get(x)||[])st.push(y)}
-  const h=new Set();for(const b of blocks)if(b.sk)for(const id in b.sk.V)if(!open.has(+id))h.add(+id);return h}
+  const h=new Set();for(const b of blocks)if(b.sk)for(const id in b.sk.V)if(!open.has(+id))h.add(+id);if(typeof skLockedIds==='function')for(const id of skLockedIds())h.add(id);return h}
 function skFit(b){const mn=new V(1e9,1e9,1e9),mx=new V(-1e9,-1e9,-1e9);for(const id in b.sk.V){const p=skV(b.sk.V[id]);mn.min(p);mx.max(p)}
   b.sizer.scale.set(Math.max(1,mx.x-mn.x),Math.max(1,mx.y-mn.y),Math.max(1,mx.z-mn.z));refreshCutVisuals(b)}
 function skWriteBack(b){skStale=true;const q=b.pivot.quaternion,p=b.pivot.position,at=new Map(SK.v.map(v=>[v.id,v]));
@@ -3660,7 +3661,7 @@ function skEraseEnd(){if(!skMarkV.size&&!skMarkE.size)return;const nv=skMarkV.si
   skMarkV.clear();skMarkE.clear();const alive=new Set(SK.v.map(v=>v.id));for(const id in SKX)if(!alive.has(+id))delete SKX[id];skAfter(free.filter(id=>alive.has(id)));
   menuMsg='Erased '+[nv?nv+(nv===1?' corner':' corners'):'',ne?ne+(ne===1?' line':' lines'):''].filter(Boolean).join(' and ')+'.';drawMenu()}
 /* ---- grip near the pen tip: take hold of a corner, a line or a face and move it; the solver keeps every face flat ---- */
-function skGrabStart(c,h){const fr=skFrame(c),P0={};for(const id of h.ids)P0[id]=world.localToWorld(skV(SKX[id]));
+function skGrabStart(c,h){if(skIsLocked(h.ids)){menuMsg='That is locked. Point at it and press B to unlock it.';if(!xrMode)toast('That is locked. Point at it and press B to unlock it.');drawMenu();return}const fr=skFrame(c),P0={};for(const id of h.ids)P0[id]=world.localToWorld(skV(SKX[id]));
   const d={kind:h.kind,ids:h.ids,id:h.id,key:h.key,P0,f0:fr,F:SKF,hold:skHold(h.ids),before:JSON.stringify(SK),X0:JSON.stringify(SKX)};
   if(h.kind==='face'){d.c0=world.localToWorld(skV(h.c));d.n0=skV(h.n).transformDirection(world.matrixWorld).normalize();d.island=SKF.faces.some(g=>g.holes.some(H=>EW.faceKey(H)===h.key));
     /* a face on its own (no other face along its sides): pulled out, it keeps its loop as the block's bottom */
@@ -3907,12 +3908,12 @@ const ctrls=[0,1].map(i=>{const c=renderer.xr.getController(i),g=renderer.xr.get
   const dot=new THREE.Mesh(new THREE.SphereGeometry(.007,12,8),new THREE.MeshBasicMaterial({color:0xF2A01F,depthTest:false}));dot.renderOrder=20;dot.visible=false;scene.add(dot);
   const tip=new THREE.Mesh(new THREE.SphereGeometry(.005,14,10),new THREE.MeshBasicMaterial({color:0x15181D}));tip.position.set(0,0,-.02);tip.visible=false;c.add(tip);
   /* the real controller, drawn from its own model when the headset can fetch it; the simple one stands in until then */
-  let fmodel=null;try{if(ctrlFactory){fmodel=ctrlFactory.createControllerModel(g);g.add(fmodel)}}catch(e){}
+  const fmodel=null;
   Object.assign(c.userData,{line,dot,grip:g,prev:[],tip,fmodel,icons:{}});
   c.addEventListener('connected',e=>{c.userData.hand=e.data?.handedness;c.userData.src=e.data;const col=c.userData.hand==='left'?0x2E5BFF:0xE5392B;
-    if(c.userData.model)g.remove(c.userData.model);for(const k in c.userData.icons)g.remove(c.userData.icons[k]);c.userData.icons={};c.userData.decTries=0;if(!e.data?.hand){c.userData.model=ctrlModel(col);g.add(c.userData.model)}placeMenu()});
+    if(c.userData.model)g.remove(c.userData.model);for(const k in c.userData.icons)g.remove(c.userData.icons[k]);c.userData.icons={};c.userData.decTries=0;if(!e.data?.hand){c.userData.model=(c.userData.hand==='left'||c.userData.hand==='right')?kcModel(c.userData.hand):ctrlModel(col);g.add(c.userData.model)}placeMenu()});
   c.addEventListener('disconnected',()=>{c.userData.src=null});
-  c.addEventListener('selectstart',()=>xrTrigger(c));c.addEventListener('selectend',()=>xrTriggerEnd(c));
+  c.addEventListener('selectstart',()=>{if(leftMenuTrig(c)){menu.visible=!menu.visible;buzz(c,.2,15);return}xrTrigger(c)});c.addEventListener('selectend',()=>{if(leftMenuTrig(c))return;xrTriggerEnd(c)});
   c.addEventListener('squeezestart',()=>grab(c));c.addEventListener('squeezeend',()=>release(c));
   scene.add(c);scene.add(g);return c});
 const gpad=c=>c.userData.src?.gamepad,btn=(c,i)=>!!gpad(c)?.buttons?.[i]?.pressed,axis=(c,i)=>gpad(c)?.axes?.[i]||0;
@@ -3938,7 +3939,7 @@ function setFloor(h){XR.floorH=Math.round(Math.max(-.3,Math.min(1.8,h))*100)/100
 function floorStep(on){XR.step=on?'floor':null;floorGrid.visible=on;menu.visible=true;
   if(!on)menuMsg=view!=='mass'?'Panels view: tap a joint to change it, or pull a face or an edge to reshape.':XR.tool==='push'?'Point at a face, an edge or a corner and pull the trigger to drag it.':'Pen: hold the trigger and draw a line in the air.';drawMenu()}
 /* the menu: one canvas on the left controller */
-const PG_VERSION='1.29',MW=1200,MH=1500;const menuCv=document.createElement('canvas');menuCv.width=MW;menuCv.height=MH;const menuTex=new THREE.CanvasTexture(menuCv);menuTex.colorSpace=THREE.SRGBColorSpace;menuTex.anisotropy=4;
+const PG_VERSION='1.30',MW=1200,MH=1500;const menuCv=document.createElement('canvas');menuCv.width=MW;menuCv.height=MH;const menuTex=new THREE.CanvasTexture(menuCv);menuTex.colorSpace=THREE.SRGBColorSpace;menuTex.anisotropy=4;
 const menu=new THREE.Mesh(new THREE.PlaneGeometry(.27,.27*MH/MW),new THREE.MeshBasicMaterial({map:menuTex,transparent:true,depthWrite:false}));menu.visible=false;menu.renderOrder=15;
 let menuMsg='Point at a face, an edge or a corner and pull the trigger to drag it.';
 const MX=menuCv.getContext('2d');
@@ -3994,8 +3995,8 @@ function xrGoStep(id){if(XR.step==='floor')floorStep(false);if(XR.step==='room')
   if(id==='mass'){setView('mass');menuMsg=XR.tool==='push'?'Point at a face, an edge or a corner and pull the trigger to drag it.':menuMsg;drawMenu()}
   else if(id==='panels'){if(view==='panels'){drawMenu();return}menuMsg='Building the panels…';drawMenu();setTimeout(()=>{setView('panels');menuMsg='Tap a joint to change it, or pull a face or an edge to reshape.';drawMenu()},50)}
   else if(id==='build'){if(view==='build'){drawMenu();return}menuMsg='Working out how it goes together…';drawMenu();setTimeout(()=>{freshen();setView('build');xrStepMsg();drawMenu()},50)}}
-const xrHint=()=>{const st=xrStepNow();return st==='mass'?(XR.tool==='push'?'trigger: push / pull · grip: move it · A: pen · B: menu · X / Y: undo / redo · left stick: fly':XR.tool==='pen'?'trigger: draw a line · grip: move a corner · A: eraser · B: menu · X / Y: undo / redo':'trigger: rub out lines · A: push / pull · B: menu · X / Y: undo / redo')
-  :st==='panels'?'trigger: tap a joint, or pull a face · grip: move the model · B: menu · X / Y: undo / redo':st==='build'?'trigger a part: its step · grip: move the model · B: menu':'B: menu · X / Y: undo / redo'};
+const xrHint=()=>{const st=xrStepNow(),k=' · B: lock · left trigger: menu · X / Y: undo / redo';return st==='mass'?(XR.tool==='push'?'trigger: push / pull · grip: the view (hold still on a box to pick it up) · A: draw'+k+' · left stick: fly':XR.tool==='pen'?'trigger: draw a line · grip: move a corner · A: erase'+k:'trigger: rub out lines · A: push / pull'+k)
+  :st==='panels'?'trigger: tap a joint, or pull a face · grip: the view'+k:st==='build'?'trigger a part: its step · grip: the view · left trigger: menu':'left trigger: menu · X / Y: undo / redo'};
 function drawMenu(){XR.W=[];MX.clearRect(0,0,MW,MH);const later=(f,msg)=>()=>{menuMsg='Rebuilding…';drawMenu();setTimeout(()=>{f();rebuild();save();menuMsg=typeof msg==='function'?msg():msg;drawMenu()},30)};
   const tilesH=mTiles(),L=MPX+MP,R=MW-MP;
   /* ---- the header: the same on every step */
@@ -4007,7 +4008,7 @@ function drawMenu(){XR.W=[];MX.clearRect(0,0,MW,MH);const later=(f,msg)=>()=>{me
     pB(L,y,aw,h,'Undo',{arrow:-1,blue:true,sub:'X',click:()=>menuDo('undo')});pB(L+aw+12,y,aw,h,'Redo',{arrow:1,blue:true,sub:'Y',click:()=>menuDo('redo')});
     pB(x0,y,qw,h,'Snap',{quiet:!snap,on:snap,fs:28,sub:snap?'1 in · 15°':'off',click:()=>menuDo('snap')});
     pB(x0+qw+10,y,qw,h,'Section',{quiet:!S.secOn,on:!!S.secOn,fs:28,sub:S.secOn?'on':'off',click:()=>{$('#secBtn').click();drawMenu()}});
-    pB(x0+2*(qw+10),y,qw,h,'Scale',{quiet:true,fs:28,sub:S.xrScale==='table'?'tabletop 1:12':'life size',click:()=>{S.xrScale=S.xrScale==='table'?'life':'table';scaleLabel();placeWorld();save();drawMenu()}})}
+    pB(x0+2*(qw+10),y,qw,h,'Scale',{quiet:true,fs:28,sub:scaleText(.0254/world.scale.x).split(' ·')[0],click:()=>{S.xrScale=S.xrScale==='table'?'life':'table';scaleLabel();placeWorld();save();drawMenu()}})}
   /* ---- the step's name */
   const st=xrStepNow(),SI=XR_STEPS.findIndex(s=>s.id===st),SD=XR_STEPS[SI];let y=222;
   const title=(name,sub)=>{MX.fillStyle=SD.col;MX.beginPath();MX.arc(L+26,y+4,26,0,7);MX.fill();MX.font=mFont(700,28);MX.fillStyle='#15181D';MX.textAlign='center';MX.textBaseline='middle';MX.fillText(String(SI+1),L+26,y+5);
@@ -4104,9 +4105,10 @@ function xrTrigger(c){const mh=menuHit(c);if(mh){if(mh.i>=0){buzz(c,.25,15);XR.W
   /* what you point at decides what you grab: the middle of a face, an edge, or a corner */
   const h=xrFace(c),hd=pickHandle(h);
   if(hd&&hd.type!=='face'){const g=startHandle(hd);if(g){c.userData.hd={g,D0:h.dist,P0:world.worldToLocal(h.W.clone())};c.userData.tap=tap;buzz(c,.3,20);if(!tap){menuMsg=hd.type==='edge'?'Moving an edge: both faces follow.':'Moving a corner: all its faces follow.';drawMenu()}return}}
-  if(h){const d=startPush(h,xrParam(c,h.P,h.f.pl.n));if(d){c.userData.push=d;c.userData.tap=tap;if(sel!==h.b&&!tap)select(h.b);buzz(c,.2,15);return}}
+  if(h){const d=startPush(h,xrParam(c,h.P,h.f.pl.n));if(d){c.userData.push=d;c.userData.tap=tap;if(sel!==h.b&&!tap)select(h.b);buzz(c,.2,15);return}
+    if(faceLocked(h.b,h.f)&&!tap){menuMsg='That face is locked. Point at it and press B to unlock it.';buzz(c,.6,60);drawMenu();return}}
   if(tap){xrTap(tap);return}
-  grab(c)}
+  c.userData.nav=true}
 /* a tap in Panels view: pick the joint (its choices come up on the menu), or let go of the one picked */
 function xrTap(tap){if(tap.j){const j=tap.j;selEdge={b:j.b,key:j.jt.key};selPanel=null;highlightPanel();showEdge();menuMsg=`${j.b.name} · ${j.jt.label}: a ${j.jt.ang}° joint, now ${j.jt.joint==='meet'?'meet':String(j.jt.joint||'fingers').startsWith('over')?'overlap':j.jt.joint||'fingers'}. Change it on the menu.`}
   else if(selEdge){selEdge=null;showEdge();menuMsg='Tap a joint to change it, or pull a face or edge to reshape.'}drawMenu()}
@@ -4131,14 +4133,21 @@ function grab(c){if(XR.step==='floor')return;
   const hit=xray.intersectObjects(targets,false)[0],pk=hit?.object.userData.pick;let obj,b;
   if(pk?.isObject3D&&pk.userData.isCut){obj=pk;b=pk.userData.block}else{b=pk;obj=b?.pivot}
   if(!b){c.userData.nav=true;buzz(c,.15,15);return}
-  select(b,obj===b.pivot?null:obj);c.userData.grab={obj,parent:obj.parent,b};c.attach(obj);buzz(c,.3,20);drawMenu()}
-function release(c){if(xrFigRelease(c))return;if(c.userData.skGrab){skGrabEnd(c);return}if(c.userData.nav){c.userData.nav=false;return}const g=c.userData.grab;if(!g)return;g.parent.attach(g.obj);c.userData.grab=null;updateMass(g.b);schedule();save()}
+  if(obj===b.pivot){c.userData.pend={obj,b,t0:performance.now(),at:gripPos(c)};buzz(c,.12,15);menuMsg='Keep the grip still to pick up box '+b.name+', or move to move the view.';drawMenu();return}
+  select(b,obj);c.userData.grab={obj,parent:obj.parent,b};c.attach(obj);buzz(c,.3,20);drawMenu()}
+/* the hand stayed still on a box for half a second: pick it up; it moved: it's the view after all */
+function pendTick(c){const P=c.userData.pend;if(!P)return;
+  if(gripPos(c).distanceTo(P.at)>.025){c.userData.pend=null;c.userData.nav=true;return}
+  if(performance.now()-P.t0<450)return;c.userData.pend=null;const {obj,b}=P;select(b,null);c.userData.grab={obj,parent:obj.parent,b};c.attach(obj);buzz(c,.7,40);menuMsg='Holding box '+b.name+'. Let go to put it down.';drawMenu()}
+function release(c){if(c.userData.pend){c.userData.pend=null;return}if(xrFigRelease(c))return;if(c.userData.skGrab){skGrabEnd(c);return}if(c.userData.nav){c.userData.nav=false;return}const g=c.userData.grab;if(!g)return;g.parent.attach(g.obj);c.userData.grab=null;updateMass(g.b);schedule();save()}
 /* moving the whole model: one grip drags it, both grips turn and scale it about the middle of your hands */
 function navTick(dt){const ns=ctrls.filter(c=>c.userData.nav),n=Math.min(2,ns.length);
-  if(n!==XR.navN){if(XR.navN===2)skDraw();XR.navN=n;XR.nav={pos:world.position.clone(),q:world.quaternion.clone(),s:world.scale.x,a:ns[0]&&gripPos(ns[0]),b:ns[1]&&gripPos(ns[1])};}
+  if(n!==XR.navN){if(XR.navN===2){skDraw();scaleTag(null);XR.scaleLab=null}XR.navN=n;XR.nav={pos:world.position.clone(),q:world.quaternion.clone(),s:world.scale.x,a:ns[0]&&gripPos(ns[0]),b:ns[1]&&gripPos(ns[1])};}
   else if(n===1)world.position.copy(XR.nav.pos).add(gripPos(ns[0]).sub(XR.nav.a));
   else if(n===2){const N=XR.nav,pa=gripPos(ns[0]),pb=gripPos(ns[1]),m0=N.a.clone().add(N.b).multiplyScalar(.5),m1=pa.clone().add(pb).multiplyScalar(.5),d0=N.b.clone().sub(N.a),d1=pb.clone().sub(pa);
-    const base=S.xrScale==='table'?.0254/12:.0254,f=Math.max(base*.25/N.s,Math.min(base*4/N.s,d1.length()/Math.max(1e-4,d0.length())));
+    let f=Math.min(.0254/.25/N.s,Math.max(.0254/96/N.s,d1.length()/Math.max(1e-4,d0.length())));
+    {const den=.0254/(N.s*f),st=XR_SCALES.reduce((a,c)=>Math.abs(Math.log(den/c))<Math.abs(Math.log(den/a))?c:a);if(Math.abs(Math.log(den/st))<Math.log(1.12))f=.0254/st/N.s;
+      const shown=.0254/(N.s*f);if(XR.scaleLab!==scaleText(shown)){if(XR.scaleLab&&XR_SCALES.includes(+shown.toFixed(6)))buzz(ns[0],.35,18);XR.scaleLab=scaleText(shown);scaleTag(XR.scaleLab)}scaleTagAt(m1)}
     const qy=new THREE.Quaternion().setFromAxisAngle(new V(0,1,0),Math.atan2(d1.x,d1.z)-Math.atan2(d0.x,d0.z));
     world.position.copy(m1).add(N.pos.clone().sub(m0).multiplyScalar(f).applyQuaternion(qy));world.quaternion.copy(qy).multiply(N.q);world.scale.setScalar(N.s*f)}
   /* fly with the left stick */
@@ -4148,10 +4157,10 @@ let xrT0=0;
 function xrTick(){const now=performance.now(),dt=Math.min(.05,(now-(xrT0||now))/1000);xrT0=now;
   const L=leftC(),R=rightC();
   if(R!==L){if(edgeB(L,4)){menuDo('undo');buzz(L,.3,20)}if(edgeB(L,5)){menuDo('redo');buzz(L,.3,20)}}
-  if(R&&R!==L){if(edgeB(R,4)){if(!skDeleteHeld()&&!XR.step&&view==='mass')skTool(XR.tool==='push'?'pen':XR.tool==='pen'?'erase':'push');buzz(R,.4,20)}if(edgeB(R,5)){menu.visible=!menu.visible;buzz(R,.2,15)}}
+  if(R&&R!==L){if(edgeB(R,4)){if(!skDeleteHeld()&&!XR.step&&view==='mass')skTool(XR.tool==='push'?'pen':XR.tool==='pen'?'erase':'push');buzz(R,.4,20)}if(edgeB(R,5))lkB(R)}
   navTick(dt);let hov=-1,skHov=null;const pen=XR.tool!=='push'&&!XR.step&&view==='mass';
   for(const c of ctrls){const U=c.userData;U.line.visible=!(menu.visible&&menu.parent===U.grip);U.dot.visible=false;U.line.scale.z=4;
-    U.tip.visible=pen;U.tip.material.color.set(XR.tool==='erase'?0xFF2D95:0x15181D);xrDecorate(c);
+    U.tip.visible=pen;U.tip.material.color.set(XR.tool==='erase'?0xFF2D95:0x15181D);kcTick(c);if(U.pend)pendTick(c);
     if(U.figIK){xrFigTick(c);continue}if(U.figGrab)continue;
     if(U.skGrab){U.line.visible=false;skGrabMove(c);continue}
     if(U.stroke){U.line.visible=false;skStrokeMove(c);const h=skPick(skTip(c).toArray(),skSnapR());if(h&&h.kind==='vert')skHov=h;continue}
@@ -4164,10 +4173,11 @@ function xrTick(){const now=performance.now(),dt=Math.min(.05,(now-(xrT0||now))/
     const mh=menuHit(c);if(mh){hov=mh.i;U.line.scale.z=mh.dist;U.dot.position.copy(mh.point);U.dot.visible=true;continue}
     if(XR.step)continue;
     /* pen and eraser work at the tip, so the pointer line only shows on the menu; the corner the tip would catch lights up */
-    if(pen){U.line.visible=false;const h=skPick(skTip(c).toArray(),XR.tool==='pen'?skSnapR():.035*skK());if(h&&h.kind==='vert'&&!skHov)skHov=h;continue}
+    if(pen){U.line.visible=false;const h=skPick(skTip(c).toArray(),.035*skK());if(h&&!skHov)skHov=h;continue}
     const h=xrFace(c);if(h){U.line.scale.z=h.dist;U.dot.position.copy(h.W);U.dot.visible=true}}
-  if(pen){if(!ctrls.some(c=>c.userData.skGrab)){hDot.visible=!!skHov;hEdge.visible=false;if(skHov){hDot.position.copy(skV(SKX[skHov.id]));hDot.scale.setScalar(.011*skK())}}}
+  if(pen){if(!ctrls.some(c=>c.userData.skGrab))skShowPick(skHov)}
   else if(!ctrls.some(c=>c.userData.push||c.userData.hd)){const c=R||ctrls[0],h=hov<0&&!XR.step?xrFace(c):null;showHandle(pickHandle(h))}
+  {const lh=R&&!XR.step&&hov<0?lkIsLocked(lkPointed(R)):false;if(lh!==!!XR.lkHover)XR.lkHover=lh}
   if(hov!==XR.hover){XR.hover=hov;drawMenu()}}
 function placeWorld(){setTimeout(updateSection,0);setTimeout(skDraw,0);world.quaternion.identity();if(S.xrScale==='table'){world.scale.setScalar(.0254/12);world.position.set(0,.8,-.6)}else{world.scale.setScalar(.0254);world.position.set(0,0,-1.6)}}
 async function enterXR(kind){
@@ -4204,4 +4214,4 @@ renderer.setAnimationLoop(()=>{const lt=performance.now(),ldt=Math.min(.05,Math.
   if(view==='build')asmTick(performance.now());
   if(xrMode)xrTick();
   if(MESHJOB)meshStep();netFrame(ldt);netPreview();
-  if(!netRender())renderer.render(scene,camera)});
+  lkTick();if(!netRender())renderer.render(scene,camera)});
