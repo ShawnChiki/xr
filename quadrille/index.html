@@ -545,6 +545,7 @@ function buildNetwork(curves, tol, opt) {
     return { pts, closed: false, ring: { P: pts, cum, L: cum[pts.length - 1] }, s0: EXT, s1: cum[pts.length - 1] - EXT };
   });
   const nearEnd = (c, s) => !c.closed && (s < c.s0 + 1.5 * tol || s > c.s1 - 1.5 * tol);
+  const PAR_END = 0.7;   // lines within about 45 degrees of each other count as side by side
   const grid = new SegGrid(tol);
   curves.forEach((c, i) => grid.add(i, c.ring.P));
 
@@ -596,9 +597,14 @@ function buildNetwork(curves, tol, opt) {
           const r = ptSeg(pj, Ri.P[gi], Ri.P[gi + 1]);
           if (r.d < bd) { bd = r.d; bs = Ri.cum[gi] + (Ri.cum[gi + 1] - Ri.cum[gi]) * r.t; bp = lerp(Ri.P[gi], Ri.P[gi + 1], r.t); bg = gi; }
         }
-        // two lines that only brush past each other side by side are not a join (unless one of them ends there)
-        const kiss = bp && Math.abs(dot(segTangent(Ri.P, bg), segTangent(Rj.P, b.seg))) > 0.9 && !nearEnd(curves[i], bs) && !nearEnd(curves[j], sj);
-        if (bp && !kiss) recs.push({ ci: i, si: bs, cj: j, sj, pos: lerp(bp, pj, 0.5) });
+        // A line end never gets bent sideways onto a neighbour lying beside it: where two lines run side by side
+        // they only join if both end there (one carries on from the other)
+        let ok = !!bp;
+        if (ok) {
+          const parallel = Math.abs(dot(segTangent(Ri.P, bg), segTangent(Rj.P, b.seg))) > PAR_END, endI = nearEnd(curves[i], bs), endJ = nearEnd(curves[j], sj);
+          if (parallel) ok = endI && endJ;
+        }
+        if (ok) recs.push({ ci: i, si: bs, cj: j, sj, pos: lerp(bp, pj, 0.5) });
         s = e;
       }
     }
@@ -1116,7 +1122,23 @@ function markPoleFaces(net, poles) {
 }
 
 // full pipeline. params: {tol, autoLoops, smooth, fit, tidy, kinds, patch}   fit 0..1 = how far the smooth surface is pulled onto the curves
+// The reading rules are tuned for join distances of about 1.2 to 8 cm. For a landscape (join of a metre) or jewellery
+// (a millimetre) the sketch is scaled into that range, read there, and the result scaled back, so every size reads the same way.
+const TUNED = [0.012, 0.08];
+const tunedScale = (tol) => (Math.abs(tol / 0.03 - 1) < 1e-9 ? 1 : tol / 0.03);   // always read at a 3 cm join distance, so every size reads the same
 function buildAll(strokes, params) {
+  const sg = tunedScale(params.tol);
+  if (sg === 1) return buildAllCore(strokes, params);
+  const S = strokes.map((st) => st.map((p) => [p[0] / sg, p[1] / sg, p[2] / sg]));
+  const r = buildAllCore(S, Object.assign({}, params, { tol: params.tol / sg, mergeTol: params.mergeTol > 0 ? params.mergeTol / sg : params.mergeTol }));
+  const seen = new Set(), pt = (p) => { if (!p || seen.has(p)) return; seen.add(p); p[0] *= sg; p[1] *= sg; p[2] *= sg; }, flat = (a) => { if (!a || seen.has(a)) return; seen.add(a); for (let i = 0; i < a.length; i++) a[i] *= sg; };
+  flat(r.mesh.P); flat(r.cageP);
+  for (const c of r.curves.concat(r.gcurves || [])) c.pts.forEach(pt);
+  for (const n of r.net.nodes) pt(n.pos);
+  for (const e of r.net.edges) if (e.pts) e.pts.forEach(pt);
+  return r;
+}
+function buildAllCore(strokes, params) {
   const tol = params.tol;
   // stroke kinds: bit 0 = loose surface guide (no topology), bit 1 = sharp crease
   const kinds = params.kinds || [], topo = [], cr = [], gs = [];
@@ -1165,9 +1187,16 @@ function buildAll(strokes, params) {
 // Auto join distance: read the sketch at a range of join distances and keep the one with the most clean quads
 // (filled patches, minus flagged ones). Among equally good ones it takes the middle of the run, which is the steadiest.
 function suggestTol(strokes, params = {}) {
+  // work at a comfortable size: scale the sketch so its middle candidate distance sits in the tuned range
+  const lo0 = Math.max(params.min || 0.0005, 1e-5), hi0 = Math.max(lo0 * 2, params.max || 0.15), mid = Math.sqrt(lo0 * hi0), sg = mid / 0.03;
+  if (Math.abs(Math.log(sg)) > 0.05) {
+    const S = strokes.map((st) => st.map((p) => [p[0] / sg, p[1] / sg, p[2] / sg]));
+    const t = suggestTol(S, Object.assign({}, params, { min: lo0 / sg, max: hi0 / sg, mergeTol: params.mergeTol > 0 ? params.mergeTol / sg : params.mergeTol }));
+    return t * sg;
+  }
   const kinds = params.kinds || [], topo = strokes.filter((_, i) => !((kinds[i] | 0) & 13));
   if (!topo.length) return 0;
-  const lo = Math.max(params.min || 0.003, 0.005), hi = Math.min(params.max || 0.15, 0.12), N = 14, res = [];
+  const lo = Math.max(params.min || 0.003, 0.0005), hi = params.max || 0.15, N = 14, res = [];
   for (let k = 0; k < N; k++) {
     const tol = lo * Math.pow(hi / lo, k / (N - 1)), hT = strokeSpacing(tol);
     let curves = buildCurves(topo, tol, null, params.mergeTol); if (params.tidy > 0) curves = curves.map((c) => tidyCurve(c, params.tidy, hT));
@@ -1353,7 +1382,10 @@ const ballRadius = (tool, ws, size) => (SIZED[tool] ? size : 0.0035);
 const sizeOf = (tool) => state.size[tool] || 0.03;
 const IN_CLAUDE = (() => { try { return !!(window.claude && window.claude.use); } catch (e) { return false; } })();   // artifact, or a plain web page?
 const HOME = new THREE.Vector3(0, 1.05, -0.5);   // where the model sits in front of you
-const TOL_MIN = 0.003, TOL_MAX = 0.15;
+const TOL_MIN = 0.0005, TOL_MAX = 5;   // jewellery to landscape
+const MERGE_MIN = 0.0002, MERGE_MAX = 2;
+const fmtLen = (m) => (m >= 1 ? m.toFixed(m >= 10 ? 1 : 2) + ' m' : m >= 0.01 ? (m * 100).toFixed(m >= 0.1 ? 0 : 1) + ' cm' : (m * 1000).toFixed(1) + ' mm');
+const myScale = () => (inXR ? world.scale.x : 1);
 
 // =====================================================================
 // STATE
@@ -1448,7 +1480,7 @@ const Engine = (() => {
   };
 })();
 function requestBuild(li = state.active) {
-  const S = state.layers[li].strokes;
+  const S = state.layers[li].strokes.filter((f) => !((f.k | 0) & 8));   // smooth-surface spots are retired
   Engine.request(li, S, { tol: state.tol, mergeTol: state.mergeTol, autoLoops: state.autoLoops, smooth: state.smooth, fit: state.fit, tidy: state.tidy, patch: false, kinds: Array.from(S, (f) => f.k | 0) });
 }
 
@@ -1537,7 +1569,7 @@ function rebuildSketch(li = state.active) {   // raw strokes: white = topology, 
     const list = S.filter((st) => st.k & bit);
     if (list.length > v[key].instanceMatrix.count) { v.g.remove(v[key]); v[key].dispose(); v[key] = new THREE.InstancedMesh(poleGeo, mat, list.length * 2); v[key].frustumCulled = false; v.g.add(v[key]); }
     list.forEach((st, i) => { const r = Math.hypot(st[3] - st[0], st[4] - st[1], st[5] - st[2]); m.makeScale(r, r, r); m.setPosition(st[0], st[1], st[2]); v[key].setMatrixAt(i, m); });
-    v[key].count = list.length; v[key].instanceMatrix.needsUpdate = true;
+    v[key].count = bit === 8 ? 0 : list.length; v[key].instanceMatrix.needsUpdate = true;
   }
 }
 // short square tubes, one per segment: edge loops that keep a visible thickness in the headset
@@ -1648,10 +1680,15 @@ const packStrokes = (S) => S.map((pts) => { const f = new Float32Array(pts.lengt
 function loadExample(name, seed = 1 + Math.floor(Math.random() * 1e6), mess = state.exMess) { const S = QE.makeExample(name, seed, mess); commit(packStrokes(S)); return S.expect; }
 function setTool(t) { if (t !== 'draw' && t !== 'look') state.lastTool = t; const re = SIZED[t] !== SIZED[state.tool]; state.tool = t; if (re && ui.tab === 0) layoutUI(); ui.dirty = true; refreshTags(); }
 let autoBusy = false;
+function autoRange(S) {   // look for a join distance between 1/500 and 1/3 of the sketch's size
+  const b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]; for (const f of S) for (let i = 0; i < f.length; i += 3) for (let k = 0; k < 3; k++) { b[k] = Math.min(b[k], f[i + k]); b[k + 3] = Math.max(b[k + 3], f[i + k]); }
+  const D = Math.max(1e-4, Math.hypot(b[3] - b[0], b[4] - b[1], b[5] - b[2])); return { min: clamp(D / 500, TOL_MIN, TOL_MAX), max: clamp(D / 3, TOL_MIN * 2, TOL_MAX) };
+}
+function fitJoinToMe() { const ws = myScale(); setTol(clamp(0.04 / ws, TOL_MIN, TOL_MAX)); setParam('mergeTol', clamp(0.015 / ws, MERGE_MIN, MERGE_MAX)); toast('Join ' + fmtLen(state.tol) + ', same line ' + fmtLen(state.mergeTol) + ': hand-sized at your scale'); }
 async function autoTol() {
   const S = state.strokes; if (autoBusy || !S.length) return; autoBusy = true; ui.dirty = true; toast('Trying join distances...');
-  const tol = await Engine.auto(S, { tidy: state.tidy, mergeTol: state.mergeTol, kinds: Array.from(S, (f) => f.k | 0), min: TOL_MIN, max: TOL_MAX }); autoBusy = false;
-  if (tol > 0) { setTol(tol); toast('Join distance ' + (tol * 100).toFixed(1) + ' cm reads the most clean quads'); } else toast('Could not find a better join distance');
+  const tol = await Engine.auto(S, Object.assign({ tidy: state.tidy, mergeTol: state.mergeTol, kinds: Array.from(S, (f) => f.k | 0) }, autoRange(S))); autoBusy = false;
+  if (tol > 0) { setTol(tol); toast('Join distance ' + fmtLen(tol) + ' reads the most clean quads'); } else toast('Could not find a better join distance');
 }
 function togglePole(p, r) {
   const S = state.strokes, hit = S.findIndex((st) => st.k & 4 && Math.hypot(st[0] - p.x, st[1] - p.y, st[2] - p.z) < Math.hypot(st[3] - st[0], st[4] - st[1], st[5] - st[2]));
@@ -1970,7 +2007,7 @@ function load() {
     if (Array.isArray(d.layers)) d.layers.slice(0, NL).forEach((l, i) => { state.layers[i].strokes = (l.s || []).map((a, j) => un(a, (l.k || [])[j])); state.layers[i].vis = l.vis !== false; });
     else state.layers[0].strokes = d.strokes.map((a) => un(a, 0));
     if (d.active >= 0) state.active = clamp(d.active | 0, 0, NL - 1);
-    state.ghost = d.ghost !== false; if (d.line === 'guide') state.line = 'guide'; if (d.surfOp >= 0) state.surfOp = clamp(+d.surfOp, 0, 1); if (d.mergeTol > 0) state.mergeTol = clamp(+d.mergeTol, 0.003, 0.08);
+    state.ghost = d.ghost !== false; if (d.line === 'guide') state.line = 'guide'; if (d.surfOp >= 0) state.surfOp = clamp(+d.surfOp, 0, 1); if (d.mergeTol > 0) state.mergeTol = clamp(+d.mergeTol, MERGE_MIN, MERGE_MAX);
     if (d.tol > 0) state.tol = clamp(d.tol, TOL_MIN, TOL_MAX);
     if (d.autoLoops >= 0) state.autoLoops = clamp(d.autoLoops | 0, 0, 6);
     if (d.smooth >= 0) state.smooth = clamp(d.smooth | 0, 0, 3);
@@ -2118,14 +2155,15 @@ function layoutUI() {
     ui.widgets = W; ui.dirty = true; return;
   }
   const tolRow = (y, h) => {   // join distance + Auto: tries a range of distances and keeps the one that reads the most clean quads
-    W.push({ type: 'sld', x: x0, y, w: cw - 156, h, label: 'Join distance', get: () => tolToT(state.tol), set: (t) => setTol(tToTol(t)), fmt: () => (state.tol * 100).toFixed(1) + ' cm' });
+    W.push({ type: 'sld', x: x0, y, w: cw - 312, h, label: 'Join distance', get: () => tolToT(state.tol), set: (t) => setTol(tToTol(t)), fmt: () => fmtLen(state.tol) + (Math.abs(myScale() - 1) > 0.05 ? '  (' + fmtLen(state.tol * myScale()) + ' at your size)' : '') });
+    btn(x0 + cw - 296, y + h - 72, 148, 66, 'My size', { on: fitJoinToMe });   // a hand-sized join distance at the scale you are now
     btn(x0 + cw - 140, y + h - 72, 140, 66, () => (autoBusy ? '...' : 'Auto'), { on: autoTol, disabled: () => autoBusy || !state.strokes.length });
   };
   if (ui.tab === 0) {
     const tl = (key) => [TOOLINFO[key].name, { icon: TOOLINFO[key].icon, on: () => setTool(key), active: () => shownTool() === key }];
     row(10, 70, ['draw', 'redraw', 'erase', 'bend'].map(tl));
     row(86, 70, ['iron', 'loosen', 'crease', 'heal'].map(tl));
-    row(162, 70, (xrLike() ? ['smooth', 'soft', 'pole'] : ['smooth', 'soft', 'pole', 'look']).map(tl));
+    row(162, 70, (xrLike() ? ['smooth', 'pole'] : ['smooth', 'pole', 'look']).map(tl));
     const ln = (key, label, col) => [label, { chip: col, on: () => setLine(key), active: () => shownLine() === key }];
     row(240, 64, [ln('topo', 'Topology line', C.red), ln('guide', 'Loose guide line', C.steel)]);
     const t = shownTool();
@@ -2136,7 +2174,7 @@ function layoutUI() {
     W.push({ type: 'status', x: x0, y: 490, w: cw, h: 100 });
   } else if (ui.tab === 1) {
     tolRow(4, 82);
-    sld(84, 'Same line within', { h: 80, get: () => Math.log(state.mergeTol / 0.003) / Math.log(0.08 / 0.003), set: (t) => setParam('mergeTol', Math.round(0.003 * Math.pow(0.08 / 0.003, t) * 1000) / 1000), fmt: () => (state.mergeTol * 100).toFixed(1) + ' cm' });
+    sld(84, 'Same line within', { h: 80, get: () => Math.log(state.mergeTol / MERGE_MIN) / Math.log(MERGE_MAX / MERGE_MIN), set: (t) => setParam('mergeTol', +(MERGE_MIN * Math.pow(MERGE_MAX / MERGE_MIN, t)).toPrecision(2)), fmt: () => fmtLen(state.mergeTol) });
     sld(164, 'Auto loops between curves', { h: 80, steps: 6, get: () => state.autoLoops / 6, set: (t) => setParam('autoLoops', Math.round(t * 6)), fmt: () => String(state.autoLoops) });
     sld(244, 'Smooth level', { h: 80, steps: 3, get: () => state.smooth / 3, set: (t) => setParam('smooth', Math.round(t * 3)), fmt: () => String(state.smooth) });
     sld(324, 'Fit to curves', { h: 80, steps: 10, get: () => state.fit, set: (t) => setParam('fit', Math.round(t * 10) / 10), fmt: () => Math.round(state.fit * 100) + '%' });
@@ -2650,6 +2688,26 @@ const pulse = (h, strength, ms) => { try { const a = h.src && h.src.gamepad && h
 const xs = { ltrig: false, trig: false, uiCap: false, hadOver: false, ux: 0, uy: 0, drawing: false, erasing: false, bending: null, eraseStart: null, live: [], pa: false, pb: false, px: false, py: false, grab: 0 };
 const grab = { rel: new THREE.Matrix4(), w0: new THREE.Matrix4(), mid0: new THREE.Vector3(), d0: 1, dir0: new THREE.Vector3(), s0: 1 };
 const pen = new THREE.Vector3(), penM = new THREE.Vector3(), vO = new THREE.Vector3(), vD = new THREE.Vector3(), q1 = new THREE.Quaternion(), m1 = new THREE.Matrix4(), m2 = new THREE.Matrix4();
+// while you scale yourself: a readout of the scale and the join distance, and a sphere on each hand the size of the join distance
+const scaleHud = { until: 0, key: '' };
+{
+  const cv = document.createElement('canvas'); cv.width = 512; cv.height = 150; scaleHud.cv = cv; scaleHud.tex = new THREE.CanvasTexture(cv); scaleHud.tex.colorSpace = THREE.SRGBColorSpace;
+  scaleHud.sprite = new THREE.Sprite(new THREE.SpriteMaterial({ map: scaleHud.tex, depthTest: false, transparent: true })); scaleHud.sprite.scale.set(0.2, 0.0586, 1); scaleHud.sprite.renderOrder = 10; scaleHud.sprite.visible = false; scene.add(scaleHud.sprite);
+  const mk = () => { const m = new THREE.Mesh(new THREE.SphereGeometry(1, 20, 14), new THREE.MeshBasicMaterial({ color: 0x2A7BFF, transparent: true, opacity: 0.22, depthWrite: false })); m.visible = false; m.renderOrder = 9; scene.add(m); return m; };
+  scaleHud.balls = [mk(), mk()];
+}
+const scaleText = (ws) => (Math.abs(ws - 1) < 0.02 ? '1:1' : ws < 1 ? '1:' + (1 / ws >= 10 ? Math.round(1 / ws) : (1 / ws).toFixed(1)) : (ws >= 10 ? Math.round(ws) : ws.toFixed(1)) + ':1');
+function updateScaleHud(L, R) {
+  const on = !!(performance.now() < scaleHud.until && L && R), ws = world.scale.x;
+  scaleHud.sprite.visible = on; for (const b of scaleHud.balls) b.visible = on; if (!on) return;
+  tA.setFromMatrixPosition(L.obj.matrixWorld); tB.setFromMatrixPosition(R.obj.matrixWorld);
+  scaleHud.sprite.position.addVectors(tA, tB).multiplyScalar(0.5); scaleHud.sprite.position.y += 0.09;
+  const r = state.tol * ws; scaleHud.balls[0].position.copy(tA); scaleHud.balls[1].position.copy(tB); for (const b of scaleHud.balls) b.scale.setScalar(Math.max(0.001, r));
+  const key = scaleText(ws) + '|' + fmtLen(state.tol) + '|' + fmtLen(r); if (key === scaleHud.key) return; scaleHud.key = key;
+  const c = scaleHud.cv.getContext('2d'); c.clearRect(0, 0, 512, 150); rrect(c, 4, 4, 504, 142, 26); c.fillStyle = C.blue; c.fill(); c.lineWidth = 8; c.strokeStyle = C.ink; c.stroke();
+  c.fillStyle = '#fff'; c.textAlign = 'center'; c.textBaseline = 'middle'; c.font = `900 56px ${FONT}`; c.fillText('Scale ' + scaleText(ws), 256, 52);
+  c.font = `800 30px ${FONT}`; c.fillText('join ' + fmtLen(state.tol) + '  (blue ball = ' + fmtLen(r) + ')', 256, 112); scaleHud.tex.needsUpdate = true;
+}
 function updateGrab(L, R) {
   const mode = (L && L.pad.grip > 0.5 ? 1 : 0) | (R && R.pad.grip > 0.5 ? 2 : 0);
   if (mode !== xs.grab) {
@@ -2657,17 +2715,24 @@ function updateGrab(L, R) {
     if (mode === 3) {
       tA.setFromMatrixPosition(L.obj.matrixWorld); tB.setFromMatrixPosition(R.obj.matrixWorld);
       grab.mid0.addVectors(tA, tB).multiplyScalar(0.5); grab.d0 = Math.max(0.02, tA.distanceTo(tB)); grab.dir0.subVectors(tB, tA).normalize(); grab.w0.copy(world.matrix); grab.s0 = world.scale.x;
+      grab.tolHand = state.tol * grab.s0; grab.mergeHand = state.mergeTol * grab.s0;
     } else if (mode) grab.rel.copy((mode === 1 ? L : R).obj.matrixWorld).invert().multiply(world.matrix);
     else if (Math.abs(world.scale.x / dispScale - 1) > 0.06) refreshDisplayScale();
+    if (xs.grab === 3 && mode !== 3) {
+      scaleHud.until = performance.now() + 1800;
+      // nothing drawn on this layer yet: keep the join distance the same size in your hand as you scale
+      if (!state.strokes.some((st) => !isSpot(st)) && grab.tolHand) { const ws = world.scale.x; setTol(clamp(grab.tolHand / ws, TOL_MIN, TOL_MAX)); setParam('mergeTol', clamp(grab.mergeHand / ws, MERGE_MIN, MERGE_MAX)); }
+    }
     xs.grab = mode;
   }
   if (mode === 3) {
     tA.setFromMatrixPosition(L.obj.matrixWorld); tB.setFromMatrixPosition(R.obj.matrixWorld);
-    const s = clamp(Math.max(0.02, tA.distanceTo(tB)) / grab.d0, 0.03 / grab.s0, 60 / grab.s0);
+    const s = clamp(Math.max(0.02, tA.distanceTo(tB)) / grab.d0, 0.002 / grab.s0, 200 / grab.s0);
     vD.subVectors(tB, tA).normalize(); q1.setFromUnitVectors(grab.dir0, vD); tC.addVectors(tA, tB).multiplyScalar(0.5);
     m1.makeTranslation(tC.x, tC.y, tC.z); m2.makeRotationFromQuaternion(q1); m1.multiply(m2); m2.makeScale(s, s, s); m1.multiply(m2);
     m2.makeTranslation(-grab.mid0.x, -grab.mid0.y, -grab.mid0.z); m1.multiply(m2).multiply(grab.w0);
     m1.decompose(world.position, world.quaternion, world.scale);
+    scaleHud.until = performance.now() + 1800;
   } else if (mode) {
     m1.copy((mode === 1 ? L : R).obj.matrixWorld).multiply(grab.rel); m1.decompose(world.position, world.quaternion, world.scale);
   }
@@ -2675,6 +2740,7 @@ function updateGrab(L, R) {
 // one frame of XR interaction. L / R = { obj (ray-space Object3D), pad, src } or null
 function xrFrame(dt, L, R) {
   if (L) L.obj.updateMatrixWorld(true); if (R) R.obj.updateMatrixWorld(true);
+  updateScaleHud(L, R);
   lastXR.L = L; lastXR.R = R;
   updateGrab(L, R);
   world.updateMatrixWorld(true);
@@ -2951,7 +3017,7 @@ const Net = (() => {
   function applyParams(q) {
     const P = q.P; if (!okPose(P, 10)) return;
     state.tol = clamp(P[0], TOL_MIN, TOL_MAX); state.autoLoops = clamp(P[1] | 0, 0, 6); state.smooth = clamp(P[2] | 0, 0, 3); state.fit = clamp(P[3], 0, 1); state.tidy = clamp(P[4], 0, 1);
-    const b = P[5] | 0; state.show.sketch = !!(b & 1); state.show.curves = !!(b & 2); state.show.surface = !!(b & 4); state.show.wire = !!(b & 8); state.show.labels = !!(b & 16); state.show.board = !!(b & 32); state.surfOp = clamp(P[8], 0, 1); state.mergeTol = clamp(P[9], 0.003, 0.08);
+    const b = P[5] | 0; state.show.sketch = !!(b & 1); state.show.curves = !!(b & 2); state.show.surface = !!(b & 4); state.show.wire = !!(b & 8); state.show.labels = !!(b & 16); state.show.board = !!(b & 32); state.surfOp = clamp(P[8], 0, 1); state.mergeTol = clamp(P[9], MERGE_MIN, MERGE_MAX);
     const lb = P[7] | 0; state.layers.forEach((l, i) => { l.vis = !!(lb & (1 << i)); }); state.ghost = !!(lb & 16);
     const act = clamp(P[6] | 0, 0, NL - 1); if (act !== state.active) setActiveLayer(act, true);
     sync.pv = q.pv; applyShow(); refreshTags(); requestBuild(); scheduleSave(); ui.dirty = true;
@@ -2982,7 +3048,7 @@ const Net = (() => {
     if (relayout) { ui.tab = tab; ui.collapsed = false; layoutUI(); }
     if (retag) { refreshTags(); ui.dirty = true; }
     if (okPose(q.w, 8)) {
-      setPose(world, q.w, k); const sc = clamp(q.w[7], 0.03, 60); world.scale.setScalar(k >= 1 ? sc : world.scale.x + (sc - world.scale.x) * k);
+      setPose(world, q.w, k); const sc = clamp(q.w[7], 0.002, 200); world.scale.setScalar(k >= 1 ? sc : world.scale.x + (sc - world.scale.x) * k);
       if (Math.abs(world.scale.x / dispScale - 1) > 0.06) refreshDisplayScale();
     }
     headMark.visible = okPose(q.h, 7); if (headMark.visible) setPose(headMark, q.h, k);
@@ -3125,7 +3191,7 @@ if (navigator.xr) {
     .then(([vr, ar]) => { xrSupport.vr = !!vr; xrSupport.ar = !!ar; $('enter').hidden = !(vr || ar); });
 }
 // handle for tests and tinkering
-window.QX = { THREE, getSpin: () => spin, orbit, viewAspect, state, views, board, applyShow, tolBall, softPaint, togglePole, creaseHover, hoverCore, panBy, orbitTarget, buttonLook, vrPanel, setActiveLayer, setLine, ironAt, loosenWhere, smoothAt, startPaint, paintWhere, creasePaint, healFinish, autoTol, spanIndex, strokesTouched, withoutAlong, commit, pvPanel, adoptGLB, setView: (v) => { state.view = v; $('splitLine').hidden = v !== 'split'; onResize(); }, tick: (dt) => { Net.frame(dt); spinTick(dt); }, engineMode: Engine.mode, Net, sync, getSpect: () => spect, setDebugXR: (v) => { debugXR = !!v; }, proxyL, proxyR, headMark, liveCount: () => liveLine.geometry.drawRange.count, world, ui, xs, models, hands, xrFrame, uiPointer, layoutUI, loadExample, setTol, setParam, setTool, undo, redo, zipStore, getBuilt: () => built, getStats: () => stats, camera, renderer };
+window.QX = { scaleHud, fitJoinToMe, THREE, getSpin: () => spin, orbit, viewAspect, state, views, board, applyShow, tolBall, softPaint, togglePole, creaseHover, hoverCore, panBy, orbitTarget, buttonLook, vrPanel, setActiveLayer, setLine, ironAt, loosenWhere, smoothAt, startPaint, paintWhere, creasePaint, healFinish, autoTol, spanIndex, strokesTouched, withoutAlong, commit, pvPanel, adoptGLB, setView: (v) => { state.view = v; $('splitLine').hidden = v !== 'split'; onResize(); }, tick: (dt) => { Net.frame(dt); spinTick(dt); }, engineMode: Engine.mode, Net, sync, getSpect: () => spect, setDebugXR: (v) => { debugXR = !!v; }, proxyL, proxyR, headMark, liveCount: () => liveLine.geometry.drawRange.count, world, ui, xs, models, hands, xrFrame, uiPointer, layoutUI, loadExample, setTol, setParam, setTool, undo, redo, zipStore, getBuilt: () => built, getStats: () => stats, camera, renderer };
 </script>
 <script src="../updated.js"></script>
 </body>
