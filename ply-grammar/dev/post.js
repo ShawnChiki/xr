@@ -1534,6 +1534,13 @@ function panelize(b,name){const mtV=[],blkSolids=[],blkHeads=[];
 const ASM_EPS=.015,ASM_M=.004,ASM_STEP=.25;
 function pipC(cts,x,y){let s=false;for(const ct of cts){for(let i=0,j=ct.length-1;i<ct.length;j=i++){const [xi,yi]=ct[i],[xj,yj]=ct[j];
   if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)s=!s}}return s}
+/* the same inside test, with the part's edges sorted into thin bands across it so each test only looks at the few edges at its height */
+function pipIndex(cts,bb){const y0=bb[1],H=Math.max(1e-6,bb[3]-bb[1]),NB=Math.max(1,Math.min(400,Math.ceil(H/.4))),bh=H/NB,E=[],bands=Array.from({length:NB},()=>[]);
+  for(const ct of cts)for(let i=0,j=ct.length-1;i<ct.length;j=i++){const [xi,yi]=ct[i],[xj,yj]=ct[j],e=E.length;E.push(xi,yi,xj,yj);
+    const a=Math.max(0,Math.floor((Math.min(yi,yj)-y0)/bh)),b=Math.min(NB-1,Math.floor((Math.max(yi,yj)-y0)/bh));for(let k=a;k<=b;k++)bands[k].push(e)}
+  return {y0,bh,NB,E,bands}}
+function pipB(B,x,y){const T=B._pip||(B._pip=pipIndex(B.cts,B.bb)),k=Math.floor((y-T.y0)/T.bh);if(k<0||k>=T.NB)return false;const E=T.E;let s=false;
+  for(const e of T.bands[k]){const xi=E[e],yi=E[e+1],xj=E[e+2],yj=E[e+3];if((yi>y)!==(yj>y)&&x<(xj-xi)*(y-yi)/(yj-yi)+xi)s=!s}return s}
 function asmPart(p,idx){const {O,u,v,n}=p.frame,cts=(p.part||[]).filter(c=>c.length>2),pts=[];
   const zs=[p.z0+ASM_EPS,(p.z0+p.z1)/2,p.z1-ASM_EPS];let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity;
   for(const ct of cts)for(const [x,y] of ct){x0=Math.min(x0,x);y0=Math.min(y0,y);x1=Math.max(x1,x);y1=Math.max(y1,y)}
@@ -1553,7 +1560,7 @@ function asmPart(p,idx){const {O,u,v,n}=p.frame,cts=(p.part||[]).filter(c=>c.len
 function asmLow(P,k,lo){let a=0,b=P.length/3;while(a<b){const m=(a+b)>>1;if(P[m*3+k]<lo)a=m+1;else b=m}return a*3}
 /* is world point (x,y,z), shifted back by o, inside part B's wood? */
 function inPart(B,x,y,z){const dx=x-B.O.x,dy=y-B.O.y,dz=z-B.O.z,h=dx*B.n.x+dy*B.n.y+dz*B.n.z;if(h<=B.z0+ASM_M||h>=B.z1-ASM_M)return false;
-  const a=dx*B.u.x+dy*B.u.y+dz*B.u.z,b=dx*B.v.x+dy*B.v.y+dz*B.v.z;if(a<B.bb[0]||a>B.bb[2]||b<B.bb[1]||b>B.bb[3])return false;return pipC(B.cts,a,b)}
+  const a=dx*B.u.x+dy*B.u.y+dz*B.u.z,b=dx*B.v.x+dy*B.v.y+dz*B.v.z;if(a<B.bb[0]||a>B.bb[2]||b<B.bb[1]||b>B.bb[3])return false;return pipB(B,a,b)}
 const bbHit=(A,B,ox,oy,oz,g=.05)=>A.mn[0]+ox<B.mx[0]+g&&A.mx[0]+ox>B.mn[0]-g&&A.mn[1]+oy<B.mx[1]+g&&A.mx[1]+oy>B.mn[1]-g&&A.mn[2]+oz<B.mx[2]+g&&A.mx[2]+oz>B.mn[2]-g;
 /* does A, moved by (ox,oy,oz), share wood with B? */
 function asmHit(A,B,ox,oy,oz){if(!bbHit(A,B,ox,oy,oz))return false;
@@ -1590,7 +1597,7 @@ function asmAlong(A){const acc=new Map();for(const ct of A.cts){const m=ct.lengt
 function asmTouch(A,B){if(!bbHit(A,B,0,0,0,.2))return false;const g=.08;
   const near=(X,Y)=>{const P=X.P;for(let i=0;i<P.length;i+=3){const dx=P[i]-Y.O.x,dy=P[i+1]-Y.O.y,dz=P[i+2]-Y.O.z,h=dx*Y.n.x+dy*Y.n.y+dz*Y.n.z;if(h<Y.z0-g||h>Y.z1+g)continue;
     const a=dx*Y.u.x+dy*Y.u.y+dz*Y.u.z,b=dx*Y.v.x+dy*Y.v.y+dz*Y.v.z;if(a<Y.bb[0]-g||a>Y.bb[2]+g||b<Y.bb[1]-g||b>Y.bb[3]+g)continue;
-    if(pipC(Y.cts,a,b)||pipC(Y.cts,a+g,b)||pipC(Y.cts,a-g,b)||pipC(Y.cts,a,b+g)||pipC(Y.cts,a,b-g))return true}return false};
+    if(pipB(Y,a,b)||pipB(Y,a+g,b)||pipB(Y,a-g,b)||pipB(Y,a,b+g)||pipB(Y,a,b-g))return true}return false};
   return near(A,B)||near(B,A)}
 /* finished-model overlaps: wood already inside wood before anything moves */
 function asmClashes(parts){const out=[];for(let i=0;i<parts.length;i++)for(let j=i+1;j<parts.length;j++)if(asmHit(parts[i],parts[j],0,0,0))out.push([i,j]);return out}
@@ -1870,16 +1877,18 @@ const DISPLAY_KEYS=new Set(['secQ','showScrews','tipOpen','sandSet','cncDef2','r
 const cfgSig=()=>JSON.stringify(Object.keys(S).filter(k=>!DISPLAY_KEYS.has(k)).sort().map(k=>[k,S[k]]));
 let dirty=true,meshDirty=true;
 function dropGroup(b){const g=b._grp;if(!g)return;panelGroup.remove(g);g.traverse(x=>{x.geometry?.dispose();x.userData.stencilGeo?.dispose();x.material?.dispose?.()});b._grp=null}
-function rebuild(){/* drawn solids that were moved, pushed or copied: see again which of them now touch and build as one */
+/* o.cachedOnly: show what each box already has, even if it is a step behind (the background worker is still on it) */
+function rebuild(o={}){/* drawn solids that were moved, pushed or copied: see again which of them now touch and build as one */
   if(skStale&&!pushDrag&&!hDrag&&!tc.dragging&&!ctrls.some(c=>c.userData.skGrab||c.userData.push||c.userData.hd||c.userData.grab)){skRefind();renderModelPanel()}
-  if(gapMesh)clearGaps();if(typeof selScrew!=='undefined'&&selScrew&&!scDrag){selScrew=null;selScrews.length=0;scShow()}const _t0=performance.now();let _tp=0;dirty=false;
+  if(gapMesh)clearGaps();if(typeof selScrew!=='undefined'&&selScrew&&!scDrag){selScrew=null;selScrews.length=0;scShow()}const _t0=performance.now();let _tp=0,stale=false;dirty=false;
   lastPanels=[];allScrews=[];allFixes=[];const cfg=cfgSig();
   blocks.forEach(b=>{const sig=JSON.stringify({...serBlock(b),useAs:undefined})+cfg;
-    if(b._sig!==sig||!b._res){let res={panels:[],screws:[],sd:.1,sLen:1,joints:[],planes:[]};const _a=performance.now();try{res=panelizeBlock(b)}catch(e){console.error(e)}_tp+=performance.now()-_a;
+    if(o.cachedOnly&&b._res){if(b._sig!==sig)stale=true}
+    else if(b._sig!==sig||!b._res){let res={panels:[],screws:[],sd:.1,sLen:1,joints:[],planes:[]};const _a=performance.now();try{res=panelizeBlock(b)}catch(e){console.error(e)}_tp+=performance.now()-_a;
       res.panels.forEach(p=>{p.K=res.planes;p.KS=res.planeSets||null;p.block=b});b._res=res;b._sig=sig;dropGroup(b)}
     const res=b._res;b.joints=res.joints||[];b.tModel=thkModel();res.panels.forEach(p=>lastPanels.push(p));
     res.screws.forEach(s=>{if(s.fix)allFixes.push({...s,block:b});if(!s.dropped)allScrews.push({...s,block:b})})});
-  const _t1=performance.now();meshDirty=true;if(view==='panels')buildMeshes();
+  if(stale)dirty=true;const _t1=performance.now();meshDirty=true;if(view==='panels')buildMeshes({slow:!!o.cachedOnly});
   if(selCleat){const p=lastPanels.find(p=>p.cleat?.key===selCleat.key&&p.block===selCleat.b);if(p)selPanel=p.label;
     /* a block added by hand that found no free place is taken back out, and said so */
     else{const E=selCleat.b.cleatEdit;if(/#a\d+$/.test(selCleat.key)&&E?.[selCleat.key]&&!E[selCleat.key].off){delete E[selCleat.key];toast('No room for another block there: a rib, a slot or another block is in the way.')}selCleat=null}}
@@ -1892,17 +1901,27 @@ function rebuild(){/* drawn solids that were moved, pushed or copied: see again 
   if(view==='build'&&typeof buildAsm==='function')buildAsm(true);
 }
 /* the Panels view's meshes: a box keeps its group until its parts or the look change */
-function buildMeshes(){meshDirty=false;
+/* o.slow: build a few parts each frame (the old group stays on show until the new one is whole), so parts arriving from the
+   background worker never stall the headset */
+let MESHJOB=null;
+function buildMeshes(o={}){meshDirty=false;MESHJOB=null;const gens=[];
   const centers=blocks.map(b=>poseIn(b.pivot).p),gc=centers.reduce((a,c)=>a.add(c),new V()).multiplyScalar(1/Math.max(1,blocks.length));
   panelGroup.children.slice().forEach(g=>{if(!blocks.some(b=>b._grp===g)){panelGroup.remove(g);g.traverse(x=>{x.geometry?.dispose();x.userData.stencilGeo?.dispose();x.material?.dispose?.()})}});
   blocks.forEach((b,bi)=>{const res=b._res;if(!res)return;const s=b.sizer.scale,md=Math.max(s.x,s.y,s.z),ex=S.explode?md*.14+3:0,spread=new V();
     if(S.explode&&blocks.length>1){const d=centers[bi].clone().sub(gc);d.y=0;if(d.length()>1e-3)spread.copy(d.normalize().multiplyScalar(md*.55+8))}
     const key=[!!xrMode,S.explode,S.sanded,S.look,S.showScrews,spread.toArray().map(x=>x.toFixed(2)),[...hidden].join(',')].join('|');b.spread=spread.clone();
     if(b._grp&&b._grpRes===res&&b._grpKey===key){if(b._grp.parent!==panelGroup)panelGroup.add(b._grp);return}
-    dropGroup(b);const bg=new THREE.Group();bg.position.copy(spread);panelGroup.add(bg);b._grp=bg;b._grpRes=res;b._grpKey=key;
-    res.panels.forEach(p=>{if(!p.shapes.length||hidden.has(p.label))return;
+    gens.push(blockGroup(b,res,key,spread,ex))});
+  const tail=()=>{syncRings();highlightPanel();updateSection();scGuide();drawNotes()};
+  if(!o.slow){for(const g of gens)for(const _ of g);tail();return}
+  MESHJOB={gens,tail};meshStep()}
+function meshStep(){const J=MESHJOB;if(!J)return;const t0=performance.now(),budget=xrMode?4:10;
+  while(J.gens.length&&performance.now()-t0<budget){const r=J.gens[0].next();if(r.done)J.gens.shift()}
+  if(!J.gens.length){MESHJOB=null;J.tail()}}
+function* blockGroup(b,res,key,spread,ex){const bg=new THREE.Group();bg.position.copy(spread);
+    for(const p of res.panels){if(!p.shapes.length||hidden.has(p.label))continue;
       const g=panelObject(p,b);if(p.kind==='face'&&ex)g.position.copy(p.frame.n).multiplyScalar(ex);
-      g.userData.clip={planes:p.K,off:g.position.clone().add(bg.position)};g.userData.label=p.label;bg.add(g)});
+      g.userData.clip={planes:p.K,off:g.position.clone().add(bg.position)};g.userData.label=p.label;bg.add(g);yield}
     res.screws.forEach(s=>{if(!s.flag&&!s.fix)return;const info=!s.flag;
       const o=s.p3.clone().addScaledVector(s.n,ex+.05),a=anyPerp(s.n),c=new V().crossVectors(s.n,a),R=Math.max(res.sd*2.2,.6),pts=[];
       for(let i=0;i<=24;i++){const th=i/24*Math.PI*2;pts.push(o.clone().addScaledVector(a,Math.cos(th)*R).addScaledVector(c,Math.sin(th)*R))}
@@ -1917,8 +1936,8 @@ function buildMeshes(){meshDirty=false;
         const heads=new THREE.InstancedMesh(new THREE.CylinderGeometry(R,R*.55,.09,18),mat,live.length),shanks=new THREE.InstancedMesh(new THREE.CylinderGeometry(res.sd/2,res.sd/2*.5,L,8),matS,live.length),
           drives=new THREE.InstancedMesh(sg,new THREE.MeshBasicMaterial({color:0x3A2608}),live.length),M=new THREE.Matrix4(),qq=new Q(),up=new V(0,1,0),one=new V(1,1,1);
         live.forEach((s,i)=>{qq.setFromUnitVectors(up,s.n);const o=s.p3.clone().addScaledVector(s.n,ex);M.compose(o.clone().addScaledVector(s.n,.01),qq,one);heads.setMatrixAt(i,M);M.compose(o.clone().addScaledVector(s.n,.062),qq,one);drives.setMatrixAt(i,M);M.compose(o.clone().addScaledVector(s.n,-L/2),qq,one);shanks.setMatrixAt(i,M)});
-        heads.userData.isStencil=shanks.userData.isStencil=drives.userData.isStencil=false;heads.userData.noStencil=shanks.userData.noStencil=drives.userData.noStencil=true;heads.raycast=shanks.raycast=drives.raycast=()=>{};bg.add(heads,shanks,drives)}}});
-  syncRings();highlightPanel();updateSection();scGuide();drawNotes()}
+        heads.userData.isStencil=shanks.userData.isStencil=drives.userData.isStencil=false;heads.userData.noStencil=shanks.userData.noStencil=drives.userData.noStencil=true;heads.raycast=shanks.raycast=drives.raycast=()=>{};bg.add(heads,shanks,drives)}}
+  dropGroup(b);panelGroup.add(bg);b._grp=bg;b._grpRes=res;b._grpKey=key}
 /* red rings (a clash you need to settle) always show; the orange and grey ones only report what was already fixed for you, so they wait until Screws & labels is open */
 function syncRings(){const on=$('.tab[data-tab=marks]')?.getAttribute('aria-selected')==='true'&&!$('#app')?.classList.contains('collapsed');panelGroup.traverse(o=>{if(o.userData.info)o.visible=on})}
 document.addEventListener('click',e=>{if(e.target.closest?.('.tab,.rail,#railToggle,[data-tab]'))setTimeout(syncRings,0)});
@@ -1954,7 +1973,7 @@ function findGaps(){clearGaps();freshen();const t=thkModel(),step=Math.max(.2,t*
   $('#gapBtn').setAttribute('aria-pressed','true');const big=spots.reduce((a,c)=>c.w*c.h>a.w*a.h?c:a,spots[0]),f1=x=>(Math.round(x*10)/10).toString();
   toast(`${n} gap${n>1?'s':''}: ${dent} dent${dent===1?'':'s'} (orange)${hole?', '+hole+' right through (red)':''}. Biggest is ${f1(Math.max(big.w,big.h))} × ${f1(Math.min(big.w,big.h))} in on ${big.label}.`)}
 /* bring the parts up to date right now if something changed (opening a view that shows them) */
-function freshen(){if(dirty){clearTimeout(timer);rebuild()}else if(meshDirty&&view==='panels'){buildMeshes()}}
+function freshen(){if(dirty){clearTimeout(timer);timer=0;rebuild()}else if(meshDirty&&view==='panels'){buildMeshes({slow:!!xrMode})}}
 function applyClipping(){}
 /* hide, isolate, show all */
 const hidden=new Set();let selPanel=null,selCleat=null;
@@ -2209,10 +2228,15 @@ addEventListener('keydown',e=>{if(!S.secOn||e.target.closest('input,select,texta
   else if(e.key.toLowerCase()==='f'){S.secFlip=!S.secFlip;updateSection();save()}});
 $('#secPos').addEventListener('input',e=>{S.secPos=+e.target.value;updateSection()});
 let timer=0;
-function schedule(){dirty=true;clearTimeout(timer);$('#price')?.classList.add('stale');XR.price=null;
-  if(xrMode&&view==='mass'){save();return}          /* headset modeling: no part work until you open Panels */
-  if(xrMode&&view==='panels'){if(!XR.busy){XR.busy=menuMsg;menuMsg='Working out the parts…';drawMenu()}}
-  timer=setTimeout(()=>{rebuild();save();if(XR.busy){menuMsg=XR.busy==='Working out the parts…'?'Parts ready.':XR.busy;XR.busy=null;drawMenu()}},xrMode&&view==='panels'?120:view==='panels'?60:view==='mass'?450:180)}
+let timerAt=0;
+function schedule(){dirty=true;
+  /* while something is being dragged the parts keep catching up every few tenths of a second instead of waiting for you to stop */
+  if(timer&&ENG.ok&&netBusy()&&performance.now()<timerAt)return;
+  clearTimeout(timer);$('#price')?.classList.add('stale');XR.price=null;
+  /* headset modeling: the parts are worked out in the background worker, or not at all until you open Panels if there is none */
+  if(xrMode&&view==='mass'){save();if(ENG.ok)timer=setTimeout(rebuildAsync,350);return}
+  if(xrMode&&view==='panels'&&!ENG.ok){if(!XR.busy){XR.busy=menuMsg;menuMsg='Working out the parts…';drawMenu()}}
+  const dl=xrMode&&view==='panels'?120:view==='panels'?60:view==='mass'?450:180;timerAt=performance.now()+dl;timer=setTimeout(()=>{timer=0;rebuildAsync()},dl)}
 
 /* ---------------- nesting: raster true-shape, bottom-left fill, four turns per part ---------------- */
 let layoutDirty=true,sheets=[];
@@ -3442,7 +3466,7 @@ function updUndo(){const u=$('#undoBtn'),r=$('#redoBtn');if(u)u.disabled=undoS.l
 /* o.lite: leave the parts to be worked out later (a design arriving from another device mid-drag, or in headset massing);
    o.live: a design still being dragged on another device (not saved here); o.remote: it came from another device */
 function restoreModel(j,o={}){restoring=true;try{const d=typeof j==='string'?JSON.parse(j):j;tc.detach();blocks.slice().forEach(removeBlock);
-    if(d.S){Object.assign(S,d.S);syncInputs()}SK=d.sketch&&d.sketch.v?JSON.parse(JSON.stringify(d.sketch)):EW.emptySketch();SKX={};SKF=null;(d.blocks||[]).forEach(x=>makeBlock(x));skLoad();figLoad(d.figures);notes=Array.isArray(d.notes)?d.notes.filter(n=>n&&Array.isArray(n.p)).map(n=>({...n})):[];notePopClose();select(null);if(o.lite)dirty=true;else rebuild();drawNotes();renderNotes();
+    if(d.S){Object.assign(S,d.S);syncInputs()}SK=d.sketch&&d.sketch.v?JSON.parse(JSON.stringify(d.sketch)):EW.emptySketch();SKX={};SKF=null;(d.blocks||[]).forEach(x=>makeBlock(x));skLoad();figLoad(d.figures);notes=Array.isArray(d.notes)?d.notes.filter(n=>n&&Array.isArray(n.p)).map(n=>({...n})):[];notePopClose();select(null);if(o.lite)dirty=true;else if(o.remote&&ENG.ok){dirty=true;rebuildAsync()}else rebuild();drawNotes();renderNotes();
     if(!o.live){try{localStorage.setItem(KEY,JSON.stringify(serModel()))}catch(e){}cloudPush()}}finally{restoring=false}
   if(!o.remote)netHook('saved',JSON.stringify(serModel()))}
 function undo(){if(undoS.length<2)return;redoS.push(undoS.pop());restoreModel(undoS[undoS.length-1]);updUndo();toast('Undone')}
@@ -3910,7 +3934,7 @@ function setFloor(h){XR.floorH=Math.round(Math.max(-.3,Math.min(1.8,h))*100)/100
 function floorStep(on){XR.step=on?'floor':null;floorGrid.visible=on;menu.visible=true;
   if(!on)menuMsg=view!=='mass'?'Panels view: tap a joint to change it, or pull a face or an edge to reshape.':XR.tool==='push'?'Point at a face, an edge or a corner and pull the trigger to drag it.':'Pen: hold the trigger and draw a line in the air.';drawMenu()}
 /* the menu: one canvas on the left controller */
-const PG_VERSION='1.25',MW=1200,MH=1500;const menuCv=document.createElement('canvas');menuCv.width=MW;menuCv.height=MH;const menuTex=new THREE.CanvasTexture(menuCv);menuTex.colorSpace=THREE.SRGBColorSpace;menuTex.anisotropy=4;
+const PG_VERSION='1.26',MW=1200,MH=1500;const menuCv=document.createElement('canvas');menuCv.width=MW;menuCv.height=MH;const menuTex=new THREE.CanvasTexture(menuCv);menuTex.colorSpace=THREE.SRGBColorSpace;menuTex.anisotropy=4;
 const menu=new THREE.Mesh(new THREE.PlaneGeometry(.27,.27*MH/MW),new THREE.MeshBasicMaterial({map:menuTex,transparent:true,depthWrite:false}));menu.visible=false;menu.renderOrder=15;
 let menuMsg='Point at a face, an edge or a corner and pull the trigger to drag it.';
 const MX=menuCv.getContext('2d');
@@ -4173,5 +4197,5 @@ renderer.setAnimationLoop(()=>{const lt=performance.now(),ldt=Math.min(.05,Math.
   if(T.anim)testTick(performance.now());
   if(view==='build')asmTick(performance.now());
   if(xrMode)xrTick();
-  netFrame(ldt);netPreview();
+  if(MESHJOB)meshStep();netFrame(ldt);netPreview();
   if(!netRender())renderer.render(scene,camera)});

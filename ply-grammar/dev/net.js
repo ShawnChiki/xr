@@ -95,7 +95,7 @@ function netApply(p){let d;try{d=JSON.parse(p.j)}catch(e){return}if(!d||d.app!==
   const now=performance.now();if(!NET.spect&&now>NET.toastAt){NET.toastAt=now+4000;const q=(NET.room?.peers()||[]).find(x=>x.peer===p.from)?.presence;
     toast(q?.r==='xr'?'Design updated from the headset':q?.dv==='phone'?'Design updated from the phone':'Design updated from your other device')}}
 
-function netLiveBuild(){const now=performance.now();if(!NET.liveBuildDue||now-NET.liveBuildAt<650)return;NET.liveBuildDue=false;try{rebuild()}catch(e){console.error(e)}NET.liveBuildAt=performance.now()}
+function netLiveBuild(){const now=performance.now();if(!NET.liveBuildDue||now-NET.liveBuildAt<650)return;NET.liveBuildDue=false;try{if(ENG.ok)rebuildAsync();else rebuild()}catch(e){console.error(e)}NET.liveBuildAt=performance.now()}
 function netStart(){
   if(IN_CLAUDE_ROOM){window.claude.use('room').then(r=>{if(!r)return;NET.status='open';netHookRoom(r);tgUI()}).catch(()=>{});return}
   let saved='';try{saved=localStorage.getItem('pgRoom')||''}catch(e){}
