@@ -1132,7 +1132,7 @@ function buildAll(strokes, params) {
   const S = strokes.map((st) => st.map((p) => [p[0] / sg, p[1] / sg, p[2] / sg]));
   const r = buildAllCore(S, Object.assign({}, params, { tol: params.tol / sg, mergeTol: params.mergeTol > 0 ? params.mergeTol / sg : params.mergeTol }));
   const seen = new Set(), pt = (p) => { if (!p || seen.has(p)) return; seen.add(p); p[0] *= sg; p[1] *= sg; p[2] *= sg; }, flat = (a) => { if (!a || seen.has(a)) return; seen.add(a); for (let i = 0; i < a.length; i++) a[i] *= sg; };
-  flat(r.mesh.P); flat(r.cageP);
+  flat(r.mesh.P); flat(r.cageP); if (r.cage) flat(r.cage.P);
   for (const c of r.curves.concat(r.gcurves || [])) c.pts.forEach(pt);
   for (const n of r.net.nodes) pt(n.pos);
   for (const e of r.net.edges) if (e.pts) e.pts.forEach(pt);
@@ -1168,18 +1168,20 @@ function buildAllCore(strokes, params) {
   const cageFaces = mesh.F.length;
   let levels = params.smooth | 0;
   while (levels > 0 && cageFaces * Math.pow(4, levels) > 70000) levels--;
-  const cageP = mesh.P, fit = clamp(params.fit === undefined ? 1 : params.fit, 0, 1);
+  const cageP = mesh.P, fit = clamp(params.fit === undefined ? 1 : params.fit, 0, 1); let cageOut = null;   // the control cage, fitted so its smooth surface passes through your lines
   if (levels > 0 && mesh.F.length) {
     // smooth-surface spots: there the surface is not pulled onto the lines, so it relaxes over their wobble
     const fitAt = new Float32Array(cageP.length / 3).fill(fit);
     if (softs.length) for (let v = 0; v < fitAt.length; v++) { const p = [cageP[3 * v], cageP[3 * v + 1], cageP[3 * v + 2]]; for (const q of softs) { const d = dist(p, q.c); if (d < q.r) { const u = 1 - (d * d) / (q.r * q.r); fitAt[v] *= 1 - u * u; } } }
     if (fit > 0) { const Pf = fitCage(mesh); mesh = Object.assign({}, mesh, { P: cageP.map((v, i) => v + (Pf[i] - v) * fitAt[(i / 3) | 0]) }); }
+    cageOut = mesh;
     for (let i = 0; i < levels; i++) mesh = subdivide(mesh);
     mesh.P = limitPositions(mesh);
   }
+  if (!cageOut && mesh.F.length) cageOut = fit > 0 ? Object.assign({}, mesh, { P: fitCage(mesh) }) : mesh;
   const fills = net.faces.filter((f) => f.fill);
   return {
-    curves, gcurves, net, mesh, ...(() => { const w = cageWire(mesh); return { wire: w.wire, wireK: w.wireK }; })(), levels, cageP,
+    cage: cageOut, curves, gcurves, net, mesh, ...(() => { const w = cageWire(mesh); return { wire: w.wire, wireK: w.wireK }; })(), levels, cageP,
     stats: { curves: curves.length, nodes: net.nodes.filter((n) => n.alive).length, patches: fills.length, flagged: fills.filter((f) => f.flagged).length },
   };
 }
@@ -1350,10 +1352,12 @@ function pack(r) {
   const nodes = new Float32Array(usedN.size * 3); o = 0;
   for (const ni of usedN) { const p = r.net.nodes[ni].pos; nodes[o++] = p[0]; nodes[o++] = p[1]; nodes[o++] = p[2]; }
   const wireK = Uint8Array.from(r.wireK || []);
-  return { pos, idx, nMain, nFlag, wire, wireK, curvePts, curveLens, curveKind, curvePtKind, nodes, stats: r.stats, levels: r.levels, S: m.S, quads: m.F.length };
+  let cage = null;
+  if (r.cage && r.cage.F.length) { const c = r.cage; cage = { P: Float32Array.from(c.P), N: Uint8Array.from(c.F.map((f) => f.length)), F: Uint32Array.from(c.F.flat()), sharp: Uint32Array.from(c.sharp || []), flag: Uint8Array.from(c.flag || []) }; }
+  return { cage, pos, idx, nMain, nFlag, wire, wireK, curvePts, curveLens, curveKind, curvePtKind, nodes, stats: r.stats, levels: r.levels, S: m.S, quads: m.F.length };
 }
 
-self.QE = { buildAll, makeExample, toOBJ, pack, strokeSpacing, eig3: smallestEigenvector, suggestTol };
+self.QE = { subdivide, limitPositions, buildAll, makeExample, toOBJ, pack, strokeSpacing, eig3: smallestEigenvector, suggestTol };
 })();
 </script>
 
@@ -1372,11 +1376,12 @@ const TOOLINFO = {
   erase: { name: 'Erase', icon: 'eraser', col: C.red, hex: 0xE8212B, ink: '#fff' }, bend: { name: 'Bend', icon: 'bend', col: C.blue, hex: 0x2A7BFF, ink: '#fff' },
   iron: { name: 'Iron', icon: 'iron', col: C.violet, hex: 0x7B2FF7, ink: '#fff' }, loosen: { name: 'Loosen', icon: 'loosen', col: C.steel, hex: 0x8A8D93, ink: '#fff' },
   crease: { name: 'Crease', icon: 'crease', col: C.ink, hex: 0x111111, ink: '#fff' }, smooth: { name: 'Smooth lines', icon: 'smooth', col: '#00A6B4', hex: 0x00A6B4, ink: '#fff' }, soft: { name: 'Smooth surface', icon: 'soft', col: '#2A7BFF', hex: 0x2A7BFF, ink: '#fff' },
-  heal: { name: 'Heal', icon: 'heal', col: C.green, hex: 0x0E9F4A, ink: '#fff' }, pole: { name: 'Pole', icon: 'pole', col: '#C026D3', hex: 0xC026D3, ink: '#fff' }, look: { name: 'Look', icon: 'eye', col: C.yellow, hex: 0xFFD400, ink: C.ink },
+  heal: { name: 'Heal', icon: 'heal', col: C.green, hex: 0x0E9F4A, ink: '#fff' }, points: { name: 'Move points', icon: 'points', col: '#FF7A00', hex: 0xFF7A00, ink: C.ink }, pole: { name: 'Pole', icon: 'pole', col: '#C026D3', hex: 0xC026D3, ink: '#fff' }, look: { name: 'Look', icon: 'eye', col: C.yellow, hex: 0xFFD400, ink: C.ink },
 };
-const BRUSH = { erase: 1, iron: 1, loosen: 1, crease: 1, smooth: 1, heal: 1, soft: 1 }, SIZED = Object.assign({ bend: 1, pole: 1 }, BRUSH);
-const isTopo = (s) => !((s.k | 0) & 13);   // bits: 1 guide, 2 crease, 4 pole, 8 smooth-surface spot
-const isSpot = (s) => !!((s.k | 0) & 12);   // a red line (not a gray guide, not a pole)
+const BRUSH = { erase: 1, iron: 1, loosen: 1, crease: 1, smooth: 1, heal: 1, soft: 1 }, SIZED = Object.assign({ bend: 1, pole: 1, points: 1 }, BRUSH);
+const isTopo = (s) => !((s.k | 0) & 77);   // bits: 1 guide, 2 crease, 4 pole, 8 smooth-surface spot
+const isSpot = (s) => !!((s.k | 0) & 12);
+const isCage = (s) => !!((s.k | 0) & 64);   // a control cage (Control tab), stored on its layer like a stroke   // a red line (not a gray guide, not a pole)
 // the sphere on the pen: brush tools show their size; Draw shows only a small dot at the tip
 const ballRadius = (tool, ws, size) => (SIZED[tool] ? size : 0.0035);
 const sizeOf = (tool) => state.size[tool] || 0.03;
@@ -1401,7 +1406,7 @@ const state = {
   line: 'topo',              // what Draw makes: 'topo' (red, becomes edge loops) or 'guide' (gray, loose surface hint)
   tidy: 0.3,                 // how hard squiggles are ironed out of the clean curves (0..1)
   mergeTol: 0.015,           // two red strokes running alongside each other count as one line only when closer than this
-  size: { erase: 0.025, loosen: 0.03, crease: 0.02, heal: 0.07, smooth: 0.05, iron: 0.1, bend: 0.12, pole: 0.05, soft: 0.06 },   // brush size per tool, metres in your hand space (right stick)
+  size: { erase: 0.025, loosen: 0.03, crease: 0.02, heal: 0.07, smooth: 0.05, iron: 0.1, bend: 0.12, pole: 0.05, soft: 0.06, points: 0.06 },   // brush size per tool, metres in your hand space (right stick)
   tol: 0.04, autoLoops: 0, smooth: 2, fit: 1,   // fit: how far the smooth surface is pulled onto the drawn curves
   exMess: 1,                                    // how sloppy the built-in examples are drawn (0..1.5)
   show: { sketch: true, curves: true, surface: true, wire: true, labels: true, preview: true, board: false },
@@ -1419,7 +1424,7 @@ const sync = { sv: 0, pv: 0 };     // "last edited" stamps for the sketch and fo
 let spect = null;                  // set while this flat view is watching a headset: that peer's tool, menu tab, poses...
 let debugXR = false;               // tests: behave as the headset without a real XR session
 const lastXR = { L: null, R: null };
-const TOOLS = ['draw', 'erase', 'bend', 'look', 'redraw', 'iron', 'loosen', 'crease', 'smooth', 'heal', 'pole', 'soft'];
+const TOOLS = ['draw', 'erase', 'bend', 'look', 'redraw', 'iron', 'loosen', 'crease', 'smooth', 'heal', 'pole', 'soft', 'points'];
 const isPresenter = () => inXR || debugXR;
 const xrLike = () => inXR || !!spect;                       // lay the menu out the way the headset sees it
 const shownTool = () => (spect ? spect.tool : state.tool);
@@ -1479,8 +1484,41 @@ const Engine = (() => {
     },
   };
 })();
+// ---- control cage: [nV, nF, nSharp, xyz..., face sizes..., face corners..., sharp pairs..., flags...] in one Float32Array (k = 64)
+function encodeCage(c) {
+  const nV = c.P.length / 3, nF = c.N.length, a = [nV, nF, c.sharp.length / 2];
+  for (const v of c.P) a.push(v); for (const v of c.N) a.push(v); for (const v of c.F) { if (typeof v === 'number') a.push(v); else for (const w of v) a.push(w); }   // flat or one array per face for (const v of c.sharp) a.push(v); for (let i = 0; i < nF; i++) a.push(c.flag && c.flag[i] ? 1 : 0);
+  while (a.length % 3) a.push(0);
+  const f = Float32Array.from(a); f.k = 64; return f;
+}
+function decodeCage(f) {
+  const nV = f[0] | 0, nF = f[1] | 0, nS = f[2] | 0; let o = 3;
+  const P = Float32Array.from(f.subarray(o, o + 3 * nV)); o += 3 * nV;
+  const N = Array.from(f.subarray(o, o + nF), (v) => v | 0); o += nF;
+  const F = N.map((n) => { const face = Array.from(f.subarray(o, o + n), (v) => v | 0); o += n; return face; });
+  const sharp = Array.from(f.subarray(o, o + 2 * nS), (v) => v | 0); o += 2 * nS;
+  const flag = Array.from(f.subarray(o, o + nF), (v) => v | 0);
+  return { P, F, N, sharp, flag };
+}
+const cageStroke = (li = state.active) => state.layers[li].strokes.find(isCage);
+function cagePack(c, P = c.P) {   // the smooth surface of a control cage, in the same shape the sketch engine hands back
+  let mesh = { P: Array.from(P), F: c.F, flag: c.flag, sharp: c.sharp, wire: null, S: 1 }, levels = state.smooth | 0;
+  while (levels > 0 && c.F.length * Math.pow(4, levels) > 70000) levels--;
+  for (let i = 0; i < levels; i++) mesh = QE.subdivide(mesh);
+  if (levels) mesh.P = QE.limitPositions(mesh);
+  let nMain = 0, nFlag = 0; mesh.F.forEach((f, i) => { const t = (f.length - 2) * 3; if (mesh.flag[i]) nFlag += t; else nMain += t; });
+  const idx = new Uint32Array(nMain + nFlag); let a = 0, b = nMain;
+  mesh.F.forEach((f, i) => { for (let k = 1; k < f.length - 1; k++) { if (mesh.flag[i]) { idx[b++] = f[0]; idx[b++] = f[k]; idx[b++] = f[k + 1]; } else { idx[a++] = f[0]; idx[a++] = f[k]; idx[a++] = f[k + 1]; } } });
+  const seen = new Set(), seg = [];   // the control net: every cage edge once
+  for (const f of c.F) for (let i = 0; i < f.length; i++) { const u = f[i], v = f[(i + 1) % f.length], key = u < v ? u + ',' + v : v + ',' + u; if (seen.has(key)) continue; seen.add(key); seg.push(P[3 * u], P[3 * u + 1], P[3 * u + 2], P[3 * v], P[3 * v + 1], P[3 * v + 2]); }
+  const wire = Float32Array.from(seg);
+  return { cageMode: true, cageMesh: mesh, pos: Float32Array.from(mesh.P), idx, nMain, nFlag, wire, wireK: new Uint8Array(wire.length / 6).fill(1),
+    curvePts: new Float32Array(0), curveLens: new Uint32Array(0), curveKind: new Uint8Array(0), curvePtKind: new Uint8Array(0), nodes: Float32Array.from(P),
+    stats: { curves: 0, nodes: P.length / 3, patches: c.F.length, flagged: c.flag.reduce((x, y) => x + (y ? 1 : 0), 0) }, levels, quads: mesh.F.length };
+}
 function requestBuild(li = state.active) {
-  const S = state.layers[li].strokes.filter((f) => !((f.k | 0) & 8));   // smooth-surface spots are retired
+  const cs = cageStroke(li); if (cs) { applyBuilt(cagePack(decodeCage(cs)), li); return; }   // a layer with a control cage shows the cage's surface
+  const S = state.layers[li].strokes.filter((f) => !((f.k | 0) & 72));   // smooth-surface spots are retired
   Engine.request(li, S, { tol: state.tol, mergeTol: state.mergeTol, autoLoops: state.autoLoops, smooth: state.smooth, fit: state.fit, tidy: state.tidy, patch: false, kinds: Array.from(S, (f) => f.k | 0) });
 }
 
@@ -1559,9 +1597,9 @@ function setLive(flat) {
   liveLine.geometry.attributes.position.needsUpdate = true; liveLine.geometry.setDrawRange(0, n / 3);
 }
 function rebuildSketch(li = state.active) {   // raw strokes: white = topology, gray = loose guide
-  const S = state.layers[li].strokes, v = views[li]; let n = 0; for (const s of S) if (!isSpot(s)) n += Math.max(0, s.length / 3 - 1) * 2;
+  const S = state.layers[li].strokes, v = views[li]; let n = 0; for (const s of S) if (!isSpot(s) && !isCage(s)) n += Math.max(0, s.length / 3 - 1) * 2;
   const pos = new Float32Array(n * 3), col = new Float32Array(n * 3); let o = 0;
-  for (const s of S) { if (isSpot(s)) continue; const c = s.k & 1 ? 0.55 : 1; for (let i = 0; i + 5 < s.length; i += 3) for (let k = 0; k < 6; k++) { col[o] = c; pos[o++] = s[i + k]; } }
+  for (const s of S) { if (isSpot(s) || isCage(s)) continue; const c = s.k & 1 ? 0.55 : 1; for (let i = 0; i + 5 < s.length; i += 3) for (let k = 0; k < 6; k++) { col[o] = c; pos[o++] = s[i + k]; } }
   v.sketch.geometry.dispose(); v.sketch.geometry = new THREE.BufferGeometry();
   v.sketch.geometry.setAttribute('position', new THREE.BufferAttribute(pos, 3)); v.sketch.geometry.setAttribute('color', new THREE.BufferAttribute(col, 3));
   const m = new THREE.Matrix4();   // pole spheres (magenta) and smooth-surface spots (blue)
@@ -1625,7 +1663,7 @@ function rebuildCurveDisplay(li = state.active) {
   v.tubes.geometry.dispose(); v.tubes.geometry = tubeGeometry(o.curvePts, o.curveLens, r, o.curveKind, o.curvePtKind);
   const n = o.nodes.length / 3;
   if (n > v.dots.instanceMatrix.count) { v.g.remove(v.dots); v.dots.dispose(); v.dots = new THREE.InstancedMesh(dotGeo, dotMat, Math.max(64, n * 2)); v.dots.frustumCulled = false; v.g.add(v.dots); }
-  const m = new THREE.Matrix4(), sc = r * 2.4;
+  const m = new THREE.Matrix4(), sc = r * (o.cageMode ? 4 : 2.4);
   for (let i = 0; i < n; i++) { m.makeScale(sc, sc, sc); m.setPosition(o.nodes[3 * i], o.nodes[3 * i + 1], o.nodes[3 * i + 2]); v.dots.setMatrixAt(i, m); }
   v.dots.count = n; v.dots.instanceMatrix.needsUpdate = true;
   applyShow();
@@ -1696,6 +1734,38 @@ function togglePole(p, r) {
   const f = Float32Array.from([p.x, p.y, p.z, p.x + r, p.y, p.z]); f.k = 4; commit(S.concat([f])); return 'added';
 }
 const poleUnder = (p) => state.strokes.some((st) => st.k & 4 && Math.hypot(st[0] - p.x, st[1] - p.y, st[2] - p.z) < Math.hypot(st[3] - st[0], st[4] - st[1], st[5] - st[2]));
+// Move points: grab the control cage near the pen; points within the reach follow, fading out to the edge of the reach
+function startPull(p, R) {
+  const cs = cageStroke(); if (!cs) { toast('Make a control cage first: Control tab'); return null; }
+  const c = decodeCage(cs), n = c.P.length / 3, w = new Float32Array(n); let any = false, best = 4 * R * R, bi = -1;
+  for (let i = 0; i < n; i++) { const d2 = (c.P[3 * i] - p.x) ** 2 + (c.P[3 * i + 1] - p.y) ** 2 + (c.P[3 * i + 2] - p.z) ** 2; if (d2 < R * R) { const u = 1 - d2 / (R * R); w[i] = u * u; any = true; } if (d2 < best) { best = d2; bi = i; } }
+  if (!any) { if (bi < 0) return null; w[bi] = 1; }   // just outside the reach: take the nearest point on its own
+  return { c, base: Float32Array.from(c.P), w, p0: p.clone(), P: Float32Array.from(c.P) };
+}
+function movePull(g, p) {
+  const dx = p.x - g.p0.x, dy = p.y - g.p0.y, dz = p.z - g.p0.z, n = g.w.length;
+  for (let i = 0; i < n; i++) { const w = g.w[i]; if (!w) continue; g.P[3 * i] = g.base[3 * i] + dx * w; g.P[3 * i + 1] = g.base[3 * i + 1] + dy * w; g.P[3 * i + 2] = g.base[3 * i + 2] + dz * w; }
+  applyBuilt(cagePack(g.c, g.P), state.active);   // live: the smooth surface follows while you pull
+}
+function endPull(g) { if (!g) return; const moved = g.P.some((v, i) => v !== g.base[i]); if (!moved) return; const f = encodeCage(Object.assign({}, g.c, { P: g.P })); commit(state.strokes.map((st) => (isCage(st) ? f : st))); }
+function makeCage() {
+  const o = views[state.active].built; if (!o || !o.cage) { toast('Draw a surface first'); return; }
+  commit(state.strokes.filter((st) => !isCage(st)).concat([encodeCage(o.cage)])); setTool('points'); layoutUI();
+  toast(`${o.cage.P.length / 3} control points: pull them with Move points`);
+}
+function dropCage() { commit(state.strokes.filter((st) => !isCage(st))); if (state.tool === 'points') setTool('draw'); layoutUI(); }
+function objText(P, F, scale) { const L = []; for (let i = 0; i < P.length; i += 3) L.push(`v ${(P[i] * scale).toFixed(3)} ${(P[i + 1] * scale).toFixed(3)} ${(P[i + 2] * scale).toFixed(3)}`); for (const f of F) L.push('f ' + f.map((v) => v + 1).join(' ')); return L.join('\n') + '\n'; }
+async function saveText(name, text, label) {
+  if (!IN_CLAUDE) { try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = name; document.body.appendChild(a); a.click(); a.remove(); toast('Saved ' + name + ' ' + label); return; } catch (e) { /* fall through */ } }
+  try { const dl = dlCap || (await probeDownloads()); if (dl) { const z = name.replace(/\.obj$/, '-obj.zip'); await dl.save({ filename: z, data: zipStore(name, new TextEncoder().encode(text)) }); toast('Saved ' + z + ' ' + label); return; } } catch (e) { if (e && e.code === 'declined') return; }
+  try { await navigator.clipboard.writeText(text); toast('OBJ text copied. Paste it into a .obj file'); } catch (e) { toast('Saving is not available in this view'); }
+}
+function saveCageOBJ() {   // the low-poly control cage: open it as a SubD in Rhino, Blender or Gravity Sketch and keep editing
+  const cs = cageStroke(), c = cs ? decodeCage(cs) : views[state.active].built && views[state.active].built.cage;
+  if (!c) { toast('Nothing to save yet'); return; }
+  const F = c.F && Array.isArray(c.F[0]) ? c.F : (() => { const out = []; let o = 0; for (const n of c.N) { out.push(Array.from(c.F.subarray(o, o + n))); o += n; } return out; })();
+  saveText('quadrille-cage.obj', objText(c.P, F, 1000), '(control cage, millimetres)');
+}
 function setLine(k) { state.line = k; ui.dirty = true; refreshTags(); }
 function setTol(v) { v = clamp(v, TOL_MIN, TOL_MAX); if (v === state.tol) return; state.tol = v; paramsTouched(); requestBuild(); scheduleSave(); ui.dirty = true; refreshTags(); }
 function setParam(k, v) { if (state[k] === v) return; state[k] = v; paramsTouched(); requestBuild(); scheduleSave(); ui.dirty = true; }
@@ -1719,6 +1789,7 @@ function finishStroke(flat, ws) {
 function eraseWhere(pred) {
   let changed = false; const out = [];
   for (const s of state.strokes) {
+    if (isCage(s)) { out.push(s); continue; }
     if (isSpot(s)) { if (pred(s[0], s[1], s[2])) changed = true; else out.push(s); continue; }
     const n = s.length / 3; let hit = false; const keep = new Uint8Array(n);
     for (let i = 0; i < n; i++) { if (pred(s[3 * i], s[3 * i + 1], s[3 * i + 2])) hit = true; else keep[i] = 1; }
@@ -1929,7 +2000,7 @@ function softPaint(p, r, P) {
 function smoothAt(p, R, rate) {
   const S = state.strokes, R2 = R * R; let any = false; const out = S.slice();
   S.forEach((s, si) => {
-    const n = s.length / 3; if (n < 5 || isSpot(s)) return;
+    const n = s.length / 3; if (n < 5 || isSpot(s) || isCage(s)) return;
     let hit = false; for (let i = 0; i < n && !hit; i++) hit = (s[3 * i] - p.x) ** 2 + (s[3 * i + 1] - p.y) ** 2 + (s[3 * i + 2] - p.z) ** 2 < R2;
     if (!hit) return;
     let len = 0; for (let i = 1; i < n; i++) len += Math.hypot(s[3 * i] - s[3 * i - 3], s[3 * i + 1] - s[3 * i - 2], s[3 * i + 2] - s[3 * i - 1]);
@@ -1949,7 +2020,7 @@ function smoothAt(p, R, rate) {
 // Iron: press the raw lines near the pen onto one smooth sheet fitted through them, and relax each line along its length
 function ironAt(p, R, rate) {
   const S = state.strokes, R2 = R * R, hits = []; let sw = 0, cx = 0, cy = 0, cz = 0;
-  S.forEach((s, si) => { if (isSpot(s)) return; for (let i = 0; i < s.length; i += 3) { const d2 = (s[i] - p.x) ** 2 + (s[i + 1] - p.y) ** 2 + (s[i + 2] - p.z) ** 2; if (d2 < R2) { const u = 1 - d2 / R2, w = u * u; hits.push(si, i, w); sw += w; cx += w * s[i]; cy += w * s[i + 1]; cz += w * s[i + 2]; } } });
+  S.forEach((s, si) => { if (isSpot(s) || isCage(s)) return; for (let i = 0; i < s.length; i += 3) { const d2 = (s[i] - p.x) ** 2 + (s[i + 1] - p.y) ** 2 + (s[i + 2] - p.z) ** 2; if (d2 < R2) { const u = 1 - d2 / R2, w = u * u; hits.push(si, i, w); sw += w; cx += w * s[i]; cy += w * s[i + 1]; cz += w * s[i + 2]; } } });
   if (hits.length < 24) return false;
   cx /= sw; cy /= sw; cz /= sw; const C6 = [0, 0, 0, 0, 0, 0];
   for (let h = 0; h < hits.length; h += 3) { const s = S[hits[h]], i = hits[h + 1], w = hits[h + 2], x = s[i] - cx, y = s[i + 1] - cy, z = s[i + 2] - cz; C6[0] += w * x * x; C6[1] += w * x * y; C6[2] += w * x * z; C6[3] += w * y * y; C6[4] += w * y * z; C6[5] += w * z * z; }
@@ -1975,6 +2046,7 @@ function ironAt(p, R, rate) {
 function startBend(p, R) {
   const items = [];
   state.strokes.forEach((s, idx) => {
+    if (isCage(s)) return;
     const n = s.length / 3; let w = null;
     for (let i = 0; i < n; i++) { const j = isSpot(s) ? 0 : i, d2 = (s[3 * j] - p.x) ** 2 + (s[3 * j + 1] - p.y) ** 2 + (s[3 * j + 2] - p.z) ** 2; if (d2 < R * R) { if (!w) w = new Float32Array(n); const u = 1 - d2 / (R * R); w[i] = u * u; } }
     if (w) items.push({ idx, base: s, w });
@@ -2042,7 +2114,8 @@ function zipStore(name, data) {
 let dlCap = null;
 function probeDownloads() { try { if (window.claude && window.claude.use) return window.claude.use('downloads').then((d) => { dlCap = d; return d; }).catch(() => null); } catch (e) { /* none */ } return Promise.resolve(null); }
 async function saveOBJ() {
-  const text = await Engine.obj(1000, state.active);            // millimetres
+  const cm = built && built.cageMode ? built.cageMesh : null;
+  const text = cm ? objText(cm.P, cm.F, 1000) : await Engine.obj(1000, state.active);            // millimetres
   if (!text || !built || !built.quads) { toast('Nothing to save yet'); return; }
   if (!IN_CLAUDE) {   // ordinary web page (GitHub Pages): a plain download works
     try { const a = document.createElement('a'); a.href = URL.createObjectURL(new Blob([text], { type: 'text/plain' })); a.download = 'quadrille.obj'; document.body.appendChild(a); a.click(); a.remove(); toast('Saved quadrille.obj (quads, millimetres)'); return; } catch (e) { /* fall through */ }
@@ -2061,9 +2134,9 @@ async function saveOBJ() {
 const UIW = 900, UIH = 600, RAIL = 128;
 const uiCanvas = $('panel'), g = uiCanvas.getContext('2d');
 const uiTex = new THREE.CanvasTexture(uiCanvas); uiTex.colorSpace = THREE.SRGBColorSpace; uiTex.anisotropy = 8;
-const TABS = [{ name: 'Draw', icon: 'pencil' }, { name: 'Surface', icon: 'grid' }, { name: 'View', icon: 'eye' }, { name: 'Layers', icon: 'layers' }, { name: 'File', icon: 'folder' }];
+const TABS = [{ name: 'Draw', icon: 'pencil' }, { name: 'Surface', icon: 'grid' }, { name: 'View', icon: 'eye' }, { name: 'Layers', icon: 'layers' }, { name: 'Control', icon: 'points' }, { name: 'File', icon: 'folder' }];
 const ui = { tab: 0, widgets: [], hover: null, press: null, drag: null, dirty: true, collapsed: false, toast: '', toastUntil: 0, keypad: null };
-const tabRect = (i) => ({ x: 12, y: 10 + i * 92, w: RAIL - 24, h: 86 });
+const tabRect = (i) => ({ x: 12, y: 8 + i * 77, w: RAIL - 24, h: 72 });
 const swapRect = { x: 12, y: 476, w: RAIL - 24, h: 114 };
 const canSwap = () => (spect ? spect.ar : inXR && xrMode === 'immersive-ar');
 const mrOn = () => (spect ? spect.mr : state.mr);
@@ -2130,6 +2203,9 @@ function icon(c, name, cx, cy, s, col) {
     c.beginPath(); c.arc(0, 0, s * 0.09, 0, Math.PI * 2); c.fill();
   } else if (name === 'chip') {
     rrect(c, -s * 0.42, -s * 0.13, s * 0.84, s * 0.26, s * 0.13); c.fill();
+  } else if (name === 'points') {
+    c.beginPath(); c.moveTo(-s * 0.42, s * 0.3); c.lineTo(-s * 0.12, -s * 0.3); c.lineTo(s * 0.18, s * 0.06); c.lineTo(s * 0.42, -s * 0.24); c.stroke();
+    for (const [x, y] of [[-0.42, 0.3], [-0.12, -0.3], [0.18, 0.06], [0.42, -0.24]]) { c.beginPath(); c.arc(x * s, y * s, s * 0.11, 0, Math.PI * 2); c.fill(); }
   } else if (name === 'layers') {
     for (const y of [0.2, -0.02, -0.24]) { c.beginPath(); c.moveTo(0, s * (y - 0.2)); c.lineTo(s * 0.46, s * y); c.lineTo(0, s * (y + 0.2)); c.lineTo(-s * 0.46, s * y); c.closePath(); if (y < -0.2) c.fill(); else c.stroke(); }
   } else if (name === 'menu') {
@@ -2167,7 +2243,7 @@ function layoutUI() {
     const ln = (key, label, col) => [label, { chip: col, on: () => setLine(key), active: () => shownLine() === key }];
     row(240, 64, [ln('topo', 'Topology line', C.red), ln('guide', 'Loose guide line', C.steel)]);
     const t = shownTool();
-    if (SIZED[t]) W.push({ type: 'sld', x: x0, y: 310, w: cw, h: 96, label: t === 'bend' ? 'Bend reach' : t === 'pole' ? 'Pole size' : TOOLINFO[t].name + ' brush size', get: () => Math.log(sizeOf(t) / 0.008) / Math.log(0.5 / 0.008),
+    if (SIZED[t]) W.push({ type: 'sld', x: x0, y: 310, w: cw, h: 96, label: t === 'bend' ? 'Bend reach' : t === 'pole' ? 'Pole size' : t === 'points' ? 'Pull reach' : TOOLINFO[t].name + ' brush size', get: () => Math.log(sizeOf(t) / 0.008) / Math.log(0.5 / 0.008),
       set: (v) => { state.size[t] = 0.008 * Math.pow(0.5 / 0.008, v); refreshTags(); scheduleSave(); ui.dirty = true; }, fmt: () => (sizeOf(t) * 100).toFixed(sizeOf(t) < 0.1 ? 1 : 0) + ' cm' });
     else tolRow(310, 96);
     row(414, 66, [['Undo', { icon: 'undo', on: undo, disabled: () => !undoS().length }], ['Redo', { icon: 'redo', on: redo, disabled: () => !redoS().length }], ['Clear layer', { kind: 'danger', on: clearAll }]]);
@@ -2197,6 +2273,21 @@ function layoutUI() {
     row(394, 76, [['Other layers see-through', { kind: 'toggle', on: () => { state.ghost = !state.ghost; paramsTouched(); applyShow(); scheduleSave(); ui.dirty = true; }, active: () => state.ghost }]]);
     W.push({ type: 'label', x: x0, y: 492, text: 'You draw on the yellow layer. The others are locked', small: true });
     W.push({ type: 'label', x: x0, y: 528, text: 'and stay put as a guide to build over.', small: true });
+  } else if (ui.tab === 4) {
+    if (!cageStroke()) {
+      W.push({ type: 'label', x: x0, y: 26, text: 'Turn the surface into a control cage' });
+      W.push({ type: 'label', x: x0, y: 62, text: 'and pull its points like NURBS.', small: true });
+      row(96, 96, [['Edit with control points', { kind: 'primary', icon: 'points', on: makeCage }]]);
+      W.push({ type: 'label', x: x0, y: 224, small: true, text: 'Fewer points: set Auto loops to 0 (Surface tab) first.' });
+      row(262, 80, [['Save cage OBJ (low poly)', { on: saveCageOBJ }]]);
+    } else {
+      row(10, 84, [['Move points', { icon: 'points', on: () => setTool('points'), active: () => shownTool() === 'points' }], ['Back to sketch', { kind: 'danger', on: dropCage }]]);
+      sld(104, 'Pull reach', { h: 96, get: () => Math.log(sizeOf('points') / 0.008) / Math.log(0.5 / 0.008), set: (v) => { state.size.points = 0.008 * Math.pow(0.5 / 0.008, v); refreshTags(); scheduleSave(); ui.dirty = true; }, fmt: () => fmtLen(sizeOf('points')) });
+      row(214, 80, [['Save cage OBJ (low poly)', { on: saveCageOBJ }], ['Save smooth OBJ', { on: saveOBJ }]]);
+      W.push({ type: 'label', x: x0, y: 326, small: true, text: 'Pull a point: the ones nearby follow. Your sketch lines' });
+      W.push({ type: 'label', x: x0, y: 360, small: true, text: 'stay underneath; Back to sketch drops the cage.' });
+      W.push({ type: 'status', x: x0, y: 490, w: cw, h: 100 });
+    }
   } else {
     W.push({ type: 'label', x: x0, y: 26, text: 'Examples: tap again for a new messy take' });
     row(66, 92, [['Sheet', { on: () => loadExample('sheet') }], ['Tube', { on: () => loadExample('tube') }], ['Wormhole', { on: () => loadExample('wormhole') }], ['Donut', { on: () => loadExample('donut') }]]);
@@ -2269,8 +2360,8 @@ function drawUI() {
     const r = tabRect(i), act = ui.tab === i && !ui.collapsed;
     rrect(c, r.x, r.y, r.w, r.h, 22); c.fillStyle = act ? C.yellow : ui.hover === 'tab' + i ? '#F4666D' : C.red; c.fill();
     if (act) { c.lineWidth = 5; c.strokeStyle = C.ink; c.stroke(); }
-    icon(c, t.icon, r.x + r.w / 2, r.y + 31, 40, act ? C.ink : C.white);
-    c.fillStyle = act ? C.ink : C.white; c.font = `800 20px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t.name, r.x + r.w / 2, r.y + 68);
+    icon(c, t.icon, r.x + r.w / 2, r.y + 26, 34, act ? C.ink : C.white);
+    c.fillStyle = act ? C.ink : C.white; c.font = `800 19px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(t.name, r.x + r.w / 2, r.y + 57);
   });
   if (canSwap()) {   // VR / MR swap lives at the bottom-left of the menu
     const r = swapRect; c.font = `800 26px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle';
@@ -2358,7 +2449,7 @@ function deskAnchor(cx, cy) {
   // start on the nearest existing line under the pointer, otherwise on the plane through the model centre
   const rect = glCanvas.getBoundingClientRect(); let best = 26 * 26, found = false;
   world.updateMatrixWorld(true);
-  for (const s of state.strokes) for (let i = 0; i < s.length; i += 3) {
+  for (const s of state.strokes) if (!isCage(s)) for (let i = 0; i < s.length; i += 3) {
     tA.set(s[i], s[i + 1], s[i + 2]).applyMatrix4(world.matrixWorld); tB.copy(tA);
     const p = toScreen(tB, rect); if (p[2] > 1) continue;
     const d = (p[0] - cx) ** 2 + (p[1] - cy) ** 2; if (d < best) { best = d; tC.copy(tA); found = true; }
@@ -2405,6 +2496,7 @@ function showBrushRing(e) {
 }
 glCanvas.addEventListener('pointermove', showBrushRing); glCanvas.addEventListener('pointerleave', () => { brushRing.style.display = 'none'; });
 function endGesture(cancel) {
+  if (gest && gest.type === 'pull') { if (cancel) requestBuild(); else endPull(gest.g); gest = null; return; }
   if (!gest) return;
   if (gest.type === 'draw') { if (!cancel) finishStroke(gest.pts, 1); setLive(null); }
   if (gest.type === 'brush' && gest.tool === 'heal' && !cancel && healFinish(gest.paint)) strokesTouched();
@@ -2428,6 +2520,17 @@ glCanvas.addEventListener('pointerdown', (e) => {
       camera.getWorldDirection(tB); plane.setFromNormalAndCoplanarPoint(tB, deskAnchor(e.clientX, e.clientY));
       const p = deskPoint(e); if (p) gest = { type: 'bend', b: startBend(p, sizeOf('bend')) };
     }
+    else if (state.tool === 'points') {
+      const cs = cageStroke(); if (!cs) toast('Make a control cage first: Control tab');
+      else {
+        const c = decodeCage(cs), rect = glCanvas.getBoundingClientRect(); world.updateMatrixWorld(true); let best = 20 * 20, bi = -1;
+        for (let i = 0; i < c.P.length; i += 3) { tA.set(c.P[i], c.P[i + 1], c.P[i + 2]).applyMatrix4(world.matrixWorld); const q = toScreen(tA, rect); if (q[2] >= 1) continue; const d = (q[0] - e.clientX) ** 2 + (q[1] - e.clientY) ** 2; if (d < best) { best = d; bi = i; } }
+        if (bi >= 0) {
+          tA.set(c.P[bi], c.P[bi + 1], c.P[bi + 2]).applyMatrix4(world.matrixWorld); camera.getWorldDirection(tB); plane.setFromNormalAndCoplanarPoint(tB, tA);
+          const p0 = world.worldToLocal(tA.clone()), g = startPull(p0, sizeOf('points') / world.scale.x); if (g) gest = { type: 'pull', g };
+        }
+      }
+    }
     else if (state.tool === 'pole') {
       camera.getWorldDirection(tB); plane.setFromNormalAndCoplanarPoint(tB, deskAnchor(e.clientX, e.clientY));
       const p = deskPoint(e); if (p) togglePole(p, sizeOf('pole') / world.scale.x);
@@ -2442,6 +2545,7 @@ glCanvas.addEventListener('pointermove', (e) => {
   const p = ptrs.get(e.pointerId); if (!p || !gest) return;
   const dx = e.clientX - p.x, dy = e.clientY - p.y; p.x = e.clientX; p.y = e.clientY;
   if (gest.type === 'pan') { panBy(dx, dy); return; }
+  if (gest.type === 'pull') { const p = deskPoint(e); if (p) movePull(gest.g, p); return; }
   if (gest.type === 'orbit') { orbit.theta -= dx * 0.008; orbit.phi = clamp(orbit.phi - dy * 0.008, 0.12, 3.0); applyOrbit(); }
   else if (gest.type === 'two' && ptrs.size === 2) {
     const [a, b] = [...ptrs.values()], d = Math.hypot(a.x - b.x, a.y - b.y), cx = (a.x + b.x) / 2, cy = (a.y + b.y) / 2;
@@ -2755,7 +2859,8 @@ function xrFrame(dt, L, R) {
       if (hit && hit.uv && tA.set(0, 0, 1).transformDirection(vrPanel.matrixWorld).dot(vD) < 0) { over = true; xs.ux = hit.uv.x * UIW; xs.uy = (1 - hit.uv.y) * UIH; hitDist = hit.distance; }
     }
     const trig = xs.trig ? R.pad.trigger > 0.2 : R.pad.trigger > 0.45, down = trig && !xs.trig, up = !trig && xs.trig; xs.trig = trig;
-    const penBusy = xs.drawing || xs.erasing || !!xs.bending;
+    const penBusy = xs.drawing || xs.erasing || !!xs.bending || !!xs.pull;
+    if (xs.pull) { if (trig) movePull(xs.pull, penM); else { endPull(xs.pull); xs.pull = null; } }
     const hv = state.tool === 'crease' && !over ? creaseHover(penM, sizeOf('crease') / ws, xs.erasing ? xs.paint : null) : null; showCreaseHover(hv);
     if ((over || xs.uiCap) && !penBusy) {
       if (down && over) { xs.uiCap = true; uiPointer('down', xs.ux, xs.uy); } else uiPointer('move', xs.ux, xs.uy);
@@ -2766,6 +2871,7 @@ function xrFrame(dt, L, R) {
         if (BRUSH[state.tool]) { xs.erasing = true; xs.brushTool = state.tool; xs.eraseStart = state.strokes; xs.paint = startPaint(state.tool); }
         else if (state.tool === 'bend') xs.bending = startBend(penM, sizeOf('bend') / ws);
         else if (state.tool === 'pole') { togglePole(penM, sizeOf('pole') / ws); pulse(R, 0.6, 30); }
+        else if (state.tool === 'points') { xs.pull = startPull(penM, sizeOf('points') / ws); if (xs.pull) pulse(R, 0.4, 20); }
         else { xs.drawing = true; xs.live = [penM.x, penM.y, penM.z]; }
       }
     }
@@ -2956,7 +3062,11 @@ const Net = (() => {
   const cache = new Map(), sent = new Set(), parts = new Map();
   const sid = (st) => st.id || (st.id = Math.random().toString(36).slice(2, 9) + (st.length % 97).toString(36));
   const enqueue = (topic, data) => queue.push({ topic, data });
-  function strokeMsgs(st) { const n = st.length / 3; for (let i = 0; i < n; i += CH) enqueue('stk', Object.assign({ id: st.id, n, i, k: st.k | 0 }, packPts(st, i, Math.min(n, i + CH)))); }
+  function strokeMsgs(st) {
+    const n = st.length / 3;
+    if (isCage(st)) { for (let i = 0; i < n; i += 180) enqueue('stk', { id: st.id, n, i, k: st.k | 0, r: b64enc(new Uint8Array(Float32Array.from(st.subarray(i * 3, Math.min(n, i + 180) * 3)).buffer)) }); return; }   // the cage travels exact
+    for (let i = 0; i < n; i += CH) enqueue('stk', Object.assign({ id: st.id, n, i, k: st.k | 0 }, packPts(st, i, Math.min(n, i + CH))));
+  }
   function orderMsgs() { const ids = allStrokes().map(sid), lc = state.layers.map((l) => l.strokes.length); if (!ids.length) enqueue('ord', { sv: sync.sv, n: 0, i: 0, ids: [], lc }); for (let i = 0; i < ids.length; i += 300) enqueue('ord', { sv: sync.sv, n: ids.length, i, ids: ids.slice(i, i + 300), lc }); }
   function pushOrder() {
     ordTimer = 0; if (!room) return;
@@ -2983,11 +3093,13 @@ const Net = (() => {
   function onStroke(d) {
     if (!d || typeof d.id !== 'string' || d.id.length > 16 || !Number.isInteger(d.n) || d.n < 1 || d.n > 40000 || !Number.isInteger(d.i) || d.i < 0) return;
     if (cache.has(d.id)) return;
-    const pts = unpackPts(d); if (!pts) return;
+    let pts = null;
+    if (typeof d.r === 'string' && d.r.length < 4000) { const u = b64dec(d.r); if (u.length % 12 === 0) { pts = new Float32Array(u.buffer.slice(0, u.length)); if (!pts.every(Number.isFinite)) pts = null; } } else pts = unpackPts(d);
+    if (!pts) return;
     let e = parts.get(d.id); if (!e || e.n !== d.n) { e = { n: d.n, f: new Float32Array(d.n * 3), got: 0, seen: new Set() }; parts.set(d.id, e); }
     if (d.i * 3 + pts.length > e.f.length || e.seen.has(d.i)) return;
     e.f.set(pts, d.i * 3); e.seen.add(d.i); e.got += pts.length / 3;
-    if (e.got >= e.n) { e.f.id = d.id; e.f.k = (d.k | 0) & 15; cache.set(d.id, e.f); sent.add(d.id); parts.delete(d.id); tryApply(); }
+    if (e.got >= e.n) { e.f.id = d.id; e.f.k = (d.k | 0) & 79; cache.set(d.id, e.f); sent.add(d.id); parts.delete(d.id); tryApply(); }
     if (parts.size > 400) parts.clear();
   }
   function onOrder(d) {
@@ -3191,7 +3303,7 @@ if (navigator.xr) {
     .then(([vr, ar]) => { xrSupport.vr = !!vr; xrSupport.ar = !!ar; $('enter').hidden = !(vr || ar); });
 }
 // handle for tests and tinkering
-window.QX = { scaleHud, fitJoinToMe, THREE, getSpin: () => spin, orbit, viewAspect, state, views, board, applyShow, tolBall, softPaint, togglePole, creaseHover, hoverCore, panBy, orbitTarget, buttonLook, vrPanel, setActiveLayer, setLine, ironAt, loosenWhere, smoothAt, startPaint, paintWhere, creasePaint, healFinish, autoTol, spanIndex, strokesTouched, withoutAlong, commit, pvPanel, adoptGLB, setView: (v) => { state.view = v; $('splitLine').hidden = v !== 'split'; onResize(); }, tick: (dt) => { Net.frame(dt); spinTick(dt); }, engineMode: Engine.mode, Net, sync, getSpect: () => spect, setDebugXR: (v) => { debugXR = !!v; }, proxyL, proxyR, headMark, liveCount: () => liveLine.geometry.drawRange.count, world, ui, xs, models, hands, xrFrame, uiPointer, layoutUI, loadExample, setTol, setParam, setTool, undo, redo, zipStore, getBuilt: () => built, getStats: () => stats, camera, renderer };
+window.QX = { makeCage, dropCage, startPull, movePull, endPull, cageStroke, decodeCage, saveCageOBJ, scaleHud, fitJoinToMe, THREE, getSpin: () => spin, orbit, viewAspect, state, views, board, applyShow, tolBall, softPaint, togglePole, creaseHover, hoverCore, panBy, orbitTarget, buttonLook, vrPanel, setActiveLayer, setLine, ironAt, loosenWhere, smoothAt, startPaint, paintWhere, creasePaint, healFinish, autoTol, spanIndex, strokesTouched, withoutAlong, commit, pvPanel, adoptGLB, setView: (v) => { state.view = v; $('splitLine').hidden = v !== 'split'; onResize(); }, tick: (dt) => { Net.frame(dt); spinTick(dt); }, engineMode: Engine.mode, Net, sync, getSpect: () => spect, setDebugXR: (v) => { debugXR = !!v; }, proxyL, proxyR, headMark, liveCount: () => liveLine.geometry.drawRange.count, world, ui, xs, models, hands, xrFrame, uiPointer, layoutUI, loadExample, setTol, setParam, setTool, undo, redo, zipStore, getBuilt: () => built, getStats: () => stats, camera, renderer };
 </script>
 <script src="../updated.js"></script>
 </body>
