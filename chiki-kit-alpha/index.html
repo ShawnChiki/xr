@@ -331,7 +331,6 @@ function icon(c, name, cx, cy, s, col) {
   else if (name === 'save') { L([[0, -0.42], [0, 0.12]]); L([[-0.22, -0.1], [0, 0.12], [0.22, -0.1]]); L([[-0.4, 0.1], [-0.4, 0.38], [0.4, 0.38], [0.4, 0.1]]); }
   else if (name === 'help') { c.font = `900 ${s * 0.9}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('?', 0, s * 0.04); }
   else if (name === 'pen') { L([[-0.36, 0.36], [-0.3, 0.12], [0.22, -0.4], [0.4, -0.22], [-0.12, 0.3]], true); L([[0.1, -0.28], [0.28, -0.1]]); }
-  else if (name === 'lock' || name === 'unlock') { c.beginPath(); c.roundRect(-0.32 * s, -0.04 * s, 0.64 * s, 0.46 * s, 0.08 * s); c.fill(); c.beginPath(); if (name === 'lock') c.arc(0, -0.04 * s, 0.2 * s, Math.PI, 0); else c.arc(0.3 * s, -0.12 * s, 0.2 * s, Math.PI, -0.15); c.stroke(); }
   else if (name === 'chip') { rr(c, -0.42 * s, -0.13 * s, 0.84 * s, 0.26 * s, 0.13 * s); c.fill(); }
   c.restore();
 }
@@ -810,9 +809,26 @@ function syncMeshes() {
   for (const [id, m] of meshes) if (!live.has(id)) { world.remove(m); m.material.dispose(); meshes.delete(id); }
 }
 const hist = { u: [], r: [] };
-const snap = () => JSON.stringify({ objs: scn.objs, sk: scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf(), paint: scn.paint });
+// --- the scene as data: ONE way out (sceneData) and ONE way in (applyScene), used by undo, autosave, Bring back,
+// multiplayer and project files. A new part of the scene gets added here once, and every one of those carries it.
 const okSeams = (a) => (Array.isArray(a) ? a.filter((m) => m && okArr(m.p, 3) && (m.k === 'fold' || m.k === 'cut')).slice(0, 4000) : []);
-function restore(t) { const d = JSON.parse(t); scn.objs = d.objs; scn.sk = d.sk || scn.sk; scn.fc = d.fc || {}; scn.seams = okSeams(d.seams); scn.sky = d.sky; scn.ground = d.ground; applyPf(d.pf); scn.paint = okPaint(d.paint); changed(); }
+const HEX = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
+const okObj = (o) => o && GEO[o.k] && okArr(o.p, 3) && okArr(o.q, 4) && okS(o.s) && HEX(o.c);
+function sceneData(o = {}) {   // o.sk: a sketch to send instead (live dragging), o.imgs: include the pictures (saved files carry them; multiplayer sends them on their own)
+  const d = { objs: scn.objs, sk: o.sk || scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf(), paint: scn.paint };
+  if (o.imgs) d.imgs = scn.imgs; return d;
+}
+function applyScene(v) {   // checks everything that comes in; anything missing starts empty, a bad drawing or colour keeps what's there
+  if (!v || typeof v !== 'object') return false;
+  scn.objs = Array.isArray(v.objs) ? v.objs.filter(okObj).slice(0, 2000) : [];
+  if (validSk(v.sk)) scn.sk = v.sk; else if (!v.sk && EW) scn.sk = EW.emptySketch();
+  scn.fc = v.fc && typeof v.fc === 'object' ? Object.fromEntries(Object.entries(v.fc).filter(([k, c]) => typeof k === 'string' && HEX(c))) : {};
+  scn.seams = okSeams(v.seams); if (HEX(v.sky)) scn.sky = v.sky; if (HEX(v.ground)) scn.ground = v.ground;
+  applyPf(v.pf); scn.paint = okPaint(v.paint); if (v.imgs && typeof v.imgs === 'object') Object.assign(scn.imgs, okImgs(v.imgs));
+  return true;
+}
+const snap = () => JSON.stringify(sceneData());
+function restore(t) { applyScene(JSON.parse(t)); changed(); }
 function beginEdit() { hist.u.push(snap()); if (hist.u.length > 100) hist.u.shift(); hist.r.length = 0; }
 function skTidy() {   // in Planes: dissolve corners that just sit in the middle of a straight line
   if (!EW || !scn.sk || !SKX) return; let n = 0;
@@ -875,7 +891,7 @@ function newell(P) { const n = [0, 0, 0]; for (let i = 0; i < P.length; i++) { c
 })();
 const skOpts = (x) => Object.assign({ square: S.square, squareDeg: 10, floor: true, floorR: 0.03, flat: 1, minTol: 0.012, rel: 0.18, iters: 60 }, x);
 function skRebuild() {
-  if (EW && scn.sk) try { if (!scn.sk.v.length) { SKF = null; SKX = {}; } else { const o = EW.build(scn.sk, skOpts({ warm: SKX, drag: lkPins() })); SKF = o.F; SKX = o.X; } } catch (e) { console.warn('sketch', e); }
+  if (EW && scn.sk) try { if (!scn.sk.v.length) { SKF = null; SKX = {}; } else { const o = EW.build(scn.sk, skOpts({ warm: SKX })); SKF = o.F; SKX = o.X; } } catch (e) { console.warn('sketch', e); }
   asm.dirty = true; skDraw();
 }
 const skFaces = () => (SKF ? SKF.faces.filter((f) => f.ids.length >= 3 && f.ids.every((id) => SKX[id])) : []);
@@ -918,7 +934,6 @@ function faceGeom(loop) {   // one flat face as triangles (cut at the ground whe
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(P.flat()), 3)); g.setIndex(tris.flat()); g.computeVertexNormals(); return g;
 }
 function skDraw() {
-  if (typeof lkDraw === 'function') try { lkDraw(); } catch (e) { /* not ready yet */ }
   for (const c of [...skGroup.children]) { skGroup.remove(c); if (c.userData.own) { c.geometry.dispose(); c.material.dispose(); } }
   if (!scn.sk) return;
   const ws = world.scale.x || 1, r = 0.0035 / ws, selV = sel && sel.kind === 'body' ? new Set(sel.verts) : null, asmOn = false;
@@ -1498,7 +1513,7 @@ function hookCanvas(w) {
 // its own colour and icon, like ChikiMovieMagic; simple stand-in shapes until (or if) the model loads.
 // The rule: the TRIGGER acts on things, the GRIP acts on the world (one grip moves + turns it, both grips scale + turn it).
 // =====================================================================================================
-const TOOLINFO = { place: { col: C.yellow, ink: C.ink, icon: 'place' }, move: { col: C.green, ink: '#fff', icon: 'move' }, paint: { col: C.pink, ink: '#fff', icon: 'paint' }, erase: { col: C.red, ink: '#fff', icon: 'x' }, seam: { col: C.blue, ink: '#fff', icon: 'scissors' } };
+const TOOLINFO = { place: { col: C.yellow, ink: C.ink, icon: 'place' }, move: { col: C.green, ink: '#fff', icon: 'move' }, erase: { col: C.red, ink: '#fff', icon: 'x' }, seam: { col: C.blue, ink: '#fff', icon: 'scissors' } };
 const TOOLS = ['place', 'move', 'erase', 'seam'], SHAPES = ['box', 'ball', 'cyl', 'cone'];
 function capTexture(name, bg, fg) {
   const cv = document.createElement('canvas'); cv.width = cv.height = 96; const c = cv.getContext('2d');
@@ -1611,7 +1626,7 @@ function buttonLook(hand, st) {
   if (st.del) return { trigger: [info.col, info.icon, info.ink], lower: [C.red, 'x', '#fff'], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // holding a piece: A deletes it
   if (st.paint) { const [pt, pc] = st.paint.split(' '); const lt = parseInt(pc.slice(1, 3), 16) * 0.3 + parseInt(pc.slice(3, 5), 16) * 0.59 + parseInt(pc.slice(5, 7), 16) * 0.11 > 150; return { trigger: [pc, pt === 'image' ? 'sheet' : pt === 'fill' ? 'drop' : 'paint', lt ? C.ink : '#fff'], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [pc] }; }   // Paint: the trigger paints in your colour
   if (st.placing) return { trigger: [C.yellow, 'phone', C.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: [C.green, 'check', '#fff'], grip: [C.blue2], stick: [info.col] };
-  return { trigger: [info.col, info.icon, info.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: st.lk ? [C.yellow, st.lk, C.ink] : ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // B: the padlock (Planes) or the next shape; right stick: the tool's colour (it sets the tool size)
+  return { trigger: [info.col, info.icon, info.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // right stick: the tool's colour (it sets the tool size)
 }
 const WHITE3 = new THREE.Color(0xffffff);
 function partMeshes(model, key) { const U = model.userData, p = U.parts, m = { trigger: p.trigger, grip: p.grip, stick: p.stick, lower: p.lower.m, upper: p.upper.m }[key]; return (U.gbtn[key] || []).concat(m ? [m] : []); }
@@ -1626,10 +1641,10 @@ function pressButtons(model, bits) {
   [['trigger', 1], ['grip', 2], ['lower', 4], ['upper', 8], ['stick', 16]].forEach(([k, b]) => { for (const m of partMeshes(model, k)) if (m.material && m.material.color && m.userData.base) { m.material.color.copy(m.userData.base); if (bits & b) m.material.color.lerp(WHITE3, 0.55); } });
 }
 const holdingSk = () => ['right', 'left'].some((h) => xs.use[h] && xs.use[h].type === 'skgrab') || !!xs.trigSk;
-const myLook = () => ({ tool: S.tool, last: xs.lastTool, shape: S.shape, placing: !!xs.place, ask: !!askIn, del: holdingSk(), paint: paintMode() ? S.ptool + ' ' + S.color : '', lk: planes() ? (xs.lkHover ? 'unlock' : 'lock') : '' });
+const myLook = () => ({ tool: S.tool, last: xs.lastTool, shape: S.shape, placing: !!xs.place, ask: !!askIn, del: holdingSk(), paint: paintMode() ? S.ptool + ' ' + S.color : '' });
 function refreshButtons() {
   paintButtons(models.left, myLook()); paintButtons(models.right, myLook());
-  tip.material.color.set(S.tool === 'place' || S.tool === 'paint' ? S.color : TOOLINFO[S.tool].col);
+  tip.material.color.set(S.tool === 'place' ? S.color : TOOLINFO[S.tool].col);
 }
 if (GLTFLoader) {
   const base = 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0/dist/profiles/meta-quest-touch-plus/', ld = new GLTFLoader();
@@ -1790,7 +1805,7 @@ function xrFrame(dt, L, R) {
         else if (under && pl && EW) { xs.trigSk = skGrabStart(R, under); if (xs.trigSk) { buzz(0.5, 30); refreshButtons(); } }   // Ply Grammar: trigger near a corner or a line drags just that
         else if (under) { setSel({ kind: 'body', verts: bodyOf(under.vert) }); const base = selBase(); if (base) { beginEdit(); xs.held = { M0: R.obj.matrixWorld.clone().invert(), base }; buzz(0.5, 30); } }
         else setSel(null);
-      } else if (S.tool === 'paint' || S.tool === 'erase') { beginEdit(); xs.brush = true; xs.brushDid = false; }
+      } else if (S.tool === 'erase') { beginEdit(); xs.brush = true; xs.brushDid = false; }
     }
     if (xs.gdrag) { applySel(toLocalM(gumVRDelta(xs.gdrag, tipW)), xs.gdrag.base, !trig); if (!trig) xs.gdrag = null; else liveSync(); }
     if (xs.push) { const t = tipL.clone().sub(xs.push.tip0).dot(xs.push.n); xs.push.face ? facePushApply(xs.push, t, !trig) : pushApply(xs.push, t, !trig); if (!trig) xs.push = null; }
@@ -1809,7 +1824,6 @@ function xrFrame(dt, L, R) {
         if (pl) {
           if (S.tool === 'erase' && under.edge != null) { EW.removeEdges(scn.sk, [under.edge]); xs.brushDid = true; changed(); buzz(0.4, 15); }
           else if (S.tool === 'erase' && under.face) { skEraseFace(under.loop, true); xs.brushDid = true; buzz(0.4, 15); }
-          else if (S.tool === 'paint' && under.face && scn.fc[under.face] !== S.color) { scn.fc[under.face] = S.color; xs.brushDid = true; changed(false, true); buzz(0.25, 12); }
         } else if (S.tool === 'erase') { scn.objs = scn.objs.filter((o) => o !== under); xs.brushDid = true; changed(); buzz(0.4, 15); }
         else if (under.c !== S.color) { under.c = S.color; xs.brushDid = true; changed(); buzz(0.25, 12); }
       }
@@ -1822,15 +1836,14 @@ function xrFrame(dt, L, R) {
   else {
     if (aDown && holdingSk()) { skDeleteHeld(); refreshButtons(); }                                                     // holding a corner, line or face: A deletes it
     else if (aDown && !xs.held) { const t = S.tool; set('tool', xs.lastTool); xs.lastTool = t; refreshButtons(); }             // A: swap with the last tool
-    if (bDown && planes()) { lkToggle(skNear(tipL, Math.max(handSize() / 2, 0.035) / (world.scale.x || 1))); buzz(0.5, 30); }     // B: lock / unlock what the tip is on
-    else if (bDown) set('shape', SHAPES[(SHAPES.indexOf(S.shape) + 1) % SHAPES.length]);                                // B (Solids): next shape
+    if (bDown) set('shape', SHAPES[(SHAPES.indexOf(S.shape) + 1) % SHAPES.length]);                                     // B: next shape
   }
   xs.pa = R.pad.a; xs.pb = R.pad.b;
   if (!overUI && !carrying('right') && Math.abs(R.pad.sy) > 0.4) { const v = clamp(S.size * Math.exp(-R.pad.sy * dt * 1.4), SET.size.min, SET.size.max); S.size = v; touched.add('size'); if (Math.round(v) !== Math.round(xs.lastSize)) { xs.lastSize = v; dirtyAll(); } }   // right stick: size
   if (!overUI && Math.abs(R.pad.sy) <= 0.4 && S.size !== Math.round(S.size)) set('size', Math.round(S.size));
   if (seamOn()) seamHover(overUI ? null : seamNear(tipL.toArray(), Math.max(rad, 0.015 / ws)) || (paperHit && paperHit.seg));
   const holding = ['right', 'left'].some((h) => xs.use[h] && (xs.use[h].type === 'skgrab' || xs.use[h].type === 'obj')) || xs.trigSk || xs.push;
-  if (pl && !holding) { const hv = overUI || xs.held ? null : skNear(tipL, Math.max(handSize() / 2, 0.035) / ws); skHilite(hv); const lh = !!hv && lkHas(lkIdsOf(hv)); if (lh !== !!xs.lkHover) { xs.lkHover = lh; refreshButtons(); } }
+  if (pl && !holding) skHilite(overUI || xs.held ? null : skNear(tipL, Math.max(handSize() / 2, 0.035) / ws));
   else if (!pl) skHi.visible = skHiE.visible = skHiF.visible = false;
   objHilite(!pl && !overUI && !xs.held && !seamOn() ? (holding ? scn.objs.find((o) => ['right', 'left'].some((h) => xs.use[h] && xs.use[h].type === 'obj' && sel && sel.kind === 'obj' && sel.id === o.id)) : objAt(tipL, Math.max(handSize() / 2, 0.03) / ws)) : null);
   tip.visible = !laser.visible && !xs.stroke; tip.position.copy(tipW); tip.scale.setScalar(handSize());
@@ -1907,41 +1920,12 @@ function skHilite(h) {   // what the grip would take: a yellow corner, line or f
   if (h.vert != null && h.edge == null && !h.face) { const q = SKX[h.vert]; if (q) { skHi.position.set(...q); skHi.scale.setScalar(0.011 / ws); skHi.visible = true; } }
   else if (h.edge != null) { const e = scn.sk.e.find((x) => x.id === h.edge); if (e && SKX[e.a] && SKX[e.b]) { const m = rodMesh(SKX[e.a], SKX[e.b], 0.006 / ws, skHi.material); skHiE.position.copy(m.position); skHiE.quaternion.copy(m.quaternion); skHiE.scale.copy(m.scale); skHiE.visible = true; } }
 }
-// ---- locks (the same as Ply Grammar): B points at a face, a line or a corner and locks it; B again unlocks. A locked corner
-// stays where it is; a locked line keeps both its ends; a locked face keeps all its corners (so it stays on its plane).
-// They are pinned where they were (scn.sk.lk), held by the solver, can't be picked up, and wear a yellow padlock.
-function lkIdsOf(h) { if (!h || !scn.sk) return []; if (h.face) { const f = SKF && SKF.faces.find((x) => x.key === h.face); return f ? (f.all || f.ids).slice() : []; }
-  if (h.edge != null) { const e = scn.sk.e.find((x) => x.id === h.edge); return e ? [e.a, e.b] : []; } return h.vert != null ? [h.vert] : []; }
-function lkLocked() { const s = new Set(), L = scn.sk && scn.sk.lk; if (!L) return s; for (const id of L.v || []) s.add(id);
-  for (const id of L.e || []) { const e = scn.sk.e.find((x) => x.id === id); if (e) { s.add(e.a); s.add(e.b); } }
-  if (SKF) for (const k of L.f || []) { const f = SKF.faces.find((x) => x.key === k); if (f) (f.all || f.ids).forEach((id) => s.add(id)); } return s; }
-const lkHas = (ids) => { const s = lkLocked(); return ids.some((id) => s.has(id)); };
-function lkPins() { const out = {}; if (!scn.sk || !scn.sk.lk) return out; const s = lkLocked(); for (const v of scn.sk.v) if (s.has(v.id) && v.pin) out[v.id] = v.pin.slice(); return out; }
-function lkToggle(h) { if (!h || !scn.sk) { toast('Point at a face, a line or a corner, then press B to lock it'); return; }
-  const L = scn.sk.lk || (scn.sk.lk = { v: [], e: [], f: [] }), kind = h.face ? 'f' : h.edge != null ? 'e' : 'v', id = h.face ? h.face : h.edge != null ? h.edge : h.vert, arr = L[kind] || (L[kind] = []), i = arr.indexOf(id), ids = lkIdsOf(h);
-  beginEdit();
-  if (i >= 0) arr.splice(i, 1);
-  else if (lkHas(ids)) { for (const k of ['v', 'e', 'f']) L[k] = (L[k] || []).filter((x) => !lkIdsOf(k === 'f' ? { face: x } : k === 'e' ? { edge: x } : { vert: x }).some((q) => ids.includes(q))); }
-  else { arr.push(id); for (const v of scn.sk.v) if (ids.includes(v.id) && SKX[v.id]) v.pin = SKX[v.id].map(r4); }
-  const on = arr.includes(id); changed(); toast(!on ? 'Unlocked' : kind === 'f' ? 'Face locked: it stays on its plane' : kind === 'e' ? 'Line locked: it stays where it is' : 'Corner locked: it stays where it is'); refreshButtons(); }
-let lkTexC = null;
-function lkTex() { if (lkTexC) return lkTexC; const cv = document.createElement('canvas'); cv.width = cv.height = 96; const c = cv.getContext('2d');
-  c.fillStyle = C.ink; rr(c, 4, 4, 88, 88, 22); c.fill(); c.fillStyle = C.yellow; rr(c, 10, 10, 76, 76, 17); c.fill(); icon(c, 'lock', 48, 52, 58, C.ink);
-  lkTexC = new THREE.CanvasTexture(cv); lkTexC.colorSpace = THREE.SRGBColorSpace; return lkTexC; }
-const lkG = new THREE.Group(); world.add(lkG);
-function lkDraw() { const L = scn.sk && scn.sk.lk, spots = [];
-  if (L) { for (const id of L.v || []) if (SKX[id]) spots.push(SKX[id]);
-    for (const id of L.e || []) { const e = scn.sk.e.find((x) => x.id === id); if (e && SKX[e.a] && SKX[e.b]) spots.push(SKX[e.a].map((x, i) => (x + SKX[e.b][i]) / 2)); }
-    if (SKF) for (const k of L.f || []) { const f = SKF.faces.find((x) => x.key === k); if (f && f.ids.every((id) => SKX[id])) spots.push([0, 1, 2].map((i) => f.ids.reduce((a, id) => a + SKX[id][i], 0) / f.ids.length)); } }
-  while (lkG.children.length < spots.length) { const sp = new THREE.Sprite(new THREE.SpriteMaterial({ map: lkTex(), depthTest: false, transparent: true })); sp.renderOrder = 33; lkG.add(sp); }
-  const sz = 0.03 / (world.scale.x || 1); lkG.children.forEach((sp, i) => { sp.visible = i < spots.length; if (i < spots.length) { sp.position.set(...spots[i]); sp.scale.set(sz, sz, 1); } }); }
 function skFrame(H) { if (H && H.p) return H; return { p: TIP_LOCAL.clone().applyMatrix4(H.obj.matrixWorld), q: H.obj.getWorldQuaternion(new THREE.Quaternion()) }; }
 function skGrabStart(H, h) {
   let kind, ids, key = null, island = false;
   if (h.face) { const f = SKF && SKF.faces.find((x) => x.key === h.face); if (!f) return null; kind = 'face'; key = f.key; ids = (f.all || f.ids).slice(); island = SKF.faces.some((g) => (g.holes || []).some((Hh) => EW.faceKey(Hh) === f.key)); }
   else if (h.edge != null) { const e = scn.sk.e.find((x) => x.id === h.edge); if (!e) return null; kind = 'edge'; ids = [e.a, e.b]; }
   else { kind = 'vert'; ids = [h.vert]; }
-  if (lkHas(ids)) { toast('That is locked. Point at it and press B to unlock it'); return null; }
   beginEdit();
   const d = { type: 'skgrab', kind, ids, key, island, F: SKF, f0: skFrame(H), P0: {}, before: JSON.stringify(scn.sk), X0: JSON.stringify(SKX) };
   for (const id of ids) d.P0[id] = world.localToWorld(new THREE.Vector3(...SKX[id]));
@@ -1956,7 +1940,7 @@ function skGrabMove(H, d) {
   if (d.island && !d.extruded) { const push = T.dot(d.n0); if (Math.abs(push) < 0.015) return; skExtrude(H, d, Math.sign(push), Math.abs(push)); T = fr.p.clone().sub(d.f0.p); }
   const Rq = fr.q.clone().multiply(d.f0.q.clone().invert()), targets = {};
   for (const id of d.ids) { let w; if (d.kind === 'face') w = d.P0[id].clone().sub(d.c0).applyQuaternion(Rq).add(d.c0).addScaledVector(d.n0, T.dot(d.n0)); else w = d.P0[id].clone().add(T); targets[id] = world.worldToLocal(w).toArray(); }
-  try { d.targets = d.kind === 'face' ? EW.snapHeld(scn.sk, d.F, d.key, targets, SKX) : targets; SKX = EW.solve(scn.sk, d.F, skOpts({ drag: Object.assign(lkPins(), d.targets), warm: SKX, iters: 30 })); } catch (e) { return; }
+  try { d.targets = d.kind === 'face' ? EW.snapHeld(scn.sk, d.F, d.key, targets, SKX) : targets; SKX = EW.solve(scn.sk, d.F, skOpts({ drag: d.targets, warm: SKX, iters: 30 })); } catch (e) { return; }
   const ws = world.scale.x || 1, r = 0.03 / ws, held = new Set(d.ids); d.drops = [];   // where held corners would join if you let go now
   for (const id of d.ids) { const p = SKX[id]; if (!p) continue; const adj = new Set(scn.sk.e.filter((e) => e.a === id || e.b === id).map((e) => (e.a === id ? e.b : e.a))); let best = null, bd = r;
     for (const v of scn.sk.v) { if (held.has(v.id) || adj.has(v.id) || !SKX[v.id]) continue; const dd = v3.len(v3.sub(p, SKX[v.id])); if (dd < bd) { bd = dd; best = { from: id, to: v.id }; } } if (best) d.drops.push(best); }
@@ -2160,12 +2144,12 @@ glCanvas.addEventListener('pointerdown', (e) => {
   if (planes()) {   // the sketch: tap to draw / select / paint / erase; drag orbits (paint and erase brush across faces); a drag that starts on a face moves its body
     gest.sk = true;
     if ((S.tool === 'place' || S.tool === 'move') && !draw.a) { const h = skScreenPick(e, rec); if (h && (h.vert != null || h.edge != null || h.face)) gest.skGrab = h; }   // Draw and Select: drag a corner, a line or a face to move just that (a click selects; the gumball moves the whole shape)
-    if ((S.tool === 'paint' || S.tool === 'erase') && skScreenPick(e, rec)) { beginEdit(); gest.mode = 'brush'; gest.did = false; skBrush(e, rec); }
+    if (S.tool === 'erase' && skScreenPick(e, rec)) { beginEdit(); gest.mode = 'brush'; gest.did = false; skBrush(e, rec); }
     return;
   }
   const p = pickAt(e, rec); if (!p) { gest.mode = canOrbit ? 'orbit' : 'none'; return; }
   if (S.tool === 'move' && p.obj) { setSel({ kind: 'obj', id: p.obj.id }); gest.pushObj = p; }   // Select: a drag pushes / pulls the face
-  else if ((S.tool === 'paint' || S.tool === 'erase') && p.obj) { beginEdit(); gest.mode = 'brush'; gest.did = false; brushAt(p); }
+  else if (S.tool === 'erase' && p.obj) { beginEdit(); gest.mode = 'brush'; gest.did = false; brushAt(p); }
   else { gest.pick = p; if (p.obj) gest.grabObj = p; }   // a drag that starts on a shape moves it
 });
 // the eyedropper: the next tap (or trigger) on the model takes its colour
@@ -2227,7 +2211,6 @@ function startBodyDrag(h, e) {   // drag a sketched body the same way
 }
 function skBrush(e, rec) {
   const h = skScreenPick(e, rec); if (!h) return;
-  if (S.tool === 'paint') { if (h.face && scn.fc[h.face] !== S.color) { scn.fc[h.face] = S.color; gest.did = true; changed(false, true); } return; }
   if (h.edge != null) { EW.removeEdges(scn.sk, [h.edge]); gest.did = true; changed(); }
   else if (h.face) { skEraseFace(h.loop, true); gest.did = true; }
 }
@@ -2346,7 +2329,7 @@ const Net = (() => {
     if (r.onPeers) try { r.onPeers((list) => { peers = list || []; }); } catch (e) { /* older room */ }
     r.on('sc', (m) => { if (!m || m.sameTab) return; const d = m.data; if (!d || typeof d.s !== 'string' || !(d.n > 0) || d.n > 400) return;
       let c = chunks.get(d.ov); if (!c) { c = { parts: [], got: 0 }; chunks.set(d.ov, c); } if (c.parts[d.i] === undefined) { c.parts[d.i] = d.s; c.got++; }
-      if (c.got === d.n) { chunks.delete(d.ov); if (d.ov > scn.ov) try { const v = JSON.parse(c.parts.join('')); if (Array.isArray(v.objs)) { scn.objs = v.objs.filter((o) => o && GEO[o.k] && okArr(o.p, 3) && okArr(o.q, 4) && okS(o.s) && /^#[0-9a-f]{6}$/i.test(o.c)).slice(0, 2000); if (validSk(v.sk)) scn.sk = v.sk; scn.seams = okSeams(v.seams); applyPf(v.pf); remoteLive = v.live ? performance.now() + 600 : 0; if (v.fc && typeof v.fc === 'object') scn.fc = Object.fromEntries(Object.entries(v.fc).filter(([k, c]) => typeof k === 'string' && /^#[0-9a-f]{6}$/i.test(c))); scn.sky = /^#[0-9a-f]{6}$/i.test(v.sky) ? v.sky : scn.sky; scn.ground = /^#[0-9a-f]{6}$/i.test(v.ground) ? v.ground : scn.ground; if (v.paint) scn.paint = okPaint(v.paint); scn.ov = d.ov; changed(true); } } catch (e) { /* bad data */ } } });
+      if (c.got === d.n) { chunks.delete(d.ov); if (d.ov > scn.ov) try { const v = JSON.parse(c.parts.join('')); if (Array.isArray(v.objs) && applyScene(v)) { remoteLive = v.live ? performance.now() + 600 : 0; scn.ov = d.ov; changed(true); } } catch (e) { /* bad data */ } } });
     r.on('im', (m) => { if (!m || m.sameTab) return; const d = m.data; if (!d || typeof d.id !== 'string' || typeof d.s !== 'string' || !(d.n > 0) || d.n > 120 || scn.imgs[d.id]) return;   // pictures (Paint) travel on their own, once
       let c = imChunks.get(d.id); if (!c) { c = { parts: [], got: 0 }; imChunks.set(d.id, c); } if (c.parts[d.i] === undefined) { c.parts[d.i] = d.s; c.got++; }
       if (c.got === d.n) { imChunks.delete(d.id); const ok = okImgs({ [d.id]: c.parts.join('') }); if (ok[d.id]) { scn.imgs[d.id] = ok[d.id]; paintRedraw(); } } });
@@ -2358,7 +2341,7 @@ const Net = (() => {
   function sendImgs() { if (!room) return; for (const [id, src] of Object.entries(scn.imgs)) { const n = Math.ceil(src.length / 8000); for (let i = 0; i < n; i++) try { room.emit('im', { id, i, n, s: src.slice(i * 8000, (i + 1) * 8000) }).catch(() => {}); } catch (e) { /* dropped */ } } }
   function sendScene() {
     if (!room) return; const live = liveEditing(), sk = live && scn.sk ? Object.assign({}, scn.sk, { v: scn.sk.v.map((v) => (SKX[v.id] ? Object.assign({}, v, { ends: [SKX[v.id].map(r4)], pin: v.pin ? SKX[v.id].map(r4) : v.pin }) : v)) }) : scn.sk;
-    const s = JSON.stringify({ objs: scn.objs, sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf(), live, paint: scn.paint }), n = Math.max(1, Math.ceil(s.length / 8000));
+    const s = JSON.stringify(Object.assign(sceneData({ sk }), { live })), n = Math.max(1, Math.ceil(s.length / 8000));
     for (let i = 0; i < n; i++) try { room.emit('sc', { ov: scn.ov, i, n, s: s.slice(i * 8000, (i + 1) * 8000) }).catch(() => {}); } catch (e) { /* dropped */ }
   }
   function myPresence() {
@@ -3823,8 +3806,7 @@ const sceneEmpty = () => !scn.objs.length && !(scn.sk && scn.sk.e && scn.sk.e.le
 function bringBack() {
   const d = lastDesign && lastDesign.scn; if (!d) return;
   beginEdit(); setSel(null);
-  if (validSk(d.sk)) scn.sk = d.sk; if (d.fc) scn.fc = d.fc; scn.seams = okSeams(d.seams); applyPf(d.pf); scn.objs = Array.isArray(d.objs) ? d.objs : []; scn.sky = d.sky || scn.sky; scn.ground = d.ground || scn.ground; scn.paint = okPaint(d.paint); if (d.imgs && typeof d.imgs === 'object') scn.imgs = okImgs(d.imgs);
-  applyLook(); changed(); toast('Your last design is back');
+  applyScene(d); changed(); toast('Your last design is back');
 }
 // --- the yellow camera on the rail. Screens: every 3D, Build and Sheets area, laid out as on screen (menus left out).
 // Headset: what you are looking at (your view, without the menu), rendered once more off screen at the end of a frame.
@@ -3907,13 +3889,13 @@ async function exportAsmVideo() {
   saveFile(`${APP.short}-assembly.${ext}`, new Blob(parts, { type: rec2.mimeType || type }), rec2.mimeType || type);
 }
 async function exportPicture() { const b = await pictureBlob(); if (b) saveFile(`${APP.short}-picture.png`, b, 'image/png'); }
-const projectJSON = () => JSON.stringify({ app: APP.name, version: APP.version, saved: new Date().toISOString(), scene: JSON.parse(snap()) }, null, 1);
+const projectJSON = () => JSON.stringify({ app: APP.name, version: APP.version, saved: new Date().toISOString(), scene: sceneData({ imgs: true }) }, null, 1);
 const projectFile = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json', hidden: true }); document.body.appendChild(projectFile);
 projectFile.addEventListener('change', async () => {
   const f = projectFile.files && projectFile.files[0]; projectFile.value = ''; if (!f) return;
   try { const d = JSON.parse(await f.text()), sc = d.scene || d; if (!Array.isArray(sc.objs)) throw new Error('not a project file');
     if (sc.sk && !validSk(sc.sk)) throw new Error('its drawing is damaged');
-    beginEdit(); restore(JSON.stringify({ objs: sc.objs, sk: sc.sk || (EW ? EW.emptySketch() : scn.sk), fc: sc.fc || {}, seams: sc.seams || [], sky: sc.sky || scn.sky, ground: sc.ground || scn.ground })); toast('Opened ' + f.name);
+    beginEdit(); applyScene(sc); changed(); toast('Opened ' + f.name);
   } catch (e) { toast('Could not open that: ' + (e.message || e)); }
 });
 // straight lines (pairs of point numbers) added to a drawing as lines and corners; returns the new corners
@@ -4132,7 +4114,7 @@ const KEY_ACTIONS = [
   ['undo', 'Undo', 'ctrl+z'], ['redo', 'Redo', 'ctrl+y'], ['draw', 'Draw / place tool', '1'], ['select', 'Select tool', '2'], ['erase', 'Erase tool', '3'],
   ['move', 'Gumball: move', 'w'], ['rotate', 'Gumball: turn', 'e'], ['scale', 'Gumball: size', 'r'], ['axes', 'Gumball: world / local', 'l'],
   ['lockUp', 'Drawing: lock upright', 'arrowup'], ['lockX', 'Drawing: lock left-right', 'arrowright'], ['lockZ', 'Drawing: lock front-back', 'arrowleft'],
-  ['lock', 'Lock / unlock the face, line or corner under the pointer', 'b'], ['cancel', 'Stop drawing / deselect', 'escape'], ['delete', 'Delete selection', 'delete'], ['fill', '3D view fills the screen', 'm'], ['method', 'Planes / Solids (experimental)', 'tab'],
+  ['cancel', 'Stop drawing / deselect', 'escape'], ['delete', 'Delete selection', 'delete'], ['fill', '3D view fills the screen', 'm'], ['method', 'Planes / Solids (experimental)', 'tab'],
 ];
 const KEYS = Object.fromEntries(KEY_ACTIONS.map(([id, , k]) => [id, k]));
 let keyListen = null;   // the action waiting for its new key
@@ -4144,7 +4126,6 @@ function runKey(id) {
   else if (id === 'move' || id === 'rotate' || id === 'scale') { set('gumMode', { move: 'translate', rotate: 'rotate', scale: 'scale' }[id]); if (S.tool !== 'move') set('tool', 'move'); }
   else if (id === 'axes') { set('gumSpace', S.gumSpace === 'world' ? 'local' : 'world'); toast('Gumball: ' + S.gumSpace + ' axes'); }
   else if (id === 'lockUp' || id === 'lockX' || id === 'lockZ') { const a = { lockUp: 'y', lockX: 'x', lockZ: 'z' }[id]; draw.axis = draw.axis === a ? null : a; toast(draw.axis ? 'Locked ' + { y: 'upright', x: 'left-right', z: 'front-back' }[a] : 'Unlocked'); }
-  else if (id === 'lock') { const h = lastHover && planes() ? skScreenPick(lastHover.e, lastHover.rec) : null; if (h) lkToggle(h); else toast('Point at a face, a line or a corner, then press B to lock it'); }
   else if (id === 'cancel') { if (draw.a) skCancel(); else setSel(null); }
   else if (id === 'delete') { if (gest && gest.mode === 'skgrab') { xs.trigSk = gest.d; gest = null; skDeleteHeld(); } else if (!skDeleteHeld()) deleteSel(); }
   else if (id === 'fill') { const v = [...recs.values()].find((r) => r.type === 'view3d'); maxArea = maxArea ? null : v ? v.id : null; applyLayout(); }
@@ -4458,11 +4439,12 @@ const ABOUT = [
 // =====================================================================================================
 let saveT = 0;
 function scheduleSave() { clearTimeout(saveT); saveT = setTimeout(save, 500); }
-function save() { try { localStorage.setItem(APP.key, JSON.stringify({ S, touched: [...touched], recent, scn: { objs: scn.objs, sk: scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, ov: scn.ov, paint: scn.paint, imgs: scn.imgs }, keys: KEYS })); } catch (e) { /* private mode */ } }
+function save() { try { localStorage.setItem(APP.key, JSON.stringify({ S, touched: [...touched], recent, scn: Object.assign(sceneData({ imgs: true }), { ov: scn.ov }), keys: KEYS })); } catch (e) { /* private mode */ } }
 function load() {
   try {
     const d = JSON.parse(localStorage.getItem(APP.key) || 'null'); if (!d) return false;
     for (const k of Object.keys(S)) if (d.S && d.S[k] !== undefined && typeof d.S[k] === typeof S[k]) S[k] = d.S[k];
+    if (!TOOLS.includes(S.tool)) S.tool = 'place';   // a tool from an older version
     (d.touched || []).forEach((t) => touched.add(t)); recent = Array.isArray(d.recent) ? d.recent.slice(0, 8) : [];
     if (d.keys && typeof d.keys === 'object') Object.assign(KEYS, d.keys);
     if (d.scn && Array.isArray(d.scn.objs) && (d.scn.objs.length || (d.scn.sk && d.scn.sk.e && d.scn.sk.e.length))) { try { localStorage.setItem(APP.key + '.last', JSON.stringify({ at: Date.now(), scn: d.scn })); } catch (e) { /* full */ } }   // every start is a clean slate; the last design waits under Design › Bring back
@@ -4513,7 +4495,7 @@ renderer.setAnimationLoop((t) => {
   renderPhonePreview(); if (shotXR && renderer.xr.isPresenting) shotFrameXR(); renderAll();
 });
 // handle for tests and tinkering
-window.KIT = { screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
+window.KIT = { beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
 </script>
 <script src="../suggest.js"></script>
 <script src="../updated.js"></script>
