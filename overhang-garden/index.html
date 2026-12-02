@@ -150,7 +150,7 @@
 <div id="mtoast"></div>
 <div id="flash" style="position:fixed;inset:0;background:#fff;opacity:0;pointer-events:none;z-index:20"></div>
 <input id="impFile" type="file" accept=".stl,.obj,.glb,.gltf,.ply,.3mf" style="display:none">
-<div id="hud">Left-drag sculpt · Right-drag orbit · Shift+right-drag pan · Wheel zoom<br>A add · C carve · S smooth · F flatten · B bridge · P paint · L climbers · 1–5 shapes · + − or ↑ ↓ size (wheel while drawing) · ← → spin · Z undo · Y redo</div>
+<div id="hud">Left-drag sculpt · Right-drag orbit · Shift+right-drag pan · Wheel zoom<br>A add · C carve · S smooth · F flatten · B bridge · P paint · L climbers · 1–5 shapes · + − size (wheel while drawing) · arrows turn and tip the bed, Home stands it up · Z undo · Y redo</div>
 
 <script type="module">
 import * as THREE from 'three';
@@ -2307,9 +2307,33 @@ const SPIN = { rpm: 0 }, SPINS = [0, 3, 6, 12], _spinQ = new THREE.Quaternion(),
 function spinNext() { const i = SPINS.indexOf(Math.abs(SPIN.rpm)); SPIN.rpm = SPINS[(i + 1) % SPINS.length]; spinToast(); }
 function spinStep(d) { SPIN.rpm = clamp(SPIN.rpm + d, -24, 24); spinToast(); }
 function spinToast() { UIS.dirty = true; toast(SPIN.rpm ? `Turntable ${Math.abs(SPIN.rpm)} rpm${SPIN.rpm < 0 ? ', backwards' : ''}. Hold the brush still and draw` : 'Turntable stopped'); }
+// hold the arrow keys to turn the bed (left / right) or tip it over its own top (up / down), around the middle of the model
+const ROLL = { keys: new Set(), tipped: false }, _rollP = new THREE.Vector3(), _rollA = new THREE.Vector3();
+function turnAbout(axisW, ang) {
+  dimsLabel(); modelRoot.updateMatrixWorld(); const pw = modelRoot.localToWorld(_rollP.copy(centerCache));
+  _spinQ.setFromAxisAngle(axisW, ang); modelRoot.position.sub(pw).applyQuaternion(_spinQ).add(pw); modelRoot.quaternion.premultiply(_spinQ); modelRoot.updateMatrixWorld();
+}
+function levelBed() {   // stand the bed back up, keeping the way it faces
+  const fx = new THREE.Vector3(1, 0, 0).applyQuaternion(modelRoot.quaternion); fx.y = 0;
+  const target = new THREE.Quaternion().setFromAxisAngle(_spinUp, fx.lengthSq() > 1e-6 ? Math.atan2(-fx.z, fx.x) : 0);
+  const d = target.multiply(modelRoot.quaternion.clone().invert()), ax = new THREE.Vector3(); let ang = 2 * Math.acos(clamp(d.w, -1, 1));
+  if (ang > 1e-5) { ax.set(d.x, d.y, d.z).normalize(); if (ang > Math.PI) { ang -= 2 * Math.PI; } turnAbout(ax, ang); }
+  ROLL.tipped = false; toast('Bed standing up again');
+}
+function rollTick(dt) {
+  const K = ROLL.keys; if (!K.size || renderer.xr.isPresenting) return false;
+  const yaw = (K.has('ArrowRight') ? 1 : 0) - (K.has('ArrowLeft') ? 1 : 0), tip = (K.has('ArrowUp') ? 1 : 0) - (K.has('ArrowDown') ? 1 : 0);
+  if (yaw) turnAbout(_spinUp, yaw * dt * Math.PI / 3);
+  if (tip) { turnAbout(_rollA.set(1, 0, 0).applyQuaternion(camera.quaternion), tip * dt * Math.PI / 4); if (!ROLL.tipped) { ROLL.tipped = true; toast('Tipping the bed. Home stands it back up'); } }
+  return !!(yaw || tip);
+}
+window.addEventListener('keyup', (e) => ROLL.keys.delete(e.key));
+window.addEventListener('blur', () => ROLL.keys.clear());
 function spinTick(dt) {
-  if (!SPIN.rpm || PL.on || PER.on || IMP.on || BE.on) return;
-  modelRoot.quaternion.premultiply(_spinQ.setFromAxisAngle(_spinUp, SPIN.rpm / 60 * Math.PI * 2 * dt)); modelRoot.updateMatrixWorld();
+  if (PL.on || PER.on || IMP.on || BE.on) return;
+  const rolled = rollTick(dt);
+  if (!SPIN.rpm && !rolled) return;
+  if (SPIN.rpm) { modelRoot.quaternion.premultiply(_spinQ.setFromAxisAngle(_spinUp, SPIN.rpm / 60 * Math.PI * 2 * dt)); modelRoot.updateMatrixWorld(); }
   // on a screen the pointer may not move, so keep drawing (and the brush preview) as the clay turns under it
   if (!renderer.xr.isPresenting && desk.lastEvt && UIS.tab === 'brush') deskPointerMove(desk.lastEvt);
 }
@@ -2340,9 +2364,10 @@ function dimsLabel() {
   for (const L of layers) if (L.visible) for (const m of L.meshes.values()) { bb.union(m.geometry.boundingBox); any = true; }
   dimsCache = any ? `Model ${Math.round(bb.max.x - bb.min.x)} × ${Math.round(bb.max.z - bb.min.z)} × ${Math.round(bb.max.y)} mm` : 'Empty bed';
   topCache = any ? bb.max.y : 0;
+  if (any) bb.getCenter(centerCache); else centerCache.set(0, 40, 0);
   return dimsCache;
 }
-let topCache = 0;
+let topCache = 0; const centerCache = new THREE.Vector3(0, 40, 0);
 const modelTop = () => { dimsLabel(); return topCache; };
 
 // ───────────────────────── plan cut (watch the print slice by slice)
@@ -3271,8 +3296,8 @@ window.addEventListener('keydown', (e) => {
   // single-key shortcuts only when no modifier is held (Ctrl+C, Ctrl+S, Alt+… and browser shortcuts used to switch tools)
   if (e.ctrlKey || e.metaKey || e.altKey) return;
   if (e.target && /^(INPUT|TEXTAREA|SELECT)$/.test(e.target.tagName)) return;
-  if (e.key === 'ArrowUp' || e.key === 'ArrowDown') { sizeStep(e.key === 'ArrowUp' ? 1.06 : 1 / 1.06); e.preventDefault(); return; }
-  if ((e.key === 'ArrowLeft' || e.key === 'ArrowRight') && !e.repeat) { spinStep(e.key === 'ArrowRight' ? 3 : -3); e.preventDefault(); return; }
+  if (e.key.startsWith('Arrow')) { ROLL.keys.add(e.key); e.preventDefault(); return; }
+  if (e.key === 'Home') { levelBed(); e.preventDefault(); return; }
   if ('[-_'.includes(e.key) || ']+='.includes(e.key)) { if (e.key.length === 1) { sizeStep(']+='.includes(e.key) ? 1.1 : 1 / 1.1); e.preventDefault(); return; } }
   if (e.repeat) return;
   const was = ST.tool;
