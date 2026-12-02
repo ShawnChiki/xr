@@ -1176,6 +1176,7 @@ function gatherSmoothed(chunks, key, smOverride) {
   if (sm > 0) { smoothPass(Math.min(1, sm * 2)); if (sm > 0.5) smoothPass((sm - 0.5) * 2); }
   return true;
 }
+let NETS_RAW = false;   // export meshes the clay as it is, then cuts it cleanly at the bed (bedCut)
 function surfaceNets(chunks, key) {
   const cx = key % NC, cy = ((key / NC) | 0) % NC, cz = (key / (NC * NC)) | 0;
   const bi = cx * 16 - 1, bj = cy * 16 - 1, bk = cz * 16 - 1;
@@ -1204,7 +1205,7 @@ function surfaceNets(chunks, key) {
     }
     sx /= cnt; sy /= cnt; sz /= cnt;
     const o = nv * 3;
-    VP[o] = -HALF + (bi + a + sx + 0.5) * VS; VP[o + 1] = Math.max(0, (bj + b + sy - 0.5) * VS); VP[o + 2] = -HALF + (bk + c + sz + 0.5) * VS;
+    VP[o] = -HALF + (bi + a + sx + 0.5) * VS; VP[o + 1] = NETS_RAW ? (bj + b + sy - 0.5) * VS : Math.max(0, (bj + b + sy - 0.5) * VS); VP[o + 2] = -HALF + (bk + c + sz + 0.5) * VS;
     const gx = (CV[1] + CV[3] + CV[5] + CV[7]) - (CV[0] + CV[2] + CV[4] + CV[6]);
     const gy = (CV[2] + CV[3] + CV[6] + CV[7]) - (CV[0] + CV[1] + CV[4] + CV[5]);
     const gz = (CV[4] + CV[5] + CV[6] + CV[7]) - (CV[0] + CV[1] + CV[2] + CV[3]);
@@ -5788,7 +5789,58 @@ function beamTris(L) {
   }
   return { P, T };
 }
+// cut a closed mesh flat at the bed (y = 0) and cap the cut, so what you export sits flat and stays watertight
+function bedCut(m) {
+  const P = m.P.slice(), T = m.T, nv = P.length / 3, up = new Uint8Array(nv);
+  for (let i = 0; i < nv; i++) { if (P[i * 3 + 1] === 0) P[i * 3 + 1] = -1e-6; up[i] = P[i * 3 + 1] > 0 ? 1 : 0; }
+  let any = false; for (let i = 0; i < nv; i++) if (!up[i]) { any = true; break; }
+  if (!any) return m;
+  const OUT = [], cutId = new Map(), next = new Map(), link = (a, b) => { const l = next.get(a); if (l) l.push(b); else next.set(a, [b]); };
+  const cut = (a, b) => {   // one shared point per crossed edge, so both sides of the cut use the same vertex
+    const k = a < b ? a * 4194304 + b : b * 4194304 + a; let id = cutId.get(k); if (id !== undefined) return id;
+    const ya = P[a * 3 + 1], yb = P[b * 3 + 1], t = ya / (ya - yb); id = P.length / 3;
+    P.push(P[a * 3] + (P[b * 3] - P[a * 3]) * t, 0, P[a * 3 + 2] + (P[b * 3 + 2] - P[a * 3 + 2]) * t); cutId.set(k, id); return id;
+  };
+  for (let t = 0; t < T.length; t += 3) {
+    const v = [T[t], T[t + 1], T[t + 2]], n = up[v[0]] + up[v[1]] + up[v[2]];
+    if (n === 3) { OUT.push(v[0], v[1], v[2]); continue; }
+    if (n === 0) continue;
+    let r = 0; if (n === 1) { while (!up[v[r]]) r++; } else { while (up[v[r]]) r++; }
+    const a = v[r], b = v[(r + 1) % 3], c = v[(r + 2) % 3];
+    if (n === 1) { const ab = cut(a, b), ac = cut(a, c); OUT.push(a, ab, ac); link(ac, ab); }   // a above
+    else { const ab = cut(a, b), ca = cut(c, a); OUT.push(ab, b, c, ab, c, ca); link(ab, ca); }   // a below, b and c above
+  }
+  // walk the cut edges into closed loops and fill each with a flat floor facing down
+  const loops = [];   // each cut edge used once; where two blobs touch at a point a vertex can have two ways out
+  for (const s0 of next.keys()) while (next.get(s0).length) {
+    const L = []; let v = s0;
+    while (true) { const l = next.get(v); if (!l || !l.length) break; L.push(v); v = l.pop(); if (v === s0) break; }
+    if (L.length >= 3) loops.push(L);
+  }
+  const area = (L) => { let A = 0; for (let i = 0; i < L.length; i++) { const p = L[i], q = L[(i + 1) % L.length]; A += P[p * 3] * P[q * 3 + 2] - P[q * 3] * P[p * 3 + 2]; } return A / 2; };
+  const inside = (L, x, z) => { let c = false; for (let i = 0, j = L.length - 1; i < L.length; j = i++) { const xi = P[L[i] * 3], zi = P[L[i] * 3 + 2], xj = P[L[j] * 3], zj = P[L[j] * 3 + 2]; if ((zi > z) !== (zj > z) && x < (xj - xi) * (z - zi) / (zj - zi) + xi) c = !c; } return c; };
+  const info = loops.map(L => ({ L, A: area(L), holes: [] }));
+  if (info.length) {
+    const big = info.reduce((m, o) => Math.abs(o.A) > Math.abs(m.A) ? o : m), sg = Math.sign(big.A);
+    const outers = info.filter(o => Math.sign(o.A) === sg), holes = info.filter(o => Math.sign(o.A) !== sg);
+    for (const h of holes) { const p = h.L[0]; let best = null; for (const o of outers) if (inside(o.L, P[p * 3], P[p * 3 + 2]) && (!best || Math.abs(o.A) < Math.abs(best.A))) best = o; if (best) best.holes.push(h.L); }
+    for (const o of outers) {
+      const ids = o.L.concat(...o.holes), v2 = (L) => L.map(i => new THREE.Vector2(P[i * 3], P[i * 3 + 2]));
+      const tris = THREE.ShapeUtils.triangulateShape(v2(o.L), o.holes.map(v2));
+      for (const [i, j, k] of tris) {
+        const a = ids[i], b = ids[j], c = ids[k];
+        const ny = (P[c * 3] - P[a * 3]) * (P[b * 3 + 2] - P[a * 3 + 2]) - (P[b * 3] - P[a * 3]) * (P[c * 3 + 2] - P[a * 3 + 2]);   // y of (b-a)×(c-a)
+        if (ny > 0) OUT.push(a, c, b); else OUT.push(a, b, c);
+      }
+    }
+  }
+  // drop the vertices that were cut away
+  const remap = new Int32Array(P.length / 3).fill(-1), P2 = [], T2 = [];
+  for (const i of OUT) { if (remap[i] < 0) { remap[i] = P2.length / 3; P2.push(P[i * 3], P[i * 3 + 1], P[i * 3 + 2]); } T2.push(remap[i]); }
+  return { P: P2, T: T2 };
+}
 function layerTris(L) {
+  if (!L.bridge && L.chunks) return trisFromU(L.chunks);
   const map = new Map(), P = [], T = [];
   for (const m of L.meshes.values()) {
     const pos = m.geometry.attributes.position.array, idx = m.geometry.index.array, local = new Int32Array(pos.length / 3);
@@ -5901,17 +5953,22 @@ async function exportZip() {
   await new Promise(r => setTimeout(r, 30));
   try { while (supRunning) { if (supRunning.next().done) supRunning = null; } } catch (e) { supRunning = null; }
   while (anyDirty()) processRemesh(1000);
-  const fused = unionTris(vis.filter(l => !l.bridge));
-  const beamSets = vis.filter(l => l.bridge).map(beamTris);
-  const objs = vis.filter(l => l.meshes.size).map(L => ({ name: L.name, color: PALETTE[L.colorIdx], ...layerTris(L) }))
-    .concat(vis.filter(l => l.bridge).map(L => ({ name: L.name, color: PALETTE[L.colorIdx], ...beamTris(L) })));
+  NETS_RAW = true;
+  let fused, beamSets, objs, parts0 = null;
+  try {
+  fused = bedCut(unionTris(vis.filter(l => !l.bridge)));
+  beamSets = vis.filter(l => l.bridge).map(L => bedCut(beamTris(L)));
+  objs = vis.filter(l => l.meshes.size).map(L => ({ name: L.name, color: PALETTE[L.colorIdx], ...bedCut(layerTris(L)) }))
+    .concat(vis.filter(l => l.bridge).map(L => ({ name: L.name, color: PALETTE[L.colorIdx], ...bedCut(beamTris(L)) })));
+  if (LOOK.splitUse) parts0 = useSplit(vis.filter(l => !l.bridge)).map(bedCut);
+  } finally { NETS_RAW = false; }
   const files = [{ name: 'overhang-garden.stl', data: stlBinary([fused, ...beamSets]) }];
   if (LOOK.expLayers) for (const o of objs) files.push({ name: `overhang-garden-layer-${o.name.toLowerCase().replace(/[^a-z0-9]+/g, '-')}.stl`, data: stlBinary([o]) });
   const useSrc = vis.filter(l => !l.bridge), hasUses = useSrc.some(L => L.useAll || [...L.paint.values()].some(pc => pc.some(v => v >> 4)));
   let usesNote = '';
   if (LOOK.splitUse && hasUses) {
     const NAMES = ['everything-else', 'climbing-wall', 'slide', 'keep-off'], COLS = ['#f2efe8', '#6b7a8f', '#ffc400', '#c7ccd6'];
-    const parts = useSplit(useSrc).map((t, i) => ({ name: NAMES[i], color: COLS[i], ...t })).filter(o => o.T.length);
+    const parts = parts0.map((t, i) => ({ name: NAMES[i], color: COLS[i], ...t })).filter(o => o.T.length);
     for (const o of parts) files.push({ name: `overhang-garden-${o.name}.stl`, data: stlBinary([o]) });
     const mu = makeZip([
       { name: '[Content_Types].xml', data: '<?xml version="1.0" encoding="UTF-8"?>\n<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>' },
@@ -5927,7 +5984,7 @@ async function exportZip() {
     { name: '3D/3dmodel.model', data: model3mf(objs) },
   ]);
   files.push({ name: 'overhang-garden-layers.3mf', data: new Uint8Array(await m3.arrayBuffer()) });
-  files.push({ name: 'README.txt', data: 'Overhang Garden export\n\n' + `Size: ${Math.round(EXPS * 100)}%` + (LOOK.expSup ? '' : ' · supports left out, so it will not print as is') + (LOOK.expLayers ? '\noverhang-garden-layer-<name>.stl - each layer on its own' : '') + '\n\noverhang-garden.stl - everything visible (your sculpt + its built-in supports) fused into one solid. Z up, origin at the front-left bed corner. Print this one.\noverhang-garden-layers.3mf - each layer as its own object, so you can give layers different filaments in Bambu Studio.\n' + usesNote + '\nThe supports are part of the piece, so turn slicer supports off.\n' });
+  files.push({ name: 'README.txt', data: 'Overhang Garden export\n\n' + `Size: ${Math.round(EXPS * 100)}%` + (LOOK.expSup ? '' : ' · supports left out, so it will not print as is') + (LOOK.expLayers ? '\noverhang-garden-layer-<name>.stl - each layer on its own' : '') + '\n\noverhang-garden.stl - everything visible (your sculpt + its built-in supports) fused into one solid. Z up, origin at the front-left bed corner. Print this one.\nEvery file is cut flat where it meets the bed and closed with a flat floor, so it sits flat and stays watertight.\noverhang-garden-layers.3mf - each layer as its own object, so you can give layers different filaments in Bambu Studio.\n' + usesNote + '\nThe supports are part of the piece, so turn slicer supports off.\n' });
   const zip = makeZip(files);
   window.__lastZip = zip;
   EXP.busy = ''; UIS.dirty = true;
@@ -6998,7 +7055,7 @@ renderer.setAnimationLoop(() => {
   if (UIS.dirty && now - lastDraw > (xr ? 50 : 16)) { drawUI(); lastDraw = now; }
   renderer.render(scene, camera);
 });
-window.__og = { snapNext, snapP, setExp, XFEAT, PER, perNew, perPose, perReach, perOpen, perClose, perSD, perPlace, perBuild, perMirror, PPOSES, perDown, perMove, perUp, perXR, perVisible, MB, trackBore, mbFields, mbProfile, marblesTick, mbAdd, mbFit, mbEval, mbBuild, mbClear, mbShow, mbSmooth, mbSlopeDown, mbXR, mbContact, mbTube: () => mbTube, TH, THEMES, setTheme, takePhoto, placePanel, LOOK, deadMesh, resetView, ghost, env, stickHit, stickTargets, stickPull, stickDens, desk, scene, impXR, IMP, impLoad, impMelt, impShape, impPlace, impCancel, impVoxelize, TG, undoStack, redoStack, fitView, runExport, colourGroup, expDims, EXP, showPhone, deliver, pickSpot, REG, navHops, navWarm, placesScan, pickPurpose, NAV, TRAIL, navNear, navCell, navAdj, navSync, trailS, trailsDraw, trMesh, climbersLOD, setLayerUse, useSplit, buildNoLand, noLand, allWall, setClimbMode, bakeSupportsInto, stampUse, useAt, SND, sndClimber, eraseClimber, clayLayers, LOOK, lookU, applySky, aoMarkAll, processAO, aoQ, sky, onPick, PL, PH, climbStart, climbEnd, climbXR, littleNear, SEENsize: () => SEEN.size, poseAll, climbersSim, planRoute, setTab, CLM, addClimbers, placeClimber, grabClimber, moveHeld, dropHeld, climberNear, climbDens, stampPaint, getP, SOLVER, SOLVEPROF, BE, beDragStart, beDragTo, beDragEnd, beExit, beDelete, bePickAt, beamCheck, beSlide, HANDLES, netHost, netJoin, netLeave, NET, SYNC, serialize, deserialize, strokeBegin, strokeApply, strokeEnd, exportZipBlob: async () => { await exportZip(); return window.__lastZip; }, mergeLayer, addLayer, keepSupportsAsClay2: () => keepSupportsAsClay(), XRS, setPassthrough, bridge, bridgeBegin, bridgeUpdate, bridgeEnd, stampTexture, newRec, pushUndo, remeshAll, setCut, CUT, THREE, updateXR, hands, panelMesh, camera, controls, UIS, layers, ST, stamp, solveGen, supStats, exportZip, get supLayer() { return supLayer; }, get supRunning() { return supRunning; }, keepSupportsAsClay, modelRoot, undo, redo, IDM, afterEdit, get activeLayer() { return activeLayer; }, processRemesh, anyDirty };
+window.__og = { bedCut, NETS: (v) => { NETS_RAW = v; }, unionTris, layerTris, snapNext, snapP, setExp, XFEAT, PER, perNew, perPose, perReach, perOpen, perClose, perSD, perPlace, perBuild, perMirror, PPOSES, perDown, perMove, perUp, perXR, perVisible, MB, trackBore, mbFields, mbProfile, marblesTick, mbAdd, mbFit, mbEval, mbBuild, mbClear, mbShow, mbSmooth, mbSlopeDown, mbXR, mbContact, mbTube: () => mbTube, TH, THEMES, setTheme, takePhoto, placePanel, LOOK, deadMesh, resetView, ghost, env, stickHit, stickTargets, stickPull, stickDens, desk, scene, impXR, IMP, impLoad, impMelt, impShape, impPlace, impCancel, impVoxelize, TG, undoStack, redoStack, fitView, runExport, colourGroup, expDims, EXP, showPhone, deliver, pickSpot, REG, navHops, navWarm, placesScan, pickPurpose, NAV, TRAIL, navNear, navCell, navAdj, navSync, trailS, trailsDraw, trMesh, climbersLOD, setLayerUse, useSplit, buildNoLand, noLand, allWall, setClimbMode, bakeSupportsInto, stampUse, useAt, SND, sndClimber, eraseClimber, clayLayers, LOOK, lookU, applySky, aoMarkAll, processAO, aoQ, sky, onPick, PL, PH, climbStart, climbEnd, climbXR, littleNear, SEENsize: () => SEEN.size, poseAll, climbersSim, planRoute, setTab, CLM, addClimbers, placeClimber, grabClimber, moveHeld, dropHeld, climberNear, climbDens, stampPaint, getP, SOLVER, SOLVEPROF, BE, beDragStart, beDragTo, beDragEnd, beExit, beDelete, bePickAt, beamCheck, beSlide, HANDLES, netHost, netJoin, netLeave, NET, SYNC, serialize, deserialize, strokeBegin, strokeApply, strokeEnd, exportZipBlob: async () => { await exportZip(); return window.__lastZip; }, mergeLayer, addLayer, keepSupportsAsClay2: () => keepSupportsAsClay(), XRS, setPassthrough, bridge, bridgeBegin, bridgeUpdate, bridgeEnd, stampTexture, newRec, pushUndo, remeshAll, setCut, CUT, THREE, updateXR, hands, panelMesh, camera, controls, UIS, layers, ST, stamp, solveGen, supStats, exportZip, get supLayer() { return supLayer; }, get supRunning() { return supRunning; }, keepSupportsAsClay, modelRoot, undo, redo, IDM, afterEdit, get activeLayer() { return activeLayer; }, processRemesh, anyDirty };
 </script>
 <script src="../updated.js"></script>
 </body>
