@@ -118,7 +118,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '575';
+const VERSION = '576';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -3289,9 +3289,10 @@ function lookRestOf(c){
   return {p:p.toArray(), q:[0,0,0,1], s:0.12*s};
 }
 function snapShow(){
-  return {tracks:{...show.tracks}, audio:show.audio.slice(), takes:(show.takes || []).slice(), chars:show.chars.map(c=>({id:c.id, name:c.name, place:JSON.parse(JSON.stringify(c.place)), placed:c.placed}))};
+  return {musicAt:show.music ? show.music.at || 0 : 0, tracks:{...show.tracks}, audio:show.audio.slice(), takes:(show.takes || []).slice(), chars:show.chars.map(c=>({id:c.id, name:c.name, place:JSON.parse(JSON.stringify(c.place)), placed:c.placed}))};
 }
 function restoreShow(s){
+  if (s.musicAt != null && show.music) show.music.at = s.musicAt || undefined;   // where the song starts (dragging the music lane)
   show.tracks = {...s.tracks}; show.audio = s.audio.slice(); if (s.takes) show.takes = s.takes.slice();
   for (const sc of s.chars){ const c = charById(sc.id); if (c){ c.name = sc.name; c.place = JSON.parse(JSON.stringify(sc.place)); c.placed = sc.placed; } }
   requestUI();
@@ -3444,7 +3445,9 @@ async function renderFilmAudio(total, only){
     }
     const mu = tk.sceneId===curScene ? show.music : (sc && sc.music);
     if (mu && mu.song >= 0 && (!only || only.music)){ const mo = await musicBuf(mu), mb = mo.buf, ms = oac.createBufferSource(), mg = oac.createGain(); ms.buffer = mb; ms.loop = true; ms.playbackRate.value = rate*mo.rate; mg.gain.value = (mu.vol ?? 0.5) * laneGain('music');
-      ms.connect(mg); mg.connect(oac.destination); ms.start(acc, (((tk.inT*(mu.speed||1))*mo.scale) % mb.duration + mb.duration) % mb.duration); ms.stop(acc + Lc); any = true; }
+      ms.connect(mg); mg.connect(oac.destination); const mLead = (mu.at || 0) - tk.inT;
+      if (mLead <= 0) ms.start(acc, ((((tk.inT - (mu.at || 0))*(mu.speed||1))*mo.scale) % mb.duration + mb.duration) % mb.duration); else ms.start(acc + mLead/rate, 0);
+      ms.stop(acc + Lc); any = true; }
     acc += Lc;
   }
   return any ? await oac.startRendering() : null;
@@ -8110,7 +8113,7 @@ addEventListener('keydown', e => {
   else if ((k==='f' || k==='`' || k==='~') && state.phase==='edit' && !PHONE){ toggleBigPic(); e.preventDefault(); }
   else if (state.phase==='edit' && k==='g'){ setGrid(!state.multi); e.preventDefault(); }
   else if (state.phase==='edit' && k==='k'){ stopPlay(); requestUI(); e.preventDefault(); }
-  else if (state.phase==='edit' && k==='c' && !e.ctrlKey && !e.metaKey){ vrCut(); e.preventDefault(); }
+  else if (state.phase==='edit' && k==='c' && !e.ctrlKey && !e.metaKey){ const ea = state.edAud; if (ea && ea.a && ea.key !== 'music') splitVoiceHere(ea.a, ea.sid); else vrCut(); e.preventDefault(); }
   else if (state.phase==='edit' && (k==='arrowleft' || k==='arrowright')){ if (play) stopPlay(); const st = e.shiftKey ? 1 : 1/30;
     shots.playhead = clamp(shots.playhead + (k==='arrowright' ? st : -st), 0, Math.max(0, filmLength() - 0.01)); state.tlVs = null; requestUI(); e.preventDefault(); }
   else if (state.phase==='edit' && (k==='arrowup' || k==='arrowdown')){ state.audScroll = Math.max(0, (state.audScroll||0) + (k==='arrowdown' ? 1 : -1)); requestUI(); e.preventDefault(); }
@@ -10570,10 +10573,11 @@ async function musicPlayFrom(t, rate=1, lg=1){
   musicStop(); const m = show.music; if (!m || m.song < 0) return; const token = audioToken;
   const fullP = musicBuf(m);
   // still composing: play its opening right away, then slip into the whole song without a gap
-  if (songBusy.has(m.song) && !(m.keepPitch && Math.abs((m.speed||1) - 1) >= 0.01)){
+  const lead = (m.at || 0) - t;   // the music starts later than here: wait, then play from its top
+  if (lead <= 0 && songBusy.has(m.song) && !(m.keepPitch && Math.abs((m.speed||1) - 1) >= 0.01)){
     let pv = null; for (let k=0; k<40 && !pv && songBusy.has(m.song); k++){ pv = songPreview(m.song); if (!pv) await Promise.race([fullP, new Promise(r => setTimeout(r, 25))]); }
     const pb = pv ? await Promise.race([pv, fullP.then(() => null)]) : null; if (token !== audioToken) return;
-    const pos0 = t*(m.speed||1), r0 = rate*(m.speed||1);
+    const pos0 = (t - (m.at || 0))*(m.speed||1), r0 = rate*(m.speed||1);
     if (pb){ const a = ac(), src = a.createBufferSource(), g = a.createGain(); src.buffer = pb; src.loop = true; src.playbackRate.value = r0; g.gain.value = (m.vol ?? 0.5) * lg;   // the opening loops until the whole song is ready
       src.connect(g); g.connect(a.destination); const t0 = a.currentTime; src.start(0, pos0 % pb.duration); musicSrc = src; musicGain = g; musicLg = lg; src._rate = rate; audioSrcs.push(src);
       const mb = await fullP; if (token !== audioToken || musicSrc !== src) return;
@@ -10583,7 +10587,8 @@ async function musicPlayFrom(t, rate=1, lg=1){
       s2.connect(g2); g2.connect(a.destination); s2.start(now, (pos % buf.duration + buf.duration) % buf.duration); musicSrc = s2; musicGain = g2; s2._rate = rate; audioSrcs.push(s2); return; } }
   const mb = await fullP; if (token !== audioToken) return; const buf = mb.buf;
   const a = ac(), src = a.createBufferSource(), g = a.createGain(); src.buffer = buf; src.loop = true; src.playbackRate.value = rate*mb.rate; g.gain.value = (m.vol ?? 0.5) * lg;
-  src.connect(g); g.connect(a.destination); src.start(0, (((t*(m.speed||1))*mb.scale) % buf.duration + buf.duration) % buf.duration); musicSrc = src; musicGain = g; musicLg = lg; src._rate = rate; audioSrcs.push(src);
+  src.connect(g); g.connect(a.destination);
+  if (lead > 0) src.start(a.currentTime + lead/Math.max(0.05, rate), 0); else src.start(0, ((((t - (m.at || 0))*(m.speed||1))*mb.scale) % buf.duration + buf.duration) % buf.duration); musicSrc = src; musicGain = g; musicLg = lg; src._rate = rate; audioSrcs.push(src);
 }
 let musicRestartT = null;
 function musicLive(m){   // apply slider changes to the music that's playing right now
@@ -11143,7 +11148,7 @@ function audioLanes(){
     const sc = sceneById(seg.sceneId ?? 1), cur = (seg.sceneId ?? 1) === curScene, aud = (cur ? show.audio : sc && sc.audio) || [], mu = cur ? show.music : sc && sc.music, sp = spd(seg);
     for (const a of aud){ const at = a.at || 0, s0 = Math.max(seg.inT, at, a.k0 ?? at), s1 = Math.min(seg.outT, at + (a.dur || 0), a.k1 ?? 1e9); const ch = a.cid != null ? charById(a.cid) : null;
       add(laneKey(a), ch ? ch.name : 'Other sounds', ch ? PALETTE[show.chars.indexOf(ch)%8] : '#8f97c7', seg._start + (s0-seg.inT)/sp, seg._start + (s1-seg.inT)/sp, a, seg.sceneId ?? 1, s0 - at, sp); }
-    if (mu && mu.song >= 0) add('music', 'Music', '#ffd400', seg._start, seg._start + (seg.outT-seg.inT)/sp, mu, seg.sceneId ?? 1, seg.inT*(mu.speed||1), sp*(mu.speed||1));
+    if (mu && mu.song >= 0) add('music', 'Music', '#ffd400', seg._start, seg._start + (seg.outT-seg.inT)/sp, mu, seg.sceneId ?? 1, (seg.inT - (mu.at || 0))*(mu.speed||1), sp*(mu.speed||1));
   }
   return [...lanes.values()].sort((a,b)=> a.key==='music' ? 1 : b.key==='music' ? -1 : a.name.localeCompare(b.name));
 }
@@ -11331,7 +11336,7 @@ function drawEditor(X, Y, W, big){
       if (a && ln.key !== 'music' && (a.vol ?? 1) === 0){ const ga = g.globalAlpha; g.globalAlpha = 1; rr(a0+1, y+3, Math.max(3, a1-a0-2), ah-10, 5, '#000', '#ff3b30'); if (a1 - a0 > 50) txt('🔇 muted', (a0+a1)/2, y+(ah-4)/2+1, 11, '#ff6b60', 'center', 800); g.globalAlpha = ga; continue; }   // a muted piece: a black clip
       const P = a && wavePeaks(a, ln.key==='music'); if (!P) continue;   // the waveform
       g.globalAlpha = 1; g.fillStyle = 'rgba(17,17,17,0.55)'; const mid = y + (ah-4)/2, hh = (ah-12)/2, x0 = Math.max(TX, a0+2), x1 = Math.min(TX+TW, a1-2);
-      for (let x = x0; x < x1; x += 2){ let ct = cs0 + (tOf(x) - t0)*csp; if (ln.key==='music') ct = ((ct % P.dur) + P.dur) % P.dur; const i = Math.floor(ct*WAVE_RATE);
+      for (let x = x0; x < x1; x += 2){ let ct = cs0 + (tOf(x) - t0)*csp; if (ln.key==='music'){ if (ct < 0) continue; ct = ct % P.dur; } const i = Math.floor(ct*WAVE_RATE);
         const v = i >= 0 && i < P.pk.length ? P.pk[i]/P.max : 0; if (v > 0.02){ const h = Math.max(1, v*hh); g.fillRect(x, mid-h, 2, h*2); } }
       if (a.mute && ln.key !== 'music'){ g.globalAlpha = 0.75; g.fillStyle = a.bleep ? '#ffd400' : '#ff3b30';   // muted words: red (bleeped: yellow) on the waveform
         for (const mm of a.mute){ if (mm[2] !== 'u') continue; const f0 = t0 + (mm[0] - (a.at||0) - (cs0||0))/(csp||1), f1 = t0 + (mm[1] - (a.at||0) - (cs0||0))/(csp||1), x0m = Math.max(a0+1, tx(f0)), x1m = Math.min(a1-1, tx(f1)); if (x1m > x0m) g.fillRect(x0m, y+3, x1m - x0m, ah-10); } }
@@ -11341,7 +11346,8 @@ function drawEditor(X, Y, W, big){
     for (const [t0,t1,a,sid,cs0,csp] of ln.blocks){ const a0 = Math.max(TX, tx(t0)), a1 = Math.min(TX+TW, tx(t1)); if (a1 <= a0 || !a) continue;   // tap a sound to change its effects
       const p0 = (a.at || 0) + (cs0 || 0), p1 = p0 + (t1 - t0)*(csp || 1), ea0 = state.edAud;
       const selA = ea0 && (ea0.lane === ln.key || (ea0.a === a && (!ea0.part || Math.abs(ea0.part[0] - p0) < 0.02))); if (selA) rr(a0, y+1, a1-a0, ah-6, 6, null, '#ffffff');
-      hit(a0, y, a1-a0, ah-4, ()=>{ state.edAud = {a, key:ln.key, name:ln.name, sid, part: ln.key==='music' ? null : [+p0.toFixed(3), +p1.toFixed(3)]}; shots.playhead = clamp(t0, 0, filmLength()); requestUI(); }, scrub); }
+      hit(a0, y, a1-a0, ah-4, px=>{ state.edAud = {a, key:ln.key, name:ln.name, sid, part: ln.key==='music' ? null : [+p0.toFixed(3), +p1.toFixed(3)]}; aDrag = {a, key:ln.key, x0:px, t0, csp:ln.key==='music' ? csp/(a.speed||1) : (csp || 1), moved:false}; requestUI(); },
+        px=>dragSound(px, tOf), ()=>{ const d = aDrag; aDrag = null; if (!d) return; if (d.moved){ pushUndo({type:'show', snap:d.b}); sceneDirty = true; if (play) play.clipId = null; toast(d.key==='music' ? 'Music now starts at '+fmtTime(Math.max(0, d.a.at || 0))+(d.a.at < 0 ? ' (from '+fmtTime(-d.a.at)+' into the song)' : '') : 'Moved: drag again to nudge, X to undo'); } else { shots.playhead = clamp(d.t0, 0, filmLength()); } requestUI(); }); }
     y += ah;
   }
   if (laneMore){ const s0 = state.audScroll, bwS = 120;
@@ -11354,6 +11360,20 @@ function drawEditor(X, Y, W, big){
   { const px = tx(shots.playhead); if (px >= TX && px <= TX+TW){ g.fillStyle = '#ffd400'; g.fillRect(px-2, Y-2, 4, y-Y+2); } }
   return y;
 }
+// EDIT: drag a sound sideways. A voice line (or a piece of one) slides in time; the music slides where its song starts
+let aDrag = null;
+function dragSound(px, tOf){
+  const d = aDrag; if (!d) return; if (!d.moved && Math.abs(px - d.x0) < 6) return;
+  if (!d.moved){ d.moved = true; d.b = snapShow();
+    if (d.key === 'music'){ d.a0 = d.a.at || 0; }
+    else { d.a = replaceClip(d.a, {}); d.at0 = d.a.at || 0; d.k00 = d.a.k0; d.k10 = d.a.k1; } }
+  const dShow = (tOf(px) - tOf(d.x0))*d.csp;
+  if (d.key === 'music'){ show.music && sceneOfMusic(d.a, v => v.at = +(d.a0 + dShow).toFixed(3)); requestUI(); return; }
+  const start0 = Math.max(d.at0, d.k00 ?? d.at0), dd = Math.max(-start0, dShow);   // not before the start of the scene
+  d.a.at = +(d.at0 + dd).toFixed(3); if (d.k00 != null) d.a.k0 = +(d.k00 + dd).toFixed(3); if (d.k10 != null) d.a.k1 = +(d.k10 + dd).toFixed(3);
+  d.a._peaks = null; if (play) play.clipId = null; requestUI();
+}
+function sceneOfMusic(m, fn){ fn(m); }
 // every clip after a cut picks up exactly where the one before it stopped (same scene): no jumps, no repeats
 function fixSkips(){
   const b = editSnap(); let n = 0, prev = null;
@@ -11490,6 +11510,11 @@ function drawFxWide(X, y, W, f, onChange){
   if (!f[sel].on) txt('Tap '+FX_LIST.find(x=>x[0]===sel)[1]+' again to turn it on', kx, y+28, 15, '#8f97c7','left',700);
   else knobs.forEach(([k,l,mn,mx,fmt],i)=> slider(kx+i*(kw+12), y, kw, l, f[sel][k], mn, mx, v=>{ f[sel][k] = +v.toFixed(3); onChange(); }, col, fmt(f[sel][k])));
 }
+function musicStartBtns(m, x, y, w){   // where the song starts in this scene: drag the music lane, or set it here
+  const at = m.at || 0, hw = (w-8)/2, set = v => { const b = snapShow(); m.at = +v.toFixed(3); pushUndo({type:'show', snap:b}); sceneDirty = true; if (play) play.clipId = null; requestUI(); };
+  button(x, y, hw, 44, '⏱ Music starts at the playhead', false, ()=>{ const f = clipAt(shots.playhead); if (!f){ toast('Put the playhead on the timeline first'); return; } set(f.u); toast('The song starts at '+fmtTime(f.u)+' of the scene'); }, '#ffd400');
+  button(x+hw+8, y, hw, 44, at ? (at > 0 ? 'Starts at '+fmtTime(at) : 'From '+fmtTime(-at)+' in')+' · back to 0:00' : 'Starts at 0:00 · drag the lane to slide', !!at, ()=>{ if (at) set(0); }, '#2a3060');
+}
 function drawSoundPanel(X, y, W){
   const ea = state.edAud, close = () => { state.edAud = null; audioStop(); requestUI(); }, N = W < 1180, hw = (W-40)/2;
   // where everything goes: one wide band, or stacked rows on a phone
@@ -11498,12 +11523,14 @@ function drawSoundPanel(X, y, W){
     : {tt:[X+16, y+30], cl:[X+W-130, y+10, 120, 40], v:[X+300, y+6, 260], pi:[X+580, y+6, 340], he:[X+940, y+10, 150, 40], who:[X+1104, y+18, W-1110-16], sp:[X+16, y+62, 250, 40], mu:[X+16+258, y+62, 220, 40],
       wv:[X+690, y+62, W-16-690-118, 40], fx:[X+16, y+112], end:y+150, sb:[X+502, y+62, 180, 40], lv:[X+300, y+6, 260], lp:[X+580, y+6, 340], lh:[X+940, y+10, 150, 40], lfx:[X+16, y+70], lend:y+150};
   const fxRow = (x0, y0, f, cb) => N ? drawFxNarrow(x0, y0, W-24, f, cb) : drawFxWide(x0, y0, W-32, f, cb);
-  rr(X, y, W, (N ? (ea.lane ? P.lend : ea.key==='music' ? y+250 : P.end) : y+150) - y, 14, '#0d1029');
+  rr(X, y, W, (N ? (ea.lane ? P.lend : ea.key==='music' ? y+300 : P.end) : y+150) - y, 14, '#0d1029');
   button(...P.cl, '✕ Close', false, close, '#ff3b30');
   if (ea.key==='music'){ if (N){ const keep = show.music; show.music = ea.a; drawMusicRow(X+12, y+48, W-24); show.music = keep;
-      button(X+12, y+200, W-24, 40, '🎵 Pick another song ▸', false, ()=>{ state.page = 'music'; state.panelOpen = true; toast('Songs are in the menu: EDIT → Music'); requestUI(); }, '#ff2d95'); return y+250; }
+      button(X+12, y+200, W-24, 40, '🎵 Pick another song ▸', false, ()=>{ state.page = 'music'; state.panelOpen = true; toast('Songs are in the menu: EDIT → Music'); requestUI(); }, '#ff2d95');
+      musicStartBtns(ea.a, X+12, y+248, W-24); return y+300; }
     txt('Music', X+16, y+30, 18, '#ffd400','left',800); const keep = show.music; show.music = ea.a; drawMusicRow(X+140, y+12, Math.min(700, W-300)); show.music = keep;
-    button(X+16, y+90, 300, 44, '🎵 Pick another song ▸', false, ()=>{ state.page = 'music'; state.panelOpen = true; toast('Songs are in the menu: EDIT → Music'); requestUI(); }, '#ff2d95'); return y+150; }
+    button(X+16, y+90, 300, 44, '🎵 Pick another song ▸', false, ()=>{ state.page = 'music'; state.panelOpen = true; toast('Songs are in the menu: EDIT → Music'); requestUI(); }, '#ff2d95');
+    musicStartBtns(ea.a, X+332, y+90, Math.min(760, W-348)); return y+150; }
   if (ea.lane){
     const c = charById(ea.cid); if (!c){ close(); return; }
     const f = fxOf(c,'voiceFxp','voiceFx'), mix = (ensureCuts().mix ||= {}), m = mix[ea.lane] || (mix[ea.lane] = {vol:1, mute:false});
@@ -12014,18 +12041,18 @@ function songGrid(sid){
   const mu = sid === curScene ? show.music : (sceneById(sid) || {}).music; if (!mu || !(mu.song >= 0) || !SONGS[mu.song] || SONGS[mu.song].ext) return null;
   const S = SONGS[mu.song], beats = S.compose ? S.beats : 32, bt = S.tmap || (k => k*60/S.bpm), L = bt(beats), sp = mu.speed || 1;
   let n = S.snap || 1; while (L/beats*n/sp < 0.3 && n < 16) n *= 2;   // fast songs snap to bigger steps
-  return {bt, L, beats, sp, n};
+  return {bt, L, beats, sp, n, at:mu.at || 0};
 }
 function snapMusic(u, sid){
   if (!state.musicSnap) return u; const G = songGrid(sid ?? curScene); if (!G) return u;
-  const m = u*G.sp, lp = Math.floor(m/G.L), m0 = m - lp*G.L; let k0 = Math.round(m0/G.L*G.beats/G.n)*G.n, best = m0, bd = Infinity;
+  const m = (u - G.at)*G.sp, lp = Math.floor(m/G.L), m0 = m - lp*G.L; let k0 = Math.round(m0/G.L*G.beats/G.n)*G.n, best = m0, bd = Infinity;
   for (let k = k0 - 3*G.n; k <= k0 + 3*G.n; k += G.n){ if (k < 0 || k > G.beats) continue; const d = Math.abs(G.bt(k) - m0); if (d < bd){ bd = d; best = G.bt(k); } }
-  return Math.max(0, (lp*G.L + best)/G.sp);
+  return Math.max(0, G.at + (lp*G.L + best)/G.sp);
 }
 function beatTicks(sid, t0, t1, toX, y, h){   // faint lines on each snap beat, so you can see where it will land
   if (!state.musicSnap) return; const G = songGrid(sid); if (!G) return; g.fillStyle = 'rgba(255,212,0,0.28)';
-  const m0 = t0*G.sp, m1 = t1*G.sp; let lp = Math.floor(m0/G.L), cnt = 0;
-  for (; lp*G.L <= m1 && cnt < 400; lp++) for (let k = 0; k < G.beats && cnt < 400; k += G.n){ const m = lp*G.L + G.bt(k); if (m < m0 || m > m1) continue; cnt++; g.fillRect(toX(m/G.sp)-1, y, k === 0 ? 3 : 2, h); }
+  const m0 = Math.max(0, (t0 - G.at)*G.sp), m1 = (t1 - G.at)*G.sp; let lp = Math.floor(m0/G.L), cnt = 0;
+  for (; lp*G.L <= m1 && cnt < 400; lp++) for (let k = 0; k < G.beats && cnt < 400; k += G.n){ const m = lp*G.L + G.bt(k); if (m < m0 || m > m1) continue; cnt++; g.fillRect(toX(G.at + m/G.sp)-1, y, k === 0 ? 3 : 2, h); }
 }
 function drawPerformTimeline(X, y, W, viewOnly){
   const L = Math.max(showLength(), 1), tx = t => X + t/L*W, t0 = show.rec && show.rec.t0 ? show.rec.t0 : null;
@@ -12454,7 +12481,7 @@ function desktopRender(){
     smoothLayer, toggleLight, buildLight, mirrorHand, punchSplice, layerTris, charTris, orbPickV18, hsvHex, hexHsv, setPivotAt, partCenter, partLayer, layerHasClay, orb, diceMesh, updateOrb,
     filmClips, clipRange, setSwitch, addTakeToFilm, removeTakeEverywhere, cutHere, showLane, audioLanes, laneGain, drawEditorWin, editorWin, placeEditor, applyShotsMsg, applyPhMsg, liveMap, applyLive, handCamera, netCamHost, get play(){return play;}, filmAt, clipAt, migrateSeq,
     fxOf, fxChain, buildFx, songBuf, SONGS, musicPlayFrom, armsOf, updateArms, drawBodyDiagram, embGrab, climb, updateEmbodiedHands, embGripStart, embGripEnd, tryEat, importChar, importListWorld, mouthWorld, loadPitchWorklet, updateMonitor, get monitor(){return monitor;}, get musicSrc(){return musicSrc;}, ctrlRef:()=>ctrl,
-    PHASES, railNow, renderPreview, shotCam, placeChar, autoFiner, worldList:()=>worldList, startPoseCapture, tickPose, restMat, GUIDE_Q, renderer, xrUpdate, updateWins, winVisible, menuWin, updateEmbodied, followRoot, stepIn, riding, workView, toggleLight, overwriteVoice, punchSplice, sortVoices, animateDoodles, rebuildStroke, applyWorld, makeClayMat, FINISHES, finishTick, updateOutlines, faceCamPose, mirrorOnly, aacFromMP4, blendJoins, drawEditorWin, renderSong, SONGS, VC, vcLevel, bxIn, sendAllToPhone, worldName, get audioSrcs(){return audioSrcs;}, get audioPending(){return audioPending;}, exportBlender, get lastSave(){return lastSave;}, newFaceCam, poseShotCam, shotCam, partLayer, deleteTake, clearCharMotion, setSection, filmRange, limitOn, toggleLimit, offStage, deleteChar, charsWin, layersWin, drawUI, uiW:()=>UIW, hands, handFrame, updateSocks, sockVisuals, wearSock, recBall, updateRecBall, remoteTap, uiCtx, netSocks, buildSand, buildRope, buildLogs, dangleLegs, followBody, wobMain, audioDbg:()=>({n:audioSrcs.length, tok:audioToken, music:!!musicSrc, loop:!!(musicSrc && musicSrc.loop), dur:musicSrc && musicSrc.buffer ? +musicSrc.buffer.duration.toFixed(1) : 0, busy:[...songBusy]}), applyAudList, audioPlayFrom, audioStop, netAudioList, followHead, guideScale, guides, guideHands, guideHead, netGrabs, netGrabMove, netGrabEnd, endCharGrab, startCharGrab, moveCharGrab, onNet, netPoses, applyShowPose, addPart, partLayer, updateEmbodiedHands, embGripHeld, climb, updateRecording, riding, saveLocal, dupWorld, scrollAt, newClip, visibleK, setEditorTall, navUpdate, setLayerDown, renderFocused, rt, activateScene, updatePlay, keepNeck, get exporting(){ return exporting; }, trackAt, fixSkips, toggleBigPic, setAspect, exportSize, clipAt, filmLength, shotCam, giveCrown, updCrown, wearCrown, vrScrub, vrCut, autoArms, setShoulderAt, armsOf, TOOL_TABS, drawEditorWin, editorWin, layersWin, charsWin, transWin, startShowRec, cutShowRec, sendCarry, occupantOf, getRig:()=>rig, getMic:()=>micStream, getGuestRec:()=>guestRec, ensureMic, audioLanes, renderFilmAudio, cutHere, newSceneTimeline, getScene:()=>curScene, wavBytes, filmClips, crownOnPuppet, getCrown:()=>crownObj, makeCrownNow:()=>(crownObj = crownObj || makeCrown()), SONGS, renderSong, startPullAt, movePull, endPull, applyPulls, pullObj, tickPulls, updateShow, applyShowPose, showLength, facePage, charMeshes, currentShowTime, keyframesOf, startKf, moveKf, endKf, kfOn, kfDots, updateKfDots, randPick, SHARED, loadShared, sharedSong, songBuf, drawColor, trackAt, drawTracks, rebuildStroke, inStudio, toggleHide, viewHidden, subPool, updateSubs, editSub, setSub, askName, openRename, gum, gumPick, held, makeLayer, seamsOf, fixSeams, fixSeamsUI, gridLanes, renderGridFrame, propToLayer, brushMt, motionScrub, skyDome, dofMat, water, mirrorInFront, previewWin, updateMotionLine, bodyLines, drawWater, drawLens, drawExport, drawChars, drawWorld, setLayerMat, strokeData, applySkyPat, applyWorld, guideScale, stepOut, buildStrokeMesh, dupChar, lookRestOf, startTargetGrab, setEyeForward, oneToOne, previewWin, THREE, worldLayers, applyHostView, hostViewLive, netHostView, beginStroke, strokeTo, endStroke, setTool, partBox, partCenter, wobbleApply, wobbleRestore, wobMain, idleBlink, thirdsOn, snapMusic, songGrid, controlledKeys, snapShow, riding, uiPointer, cutHere, tidySwitches, shiftWalk, stepIn, updateEmbodied, show, goScene, ensureCuts, sceneCuts, get curSceneV(){return curScene;}, scenes:()=>scenes, offStage, transWin, restoreVoices, emptyTimeline, autoSortOnce, splitVoiceAt, splitByTalker, filmRange, setSwitch, renderFilmAudio, filmClips, pathFrames, touchesWorld, updateShow, inFrame, startScreenGrab, moveScreenGrab, endScreenGrab, bigScreen, get screenGrab(){return screenGrab;}, set gridHitT(v){gridHit=v;}, evalTake, autoAlignVoice, lineUpVoices, cycleChar, drawCharsWin, syncCharVoice, nearDock, pickToolTab, get hearVoice(){return hearVoice;}, updateCtrlModels, updatePivotDot, applyStage, NET, netHost, netJoin, netLeave, netAssign, netUnassign, playBuf, wsola, get netPose(){return netPose;}, drawTogether, railNow,
+    PHASES, railNow, renderPreview, shotCam, placeChar, autoFiner, worldList:()=>worldList, startPoseCapture, tickPose, restMat, GUIDE_Q, renderer, xrUpdate, updateWins, winVisible, menuWin, updateEmbodied, followRoot, stepIn, riding, workView, toggleLight, overwriteVoice, punchSplice, sortVoices, animateDoodles, rebuildStroke, applyWorld, makeClayMat, FINISHES, finishTick, updateOutlines, faceCamPose, mirrorOnly, aacFromMP4, blendJoins, drawEditorWin, renderSong, SONGS, VC, vcLevel, bxIn, sendAllToPhone, worldName, get audioSrcs(){return audioSrcs;}, get audioPending(){return audioPending;}, exportBlender, get lastSave(){return lastSave;}, newFaceCam, poseShotCam, shotCam, partLayer, deleteTake, clearCharMotion, setSection, filmRange, limitOn, toggleLimit, offStage, deleteChar, charsWin, layersWin, drawUI, uiW:()=>UIW, hands, handFrame, updateSocks, sockVisuals, wearSock, recBall, updateRecBall, remoteTap, uiCtx, netSocks, buildSand, buildRope, buildLogs, dangleLegs, followBody, wobMain, audioDbg:()=>({n:audioSrcs.length, tok:audioToken, music:!!musicSrc, loop:!!(musicSrc && musicSrc.loop), dur:musicSrc && musicSrc.buffer ? +musicSrc.buffer.duration.toFixed(1) : 0, busy:[...songBusy]}), applyAudList, audioPlayFrom, audioStop, netAudioList, followHead, guideScale, guides, guideHands, guideHead, netGrabs, netGrabMove, netGrabEnd, endCharGrab, startCharGrab, moveCharGrab, onNet, netPoses, applyShowPose, addPart, partLayer, updateEmbodiedHands, embGripHeld, climb, updateRecording, riding, saveLocal, dupWorld, scrollAt, newClip, visibleK, setEditorTall, navUpdate, setLayerDown, renderFocused, rt, activateScene, updatePlay, keepNeck, get exporting(){ return exporting; }, trackAt, fixSkips, toggleBigPic, setAspect, exportSize, clipAt, filmLength, shotCam, giveCrown, updCrown, wearCrown, vrScrub, vrCut, autoArms, setShoulderAt, armsOf, TOOL_TABS, drawEditorWin, editorWin, layersWin, charsWin, transWin, startShowRec, cutShowRec, sendCarry, occupantOf, getRig:()=>rig, getMic:()=>micStream, getGuestRec:()=>guestRec, ensureMic, audioLanes, renderFilmAudio, cutHere, newSceneTimeline, getScene:()=>curScene, wavBytes, filmClips, crownOnPuppet, getCrown:()=>crownObj, makeCrownNow:()=>(crownObj = crownObj || makeCrown()), SONGS, renderSong, startPullAt, movePull, endPull, applyPulls, pullObj, tickPulls, updateShow, applyShowPose, showLength, facePage, charMeshes, currentShowTime, keyframesOf, startKf, moveKf, endKf, kfOn, kfDots, updateKfDots, randPick, SHARED, loadShared, sharedSong, songBuf, drawColor, trackAt, drawTracks, rebuildStroke, inStudio, dragSound, snapShow, toggleHide, viewHidden, subPool, updateSubs, editSub, setSub, askName, openRename, gum, gumPick, held, makeLayer, seamsOf, fixSeams, fixSeamsUI, gridLanes, renderGridFrame, propToLayer, brushMt, motionScrub, skyDome, dofMat, water, mirrorInFront, previewWin, updateMotionLine, bodyLines, drawWater, drawLens, drawExport, drawChars, drawWorld, setLayerMat, strokeData, applySkyPat, applyWorld, guideScale, stepOut, buildStrokeMesh, dupChar, lookRestOf, startTargetGrab, setEyeForward, oneToOne, previewWin, THREE, worldLayers, applyHostView, hostViewLive, netHostView, beginStroke, strokeTo, endStroke, setTool, partBox, partCenter, wobbleApply, wobbleRestore, wobMain, idleBlink, thirdsOn, snapMusic, songGrid, controlledKeys, snapShow, riding, uiPointer, cutHere, tidySwitches, shiftWalk, stepIn, updateEmbodied, show, goScene, ensureCuts, sceneCuts, get curSceneV(){return curScene;}, scenes:()=>scenes, offStage, transWin, restoreVoices, emptyTimeline, autoSortOnce, splitVoiceAt, splitByTalker, filmRange, setSwitch, renderFilmAudio, filmClips, pathFrames, touchesWorld, updateShow, inFrame, startScreenGrab, moveScreenGrab, endScreenGrab, bigScreen, get screenGrab(){return screenGrab;}, set gridHitT(v){gridHit=v;}, evalTake, autoAlignVoice, lineUpVoices, cycleChar, drawCharsWin, syncCharVoice, nearDock, pickToolTab, get hearVoice(){return hearVoice;}, updateCtrlModels, updatePivotDot, applyStage, NET, netHost, netJoin, netLeave, netAssign, netUnassign, playBuf, wsola, get netPose(){return netPose;}, drawTogether, railNow,
     deleteHeld, animateDoodles, setDoodleAnim, copyEye, applyFace, get lastDoodle(){return lastDoodle;},
     findGrabTarget, startSetGrab, startLayerGrab, moveLayerGrab, endLayerGrab, centerPart, duplicateHeld, get blockGrab(){return blockGrab;},
     get rec(){return rec;}, get play(){return play;}, get stroke(){return stroke;}};
