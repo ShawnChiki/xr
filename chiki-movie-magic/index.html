@@ -124,7 +124,7 @@ import { GLTFLoader } from 'three/addons/loaders/GLTFLoader.js';
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '584';
+const VERSION = '585';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -4849,11 +4849,11 @@ function drawDEdit(X,W){
 }
 
 /* voices: each character can have its own voice sound, used whenever you record as it */
-function charVoiceRow(X,W,y){
-  const c = selChar() || show.chars[0]; if (!c) return y;
+function charVoiceRow(X,W,y,cc){
+  const c = cc || selChar() || show.chars[0]; if (!c) return y;
   const i = show.chars.indexOf(c);
   txt('Voice for '+c.name, X, y+14, 16, '#ffd400','left',700);
-  if (show.chars.length > 1){ button(X+W-84,y,38,30,'◀',false,()=>{ state.selChar = show.chars[(i-1+show.chars.length)%show.chars.length].id; requestUI(); },'#ff2d95');
+  if (show.chars.length > 1 && !cc){ button(X+W-84,y,38,30,'◀',false,()=>{ state.selChar = show.chars[(i-1+show.chars.length)%show.chars.length].id; requestUI(); },'#ff2d95');
     button(X+W-40,y,38,30,'▶',false,()=>{ state.selChar = show.chars[(i+1)%show.chars.length].id; requestUI(); },'#ff2d95'); }
   return y+40;
 }
@@ -4864,10 +4864,10 @@ function syncCharVoice(c){   // every voice clip this character already said get
   for (const list of lists) for (const a of list) if (a.cid === c.id){ a.fxp = JSON.parse(JSON.stringify(fx)); a.fx = c.voiceFx || a.fx; a.pitch = c.voicePitch || 0; }
   sceneDirty = true;
 }
-function drawCVoice(X,W){
-  txt('Voice', X, 100, 26);
+function drawCVoice(X,W,cc){
+  if (!cc) txt('Voice', X, 100, 26);
   if (!show.chars.length){ para(['Make a puppet first.'], X, 136, 15); return; }
-  const c = selChar() || show.chars[0]; syncCharVoice(c); let y = charVoiceRow(X,W,116);
+  const c = cc || selChar() || show.chars[0]; syncCharVoice(c); let y = charVoiceRow(X,W,116,cc);
   y = drawFxRack(X, y, W, fxOf(c,'voiceFxp','voiceFx'), ()=>c.voicePitch||0, v=>{ c.voicePitch = v; }, ()=>{ sceneDirty = true; monT = 0; syncCharVoice(c); });
   const hw = (W-8)/2;
   button(X,y+6,hw,46,state.monitor ? '🔊 Hearing myself' : '🔈 Hear myself live',!!state.monitor,async ()=>{ state.monitor = !state.monitor; if (state.monitor){ state.mic = true; await ensureMic(); } monT = 0; requestUI(); },'#34c759');
@@ -4890,31 +4890,35 @@ function voiceFromChar(clip, cid){ const c = cid != null ? charById(cid) : null;
 const FOCUS_DEF = {amt:0, auto:true, dist:3};
 const focusOf = tk => (tk && tk.focus) || state.focus || FOCUS_DEF;
 const dofMat = new THREE.ShaderMaterial({
-  uniforms:{tColor:{value:null}, tDepth:{value:null}, near:{value:0.01}, far:{value:5000}, focus:{value:3}, amt:{value:0}, band:{value:0}, tilt:{value:0}, texel:{value:new THREE.Vector2(1/512,1/288)}},
+  uniforms:{tColor:{value:null}, tDepth:{value:null}, near:{value:0.01}, far:{value:5000}, focus:{value:3}, amt:{value:0}, band:{value:0}, tilt:{value:0}, texel:{value:new THREE.Vector2(1/512,1/288)}, radScale:{value:2.5}},
   vertexShader:`varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }`,
-  fragmentShader:`uniform sampler2D tColor; uniform sampler2D tDepth; uniform float near; uniform float far; uniform float focus; uniform float amt; uniform float band; uniform float tilt; uniform vec2 texel; varying vec2 vUv;
+  fragmentShader:`uniform sampler2D tColor; uniform sampler2D tDepth; uniform float near; uniform float far; uniform float focus; uniform float amt; uniform float band; uniform float tilt; uniform vec2 texel; uniform float radScale; varying vec2 vUv;
     float lin(float d){ float z = d*2.0-1.0; return 2.0*near*far/(far+near - z*(far-near)); }
     // sharp inside the crisp zone around the focus, softer the further in front or behind; tilt-shift also softens the top and bottom of the frame
     float coc(float d, vec2 uv){ float k = max(0.0, abs(d-focus) - band*focus)/max(d, 1e-4) * amt * 26.0;
       if (tilt > 0.5) k = max(k*1.3, smoothstep(0.22, 1.0, abs(uv.y - 0.5)*2.0) * amt * 15.0);
       return clamp(k, 0.0, 22.0); }
+    // a lens-like blur: a spiral of samples out to the biggest blur; each one only counts where its own blur reaches this pixel,
+    // so soft things in front spill over sharp things behind them (like a real lens) and sharp things never smear
     void main(){
       float d = lin(texture2D(tDepth, vUv).x), c = coc(d, vUv);
-      vec4 acc = texture2D(tColor, vUv); float w = 1.0;
-      for (int i=0; i<32; i++){
-        float r = sqrt((float(i)+0.5)/32.0), a = float(i)*2.39996;
-        vec2 uv2 = vUv + vec2(cos(a), sin(a))*r*c*texel;
-        float d2 = lin(texture2D(tDepth, uv2).x), c2 = coc(d2, uv2);
-        float ww = d2 < d ? clamp(c2/max(r*c, 0.5), 0.0, 1.0) : 1.0;   // sharp things in front don't smear backwards
-        acc += texture2D(tColor, uv2)*ww; w += ww;
+      vec3 col = texture2D(tColor, vUv).rgb; float tot = 1.0, rad = radScale, ang = 0.0;
+      for (int i=0; i<400; i++){
+        if (rad >= 22.0) break;
+        vec2 uv2 = vUv + vec2(cos(ang), sin(ang))*texel*rad;
+        vec3 sc = texture2D(tColor, uv2).rgb; float d2 = lin(texture2D(tDepth, uv2).x), s2 = coc(d2, uv2);
+        if (d2 > d) s2 = clamp(s2, 0.0, c*2.0);   // things behind can't blur over something nearer than them
+        float m = smoothstep(rad - 0.5, rad + 0.5, s2);
+        col += mix(col/tot, sc, m); tot += 1.0;
+        rad += radScale/rad; ang += 2.39996323;
       }
-      gl_FragColor = acc/w;
+      gl_FragColor = vec4(col/tot, 1.0);
       if (tilt > 0.5){ float gy = dot(gl_FragColor.rgb, vec3(0.299, 0.587, 0.114)); gl_FragColor.rgb = max(vec3(0.0), mix(vec3(gy), gl_FragColor.rgb, 1.15)); }   // the toy-model look: a touch more colour
       #include <colorspace_fragment>
     }`, depthTest:false, depthWrite:false});
 const dofScene = new THREE.Scene(), dofCam = new THREE.OrthographicCamera(-1,1,1,-1,0,1);
 { const q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), dofMat); q.frustumCulled = false; dofScene.add(q); }
-const dofRTs = new WeakMap();
+const dofRTs = new WeakMap(), DESK_DOF = {};
 function dofTarget(r, w, h){
   let t = dofRTs.get(r);
   if (!t || t.width !== w || t.height !== h){ if (t) t.dispose(); const dt = new THREE.DepthTexture(w, h); dt.format = THREE.DepthStencilFormat; dt.type = THREE.UnsignedInt248Type; t = new THREE.WebGLRenderTarget(w, h, {samples:4, stencilBuffer:true, depthTexture:dt}); dofRTs.set(r, t); }
@@ -4944,7 +4948,18 @@ function renderFocused(r, cam, target, f, snap){
   r.setRenderTarget(t); r.render(scene, cam);
   const u = dofMat.uniforms; u.tColor.value = t.texture; u.tDepth.value = t.depthTexture; u.near.value = cam.near; u.far.value = cam.far;
   u.focus.value = resolveFocus(f, cam, snap); u.amt.value = f.amt; u.band.value = f.band || 0; u.tilt.value = f.tilt ? 1 : 0; u.texel.value.set(1/sz[0], 1/sz[1]).multiplyScalar(sz[1]/288);
+  u.radScale.value = exporting ? 0.7 : renderer.xr.isPresenting ? (perfMode === 'sharp' ? 2 : 3.2) : 1.1;   // the film export takes the most samples
   r.setRenderTarget(target); r.render(dofScene, dofCam);
+}
+// on a computer screen: blur straight into a box of the window (vx, vy from the bottom, CSS px), at the screen's own sharpness
+function renderFocusedBox(cam, f, vx, vy, vw, vh){
+  const r = renderer;
+  if (!f || !(f.amt > 0.001) || !perfP().dof){ r.setScissorTest(true); r.setScissor(vx,vy,vw,vh); r.setViewport(vx,vy,vw,vh); r.render(scene, cam); return; }
+  const pr = r.getPixelRatio(), w = Math.max(16, Math.round(vw*pr)), h = Math.max(16, Math.round(vh*pr)), t = dofTarget(DESK_DOF, w, h);
+  r.setRenderTarget(t); r.render(scene, cam);
+  const u = dofMat.uniforms; u.tColor.value = t.texture; u.tDepth.value = t.depthTexture; u.near.value = cam.near; u.far.value = cam.far;
+  u.focus.value = resolveFocus(f, cam, false); u.amt.value = f.amt; u.band.value = f.band || 0; u.tilt.value = f.tilt ? 1 : 0; u.texel.value.set(1/w, 1/h).multiplyScalar(h/288); u.radScale.value = 1.1;
+  r.setRenderTarget(null); r.setScissorTest(true); r.setScissor(vx,vy,vw,vh); r.setViewport(vx,vy,vw,vh); r.render(dofScene, dofCam);
 }
 function previewFocusTake(){
   if (state.phase==='edit'){ const f = filmAt(play ? play.t : shots.playhead); return f ? f.tk : null; }
@@ -7797,7 +7812,15 @@ function whoRow(X, y, W, a){
 let hearVoice = null;   // listening to one voice from the strip
 function tickHear(){ if (!hearVoice) return; const t = hearVoice.from + (performance.now()-hearVoice.t0)/1000; if (t >= hearVoice.end){ hearVoice = null; } requestUI(); }
 function drawTracks(X,W){ drawShowRows(X,W,false); }
-function drawAudio(X,W){ drawShowRows(X,W,true); }
+function drawAudio(X,W){   // stepped into a puppet: its voice is right here too (pitch, effects, hear yourself)
+  const emb = show.embodied && show.embodied.c;
+  if (!emb){ drawShowRows(X,W,true); return; }
+  const tab = state.audTab || 'voice', bw = Math.min(150, (W-110)/2);
+  button(X+W-2*bw-8, 80, bw, 36, '🗣 '+fitStr(emb.name, bw-40), tab === 'voice', ()=>{ state.audTab = 'voice'; requestUI(); }, '#ff2d95');
+  button(X+W-bw, 80, bw, 36, '🎙 Lines', tab === 'lines', ()=>{ state.audTab = 'lines'; requestUI(); }, '#00c7be');
+  if (tab === 'lines'){ drawShowRows(X,W,true); return; }
+  txt('Voices', X, 100, 26); drawCVoice(X, W, emb);
+}
 function drawShowRows(X,W,aud){
   txt(aud ? 'Voices' : 'Motion', X, 100, 26);
   const rows = [];
@@ -12934,15 +12957,14 @@ function desktopRender(){
       Object.assign(ovCv.style, {display:'block', left:vx+'px', top:((ph ? 40 : 0) + H-vy-vh)+'px', width:vw+'px', height:vh+'px'});
     } else {
       ovCv.style.display = 'none';
-      renderer.setScissorTest(true); renderer.setScissor(vx,vy,vw,vh); renderer.setViewport(vx,vy,vw,vh);
-      withShotView(() => renderer.render(scene, shotCam)); edPic = ph ? null : {x:vx, y:H - vy - vh, w:vw, h:vh};
+      withShotView(() => renderFocusedBox(shotCam, focusOf(previewFocusTake()), vx, vy, vw, vh)); edPic = ph ? null : {x:vx, y:H - vy - vh, w:vw, h:vh};
     }
     renderer.setScissorTest(false); renderer.setViewport(0,0,W,H);
     return;
   }
   if (!ph) edLayout(false);
   renderer.setViewport(0,0,W,H);
-  if (vcam.on){ withShotView(() => renderer.render(scene, camera)); return; }   // VCam: the whole screen is the shot, as the film will see it
+  if (vcam.on){ withShotView(() => renderFocusedBox(camera, focusOf(selTake()), 0, 0, W, H)); renderer.setScissorTest(false); renderer.setViewport(0,0,W,H); return; }   // VCam: the whole screen is the shot, as the film will see it
   renderer.render(scene, camera);
   if (state.phase==='shoot' || (state.phase==='perform' && selTake())){
     const r = ASPECTS[shots.aspect]; const iw = r>=1 ? 380 : 220, ih = iw/r;
@@ -12950,7 +12972,7 @@ function desktopRender(){
     renderer.setScissorTest(true); renderer.setScissor(ix-4,iy-4,iw+8,ih+8); renderer.setViewport(ix-4,iy-4,iw+8,ih+8);
     renderer.setClearColor(rec && rec.phase==='rec' ? '#ff3b30' : '#ffd400'); renderer.clear();
     renderer.setScissor(ix,iy,iw,ih); renderer.setViewport(ix,iy,iw,ih);
-    withShotView(() => renderer.render(scene, shotCam));
+    withShotView(() => renderFocusedBox(shotCam, focusOf(previewFocusTake()), ix, iy, iw, ih));
     renderer.setScissorTest(false); renderer.setViewport(0,0,W,H); renderer.setClearColor('#000');
   }
 }
