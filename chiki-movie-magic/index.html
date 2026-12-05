@@ -186,7 +186,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '606';
+const VERSION = '607';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -8426,9 +8426,18 @@ function tickPose(dt){
   beep(1320, 0.2); sceneDirty = true; toast('Pose set: sculpt the hands around the see-through controllers'); requestUI();
 }
 /* ---------------- character outline / glow: an inflated back-face shell around every part, a set width on screen ---------------- */
-function outlineMat(){
-  return new THREE.ShaderMaterial({uniforms:{uW:{value:0.006}, uCol:{value:new THREE.Color('#ffffff')}, uA:{value:1}},
-    vertexShader:`uniform float uW; void main(){ vec3 p = position, n = normal;
+function outlineMat(base, B){   // B: a hand's bend (its clay's uniforms), so the line bends with a sculpted arm instead of staying straight
+  const U = base ? base.uniforms : {uW:{value:0.006}, uCol:{value:new THREE.Color('#ffffff')}, uA:{value:1}};
+  return new THREE.ShaderMaterial({uniforms: B ? {...U, uBend:B.uBend, uBM:B.uBM, uRh:B.uRh, uS:B.uS, uD:B.uD, uBW:B.uBW} : U, defines: B ? {BEND:1} : {},
+    vertexShader:`uniform float uW;
+      #ifdef BEND
+      uniform float uBend; uniform mat4 uBM, uRh; uniform vec3 uS, uD; uniform vec2 uBW;
+      #endif
+      void main(){ vec3 p = position, n = normal;
+      #ifdef BEND
+      if (uBend > 0.5){ vec3 pr = (uRh*vec4(position,1.0)).xyz; float bt = clamp(dot(pr - uS, uD)/max(dot(uD, uD), 1e-6), 0.0, 1.0), bw = smoothstep(uBW.x, max(uBW.x + 0.02, uBW.y), bt);
+        n = normalize(mix(mat3(uBM)*n, n, bw)); p = mix((uBM*vec4(p,1.0)).xyz, p, bw); }
+      #endif
       #ifdef USE_INSTANCING
       p = (instanceMatrix*vec4(p,1.0)).xyz; n = mat3(instanceMatrix)*n;
       #endif
@@ -8505,6 +8514,10 @@ function updateOutlines(){
     if (on){ M.uniforms.uW.value = (O.w ?? 0.006)*(glow ? 2.2 : 1); M.uniforms.uCol.value.set(O.col || '#ffffff'); M.uniforms.uA.value = glow ? 0.5 : 1;
       M.transparent = glow; M.depthWrite = !glow; M.blending = glow ? THREE.AdditiveBlending : THREE.NormalBlending;
       M.stencilWrite = sil; M.stencilRef = ref; M.stencilFunc = sil ? THREE.NotEqualStencilFunc : THREE.AlwaysStencilFunc; }
+    const BM = c._olBend || (c._olBend = new Map());   // hands with bendy arms get their own line material that bends the same way
+    if (on) for (const bm of BM.values()){ bm.transparent = M.transparent; bm.depthWrite = M.depthWrite; bm.blending = M.blending; bm.stencilWrite = M.stencilWrite; bm.stencilRef = M.stencilRef; bm.stencilFunc = M.stencilFunc; }
+    const olFor = o => { const B = o.material && o.material.userData && o.material.userData.uBend ? o.material.userData : null; if (!B) return M;
+      let bm = BM.get(o.material); if (!bm){ bm = outlineMat(M, B); bm.side = M.side; bm.transparent = M.transparent; bm.depthWrite = M.depthWrite; bm.blending = M.blending; bm.stencilWrite = M.stencilWrite; bm.stencilRef = M.stencilRef; bm.stencilFunc = M.stencilFunc; BM.set(o.material, bm); } return bm; };
     c.root.traverse(o => {
       if (o.userData.isOutline || !(o.isMesh)) return;
       { const m = o.material; if (m && !Array.isArray(m) && (m.userData.olRef || 0) !== ref){ m.userData.olRef = ref; m.stencilWrite = !!ref; m.stencilRef = ref; m.stencilFunc = THREE.AlwaysStencilFunc; m.stencilZPass = ref ? THREE.ReplaceStencilOp : THREE.KeepStencilOp; } }
@@ -8512,15 +8525,16 @@ function updateOutlines(){
       let t = o.userData.ol;
       const ok = on && o.geometry && o.geometry.attributes.normal && !(o.material && (o.material.transparent || o.material.isShaderMaterial || o.material.isMeshBasicMaterial)) && o !== c.lookT && o.parent !== c.lookT;
       if (!ok){ if (t){ o.remove(t); o.userData.ol = null; } return; }
+      const OM = olFor(o); if (t && t.material !== OM) t.material = OM;
       if (!t || t.geometry !== o.geometry || t.isInstancedMesh !== !!o.isInstancedMesh){ if (t) o.remove(t);
-        t = o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, M, o.count) : new THREE.Mesh(o.geometry, M);
+        t = o.isInstancedMesh ? new THREE.InstancedMesh(o.geometry, OM, o.count) : new THREE.Mesh(o.geometry, OM);
         if (o.isInstancedMesh) t.instanceMatrix = o.instanceMatrix;
         t.userData.isOutline = true; t.frustumCulled = false; t.raycast = () => {}; o.add(t); o.userData.ol = t; }
       if (o.isInstancedMesh) t.count = o.count;
       t.renderOrder = sil ? 5 : 0;   // after the whole puppet is drawn
       t.visible = o.visible !== false;
     });
-    if (!on){ c._olMat.dispose(); c._olMat = null; }
+    if (!on){ c._olMat.dispose(); c._olMat = null; for (const bm of BM.values()) bm.dispose(); BM.clear(); }
   }
 }
 function drawCLook(X,W){
@@ -14871,7 +14885,7 @@ function desktopRender(){
   if (!loaded){ const L = makeLayer('Ground', 0.1); state.activeWorld = L.id; genIsland(L); setAspect('1:1'); }
   window.__envReady = true; for (const L of layers) if (layerShiny(L) && L.mat){ L.mat.envMap = skyTex; L.mat.needsUpdate = true; }
   requestUI(); checkUpdate(); setInterval(checkUpdate, 5*60*1000);
-  window.__cmm = {wsGet:()=>ws, drawKbWin, kbCanvas, smoothSamples, motionStats, trackWith, trRaw, smAmt, fixSkitters, setPartSmooth, mvRows, mvSegs, trOf, scenes:()=>scenes, curScene:()=>curScene, undo, wsU, musicPos, musicSpeedAt, buildStrokeMesh, turnUpq, DOODLES, state, shots, show, views, layers:()=>layers, applyOp, dirty, serialize, deserialize, rig, camera, scene, undo, redo, controls,
+  window.__cmm = {wsGet:()=>ws, armsOf, hexRgb, drawKbWin, kbCanvas, smoothSamples, motionStats, trackWith, trRaw, smAmt, fixSkitters, setPartSmooth, mvRows, mvSegs, trOf, scenes:()=>scenes, curScene:()=>curScene, undo, wsU, musicPos, musicSpeedAt, buildStrokeMesh, turnUpq, DOODLES, state, shots, show, views, layers:()=>layers, applyOp, dirty, serialize, deserialize, rig, camera, scene, undo, redo, controls,
     setPhase, openPage, startRecording, stopRecording, startPlay, stopPlay, exportMP4, filmLength, newScene, setAspect,
     newCharacter, placeChar, deleteChar, startShowRec, cutShowRec, playShow, stopShow, startCharGrab, moveCharGrab, endCharGrab, findCharAt,
     layerById, charById, addKeyAt, deleteKey, lensNudge, findBlockAt, startBlockGrab, moveBlockGrab, endBlockGrab, beginStroke, setTool, activeLayer,
