@@ -189,7 +189,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '617';
+const VERSION = '619';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -5145,6 +5145,7 @@ function dropShowUndo(){ const keep = r => r.type!=='show'; const u = undoStack.
 function goScene(id){
   if (show.rec || rec || show.embodied){ if (show.embodied) toast('Step out of the puppet first'); return; }
   stopShow(); stopPlay(); activateScene(id); dropShowUndo(); show.t = 0; ensureCuts(); shots.playhead = 0;   // Edit follows: this scene's own timeline
+  if (state.phase === 'edit') autoStackTakes();
   const T = sceneTakes(); shots.sel = T.length ? T[T.length-1].id : null; pathDirty = true;
   toast(sceneById(curScene).name); requestUI();
 }
@@ -9017,6 +9018,7 @@ function setPhase(id){
   const from = stageName(state.phase), to = stageName(id);
   if (from !== to){ captureView(from); }
   state.phase=id; state.dialOpen=false; state.page = FIRST_PAGE[id] || 'soon'; state.confirm=null; state.rename=null;
+  if (id === 'edit') autoStackTakes();   // every take you filmed shows up on the timeline
   if (NET.guest) state.page = FIRST_PAGE[id] || 'together';
   if (from !== to){ applyView(to); if (to==='studio' && !selChar() && show.chars.length) state.selChar = show.chars[0].id; }
   if (renderer.xr.isPresenting){   // the studio and the editor stand level; your turned view of the world is kept for when you go back
@@ -9034,6 +9036,7 @@ function uiPointer(win, type, x, y){
   if (type==='down'){
     const hs = win.hits;
     for (let i=hs.length-1;i>=0;i--){ const h=hs[i];
+      if (!h.fn && (h.wheel || h.list)) continue;   // wheel and scroll areas never swallow a tap
       if (x>=h.x && x<=h.x+h.w && y>=h.y && y<=h.y+h.h){ drag=h; h.fn && h.fn(x,y); pulse('right',0.25,15); break; } }
   } else if (type==='move'){ if (drag && drag.drag) drag.drag(x,y); }
   else { if (drag && drag.up) drag.up(x,y); drag=null; }
@@ -9161,7 +9164,7 @@ function vcamUpdate(dt){
   el.addEventListener('wheel', e => { e.preventDefault(); state.fov = fovOfZoom(clamp(zoomOf(state.fov) - e.deltaY*0.0012, 0, 1)); }, {passive:false});
 }
 // a tap on a panel happens when the finger lifts without sliding; sliding scrolls the column. Sliders still drag straight away.
-function hitAt(win, x, y){ const hs = win.hits || []; for (let i=hs.length-1;i>=0;i--){ const h = hs[i]; if (x>=h.x && x<=h.x+h.w && y>=h.y && y<=h.y+h.h) return h; } return null; }
+function hitAt(win, x, y){ const hs = win.hits || []; for (let i=hs.length-1;i>=0;i--){ const h = hs[i]; if (!h.fn && (h.wheel || h.list)) continue; if (x>=h.x && x<=h.x+h.w && y>=h.y && y<=h.y+h.h) return h; } return null; }
 function attachPanel(win){
   let down = false, pend = null;
   const xy = e => { const r = win.canvas.getBoundingClientRect(); return [(e.clientX-r.left)/r.width*win.cw, (e.clientY-r.top)/r.height*win.ch]; };
@@ -12977,18 +12980,29 @@ function setSwitch(c, u, k){
 }
 function nextTakeNo(){   // take numbers count up within each scene (a new scene starts at Take 1)
   let n = 0; for (const t of shots.takes) if ((t.sceneId ?? 1) === curScene){ const m = /^Take (\d+)$/.exec(t.name || ''); if (m) n = Math.max(n, +m[1]); } return n + 1; }
+function autoStackTakes(){   // one timeline per scene: every clip of it carries every take of the scene as a lane, in take order (not ones you dropped on purpose)
+  if (NET.guest || shots._whole) return 0; ensureCuts();
+  const all = shots.takes.filter(t => (t.sceneId ?? 1) === curScene && !t.offFilm && t.samples && t.samples.length);
+  const clips = shots.seq.filter(c => { const t0 = takeById(c.takes[0]); return t0 && (t0.sceneId ?? 1) === curScene; });
+  if (!clips.length){ if (all.length){ shots.seq.push(newClip([all[0].id])); return autoStackTakes() + 1; } return 0; }
+  let added = 0;
+  for (const c of clips){ const want = [...new Set([...c.takes, ...all.map(t => t.id)])].sort((a, b) => a - b).slice(0, 48);
+    if (want.length === c.takes.length && want.every((id, k) => id === c.takes[k])) continue;
+    added += want.length - c.takes.length; const old = c.takes.slice(); c.takes = want;
+    c.sw = c.sw.map(s => ({t:s.t, k:Math.max(0, want.indexOf(old[s.k]))})); }   // its cuts still point at the same takes
+  if (added > 0){ sceneDirty = true; if (play) play.clipId = null; toast('Every take is on the timeline ('+added+' lane'+(added>1?'s':'')+' added)'); requestUI(); }
+  return added;
+}
 function stackMissingTakes(){   // takes of this scene that aren't anywhere in the film: onto the clip under the playhead (up to 16 lanes), the rest onto new clips
   const inF = takesInFilm(), miss = shots.takes.filter(t => (t.sceneId ?? 1) === curScene && !inF.has(t.id) && t.samples && t.samples.length); if (!miss.length) return;
-  const b = editSnap(), f = clipAt(shots.playhead), c = f && f.c; let n = 0;
-  for (const tk of miss){ if (c && (clipScene(c) ?? curScene) === (tk.sceneId ?? 1) && c.takes.length < 16) c.takes.push(tk.id); else addTakeToFilm(tk); n++; }
+  const b = editSnap(); let n = 0;
+  for (const tk of miss){ delete tk.offFilm; addTakeToFilm(tk); n++; }
   pushShotsUndo(b); sceneDirty = true; if (play) play.clipId = null; toast(n+' take'+(n>1?'s':'')+' put on the timeline (X undoes)'); requestUI(); }
-function addTakeToFilm(tk){
+function addTakeToFilm(tk){   // one timeline per scene: a new take becomes one more lane on every clip of its scene (never a new clip tacked on after the end)
   ensureCuts();
-  if (state.stackTakes !== false){
-    for (let i=shots.seq.length-1;i>=0;i--){ const c = shots.seq[i], t0 = takeById(c.takes[0]);
-      if (t0 && (t0.sceneId ?? 1) === (tk.sceneId ?? 1) && c.takes.length < 16){ c.takes.push(tk.id); return true; } }
-  }
-  shots.seq.push(newClip([tk.id])); return false;
+  const sid = tk.sceneId ?? 1, mine = shots.seq.filter(c => { const t0 = takeById(c.takes[0]); return t0 && (t0.sceneId ?? 1) === sid; });
+  if (mine.length){ for (const c of mine) if (!c.takes.includes(tk.id) && c.takes.length < 48) c.takes.push(tk.id); return true; }
+  shots.seq.push(newClip([tk.id])); return false;   // the scene's first take starts its timeline
 }
 function removeTakeEverywhere(id){
   for (const cut of (shots.cuts && shots.cuts.length ? shots.cuts : [{seq:shots.seq}])){
@@ -13096,7 +13110,12 @@ function drawEditor(X, Y, W, big){
     hit(xa-12, Y-4, 24, rh+8, setA, setA); hit(xb-12, Y-4, 24, rh+8, setB, setB); }
   let y = Y + rh + 6;
   // video lanes
-  const nl = clamp(Math.max(1, ...shots.seq.map(c=>c.takes.length)), 1, 16), lh = big ? [nl > 6 ? 24 : 32, nl > 9 ? 26 : nl > 6 && !state.edTall ? 30 : 44, nl > 9 ? 40 : 64][state.edRowV ?? 1] : (nl > 8 ? 17 : nl > 4 ? 22 : 30);   // every take lane a clip has (up to 16, like the grid); more lanes, thinner rows
+  const nl = clamp(Math.max(1, ...shots.seq.map(c=>c.takes.length)), 1, 48), lh = big ? [nl > 6 ? 24 : 32, nl > 6 && !state.edTall ? 30 : 44, 64][state.edRowV ?? 1] : (nl > 4 ? 22 : 30);
+  // the video lanes get their own scroll (bar on the right, or the wheel over the lane names), like Premiere; the sound lanes below scroll on their own
+  const vY = y, vFull = nl*lh, avail = (wsTLH ?? (editorWin.ch - 70)) - vY, nAud = audioLanes().length, audNeed = (big ? 40 : 22) + Math.min(nAud, 3)*(big ? [34, 46, 70][state.edRowA ?? 1] : 24);
+  const vh = vFull <= avail - audNeed ? vFull : Math.max(Math.min(vFull, 3*lh), Math.min(vFull, Math.floor(nAud ? Math.max(avail - audNeed, avail*0.5) : avail)));
+  const vMaxOff = Math.max(0, vFull - vh), vOff = state.vScroll = clamp(state.vScroll || 0, 0, vMaxOff), hV0 = hits.length;
+  const vTop = vOff > 0 ? vY - 1 : vY - 10; g.save(); g.beginPath(); g.rect(X - 4, vTop, W + 8, vh + vY - vTop + 2); g.clip(); g.translate(0, -vOff);
   const clips = filmClips();
   const curF = clipAt(play && play.mode==='film' ? play.t : shots.playhead), cutHandles = [];
   const onK = curF ? visibleK(curF.c, curF.u) : -1;
@@ -13166,7 +13185,16 @@ function drawEditor(X, Y, W, big){
               if (state._cutDrag) pushShotsUndo(state._cutDrag); state._cutDrag = null; sceneDirty = true; if (play) play.clipId = null; toast('Joined back into one clip (X undoes)'); requestUI(); return; }
             toast('These are two different clips: pick one and use Drop clip to remove it'); }
           if (state._cutDrag && J && J.moved) pushShotsUndo(state._cutDrag); state._cutDrag = null; }); } }
-  y += nl*lh + 4;
+  g.restore();
+  { const mine = hits.splice(hV0); for (const h of mine){ const y1 = h.y - vOff, a1 = Math.max(y1, vTop), a2 = Math.min(y1 + h.h, vY + vh); if (a2 - a1 > 4) hits.push({...h, y:a1, h:a2 - a1}); } }   // taps follow the scroll
+  if (vMaxOff > 0){ const bx = X + W - 9, th = Math.max(24, vh*vh/vFull), ty0 = vY + (vh - th)*vOff/vMaxOff;   // the scrollbar: drag it, or wheel over the lane names
+    rr(bx, vY, 8, vh - 4, 4, 'rgba(255,255,255,0.08)'); rr(bx, ty0, 8, th, 4, '#ffd400');
+    const drag = (px, py) => { state.vScroll = clamp((py - vY - th/2)/Math.max(1, vh - th)*vMaxOff, 0, vMaxOff); requestUI(); };
+    hit(bx - 6, vY, 20, vh, (px, py) => drag(px, py), (px, py) => drag(px, py));
+    hits.push({x:X, y:vY, w:lab, h:vh, wheel:(px, dy) => { state.vScroll = clamp((state.vScroll || 0) + dy*0.6, 0, vMaxOff); requestUI(); }});
+    if (vOff > 2) txt('▲ '+Math.ceil(vOff/lh), X + lab/2, vY - 2, 10, '#ffd400', 'center', 800);
+    if (vOff < vMaxOff - 2) txt('▼ '+Math.ceil((vMaxOff - vOff)/lh), X + lab/2, vY + vh + 2, 10, '#ffd400', 'center', 800); }
+  y = vY + vh + 4;
   // "Seen only": per clip, voices play only while their character is in the camera's picture
   { const sh = big ? 40 : 22, anyOff = shots.seq.some(c=>!c.camOnly);
     rr(X, y, lab-6, sh-4, 8, '#2a3060'); txt(big ? '🎥 Seen only' : '🎥', X+8, y+sh/2-2, big ? 15 : 11, '#ff2d95','left',800);
@@ -13187,7 +13215,8 @@ function drawEditor(X, Y, W, big){
   const ah = big ? [34, 46, 70][state.edRowA ?? 1] : 24, cut = ensureCuts(); cut.mix = cut.mix || {};
   const allLanes = audioLanes(); let lanesShown = allLanes, laneMore = null;
   if (big && !PHONE){ const room = Math.max(2, Math.floor(((wsTLH ?? (editorWin.ch - (state.edAud ? 172 : 70))) - y)/ah));   // more lanes than fit: scroll them (the sound options always get their room)
-    if (allLanes.length > room){ const n2 = room - 1; state.audScroll = clamp(state.audScroll||0, 0, allLanes.length - n2); lanesShown = allLanes.slice(state.audScroll, state.audScroll + n2); laneMore = {n2, total: allLanes.length}; } else state.audScroll = 0; }
+    if (allLanes.length > room){ const n2 = room; state.audScroll = clamp(state.audScroll||0, 0, allLanes.length - n2); lanesShown = allLanes.slice(state.audScroll, state.audScroll + n2); laneMore = {n2, total: allLanes.length}; } else state.audScroll = 0; }
+  const aY = y;
   for (const ln of lanesShown){
     const m = cut.mix[ln.key] || (cut.mix[ln.key] = {vol:1, mute:false});
     const laneSel = state.edAud && state.edAud.lane === ln.key;
@@ -13223,12 +13252,13 @@ function drawEditor(X, Y, W, big){
         px=>dragSound(px, tOf), ()=>{ const d = aDrag; aDrag = null; if (!d) return; if (d.moved){ pushUndo({type:'show', snap:d.b}); sceneDirty = true; if (play) play.clipId = null; toast(d.key==='music' && d.g0 ? 'Music piece moved' : d.key==='music' ? 'Music now starts at '+fmtTime(Math.max(0, d.a.at || 0))+(d.a.at < 0 ? ' (from '+fmtTime(-d.a.at)+' into the song)' : '') : 'Moved: drag again to nudge, X to undo'); } else { shots.playhead = clamp(d.t0, 0, filmLength()); } requestUI(); }); hits[hits.length-1].pick = true; }
     y += ah;
   }
-  if (laneMore){ const s0 = state.audScroll, bwS = 120;
-    const up = s0, dn = laneMore.total - s0 - laneMore.n2;   // how many sound lanes are hidden each way
-    button(X, y+2, bwS, Math.min(38, ah-8), up ? '▲ '+up+' more' : '▲', up > 0, ()=>{ state.audScroll = Math.max(0, s0 - 1); requestUI(); }, '#1e6bff');
-    button(X+bwS+8, y+2, bwS, Math.min(38, ah-8), dn ? '▼ '+dn+' more' : '▼', dn > 0, ()=>{ state.audScroll = s0 + 1; requestUI(); }, '#1e6bff');
-    txt(W < 700 ? (s0+1)+'–'+(s0+laneMore.n2)+' of '+laneMore.total : 'sound lanes '+(s0+1)+'–'+(s0+laneMore.n2)+' of '+laneMore.total+' · right stick ↕ scrolls · ↕ Tall or ♪ rows S fits more', X+2*bwS+24, y+Math.min(38, ah-8)/2+2, 14, '#ffd400','left',700);
-    y += ah; }
+  if (laneMore){ const s0 = state.audScroll, n2 = laneMore.n2, tot = laneMore.total, mx = tot - n2, ahh = n2*ah, bx = X + W - 9, th = Math.max(24, ahh*n2/tot), ty0 = aY + (ahh - th)*s0/Math.max(1, mx);   // the sound lanes' own scrollbar, like Premiere
+    rr(bx, aY, 8, ahh - 4, 4, 'rgba(255,255,255,0.08)'); rr(bx, ty0, 8, th, 4, '#ffd400');
+    const drag = (px, py) => { state.audScroll = clamp(Math.round((py - aY - th/2)/Math.max(1, ahh - th)*mx), 0, mx); requestUI(); };
+    hit(bx - 6, aY, 20, ahh, drag, drag);
+    let acc2 = 0; hits.push({x:X, y:aY, w:lab, h:ahh, wheel:(px, dy) => { acc2 += dy; if (Math.abs(acc2) >= 40){ state.audScroll = clamp(state.audScroll + Math.sign(acc2), 0, mx); acc2 = 0; requestUI(); } }});
+    if (s0 > 0) txt('▲ '+s0, X + lab/2, aY - 2, 10, '#ffd400', 'center', 800);
+    if (s0 < mx) txt('▼ '+(mx - s0), X + lab/2, aY + ahh + 2, 10, '#ffd400', 'center', 800); }
   // playhead
   { const px = tx(shots.playhead); if (px >= TX && px <= TX+TW){ g.fillStyle = '#ffd400'; g.fillRect(px-2, Y-2, 4, y-Y+2); } }
   return y;
@@ -13271,7 +13301,7 @@ function editorButtons(X, y, W, big, compact){
     [PHONE || renderer.xr.isPresenting ? '✂ Cut here' : '✂ Cut (C)', cutHere, '#ff9500'],
     [state.trimJoin ? '⇔ Trim: on' : '⇔ Trim: off', ()=>{ state.trimJoin = !state.trimJoin; toast(state.trimJoin ? 'Trim on: sliding a cut makes one clip longer and the next shorter (the story can jump)' : 'Trim off: sliding a cut only moves where it cuts. The story plays straight through'); requestUI(); }, '#ff2d95', !!state.trimJoin],
     ['🩹 Fix skips', fixSkips, '#34c759'],
-    ['Drop clip', ()=>{ if (!c){ toast('Tap a clip first'); return; } const b = editSnap(); shots.seq.splice(shots.seq.indexOf(c),1); shots.clipSel = null; pushShotsUndo(b); sceneDirty = true; requestUI(); }, '#ff3b30'],
+    ['Drop clip', ()=>{ if (!c){ toast('Tap a clip first'); return; } const b = editSnap(); shots.seq.splice(shots.seq.indexOf(c),1); { const still = takesInFilm(); for (const id of c.takes){ const t2 = takeById(id); if (t2 && !still.has(id)) t2.offFilm = true; } } shots.clipSel = null; pushShotsUndo(b); sceneDirty = true; requestUI(); }, '#ff3b30'],
     [PHONE || renderer.xr.isPresenting ? '▦ Grid' : '▦ Grid (G)', ()=>setGrid(!state.multi), '#00c7be', !!state.multi],
     ['↕ '+['Short','Tall','Taller'][state.edTall||0], ()=>setEditorTall(((state.edTall||0)+1)%3), '#5e2bff', !!state.edTall],
     ['🎞 rows '+'SML'[state.edRowV ?? 1], ()=>{ state.edRowV = ((state.edRowV ?? 1)+1)%3; requestUI(); }, '#2a3060'],
@@ -14038,7 +14068,7 @@ function gridLayout(n, W, H, r){ let best = [1,n], ba = 0; for (let cols=1; cols
 function gridState(){
   if (!state.multi || state.phase!=='edit') return null;
   const t = play && play.mode==='film' ? play.t : shots.playhead, f = clipAt(t); if (!f) return null;
-  const lanes = f.c.takes.map(takeById).slice(0, 16);   // every take stacked on this clip (up to 16; keys 1–9 cut to the first nine, click any square)
+  const lanes = f.c.takes.map(takeById).slice(0, 48);   // every take stacked on this clip (up to 16; keys 1–9 cut to the first nine, click any square)
   if (!lanes.filter(Boolean).length) return null;
   const [cols, rows] = gridLayout(lanes.length, bigRT.width, bigRT.height, ASPECTS[shots.aspect]);
   return {f, lanes, cols, rows, prog: visibleK(f.c, f.u)};
