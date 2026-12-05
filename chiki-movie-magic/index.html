@@ -186,7 +186,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '601';
+const VERSION = '602';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -4017,6 +4017,7 @@ function applyRec(r){
   if (r.type==='multi'){ for (const p of r.parts) applyRec(p); return true; }
   if (r.type==='shots'){ const cur = snapShots(); restoreShots(r.snap); r.snap = cur; return true; }
   if (r.type==='show'){ const cur = snapShow(); restoreShow(r.snap); r.snap = cur; return true; }
+  if (r.type==='trks'){ for (const it of r.list){ const T = trOf(it.sid); if (!T) continue; const cur = T[it.key]; if (it.tr) T[it.key] = it.tr; else delete T[it.key]; it.tr = cur; } motionDirty = true; return true; }
   const L = layerById(r.L); if (!L) return false;
   if (r.type==='rest'){ const cur = L.rest; L.rest = r.rest; r.rest = cur; return true; }
   if (r.type==='detail'){
@@ -6564,6 +6565,100 @@ function fixSeamsUI(){
   pushUndo({type:'show', snap:b}); motionDirty = true; sceneDirty = true; applyShowPose(show.t || 0);
   toast('Smoothed '+n+' seam'+(n>1?'s':'')+' over ±'+(state.bendT ?? 0.6)+' s (undo puts them back)'); requestUI();
 }
+/* ---------------- smoothing moves: a whole part (its Smooth amount: slide it back to 0 any time) or one stretch (the EDIT brush; undo puts it back) ---------------- */
+const trSig = S => { let s = 0; for (let i = 0; i < S.length; i += 37) s += S[i]*((i % 5) + 1); return S.length+':'+s.toFixed(3); };
+function trRaw(tr){ if (!tr || !tr.raw) return tr ? tr.samples : null; if (tr.smSig == null) tr.smSig = trSig(tr.samples);   // rewritten some other way since (re-recorded, seams fixed): what's there now is the new start
+  return tr.smSig === trSig(tr.samples) ? tr.raw : tr.samples; }
+const smAmt = tr => tr && tr.raw && trRaw(tr) === tr.raw ? tr.sm || 0 : 0;
+const smSigma = sm => 0.012 + 0.32*sm*sm;   // the Smooth amount (0–1) as seconds of blur
+const trOf = sid => sid === curScene ? show.tracks : ((sceneById(sid) || {}).tracks || null);
+const _sq = [new THREE.Quaternion(), new THREE.Quaternion(), new THREE.Quaternion()];
+function devAt(A, i){   // how far sample i sits off the line between its neighbours: [metres, radians]
+  const a = (i-1)*9, o = i*9, b = (i+1)*9, u = (A[o]-A[a])/Math.max(1e-6, A[b]-A[a]);
+  const dx = A[o+1]-(A[a+1]+(A[b+1]-A[a+1])*u), dy = A[o+2]-(A[a+2]+(A[b+2]-A[a+2])*u), dz = A[o+3]-(A[a+3]+(A[b+3]-A[a+3])*u);
+  _sq[0].fromArray(A, a+4); _sq[1].fromArray(A, b+4); _sq[0].slerp(_sq[1], u); _sq[2].fromArray(A, o+4);
+  return [Math.hypot(dx, dy, dz), _sq[0].angleTo(_sq[2])];
+}
+function despikeInto(A, w){   // one-frame jumps (a tracking hiccup) go back onto the line between their neighbours
+  const n = A.length/9; if (n < 5) return 0; const d = new Float32Array(n), all = [];
+  for (let i=1;i<n-1;i++){ if (w && w(A[i*9]) <= 0) continue; const [m, r] = devAt(A, i); d[i] = m + 0.05*r; all.push(d[i]); }
+  if (!all.length) return 0; all.sort((x, y) => x - y); const thr = Math.max(0.006, 6*all[all.length >> 1]); let k = 0;
+  for (let i=1;i<n-1;i++){ if (d[i] < thr || d[i] < d[i-1] || d[i] < d[i+1]) continue;
+    const a = (i-1)*9, o = i*9, b = (i+1)*9, u = (A[o]-A[a])/Math.max(1e-6, A[b]-A[a]);
+    for (let c=1;c<4;c++) A[o+c] = A[a+c] + (A[b+c]-A[a+c])*u; A[o+8] = A[a+8] + (A[b+8]-A[a+8])*u;
+    _sq[0].fromArray(A, a+4); _sq[1].fromArray(A, b+4); _sq[0].slerp(_sq[1], u); _sq[0].toArray(A, o+4); k++; }
+  return k;
+}
+function smoothSamples(S, sig, w){   // a bell-curve blur over time that fits a little straight line at every sample (so the ends don't get pulled in); w(t) 0–1 says where and how much
+  const n = S.length/9, A = S.slice(); if (n < 3 || !(sig > 0)) return A; despikeInto(A, w);
+  const out = A.slice(), R = 2.5*sig, Sy = new Float64Array(8), St = new Float64Array(8); let lo = 0, hi = 0;
+  for (let i=0;i<n;i++){ const o = i*9, ti = A[o], ww = w ? w(ti) : 1; if (ww <= 0) continue;
+    while (A[lo*9] < ti - R) lo++; if (hi < i) hi = i; while (hi < n-1 && A[(hi+1)*9] <= ti + R) hi++;
+    if (hi - lo < 2) continue; Sy.fill(0); St.fill(0); let s0 = 0, s1 = 0, s2 = 0;
+    for (let j=lo;j<=hi;j++){ const b = j*9, dt = A[b]-ti, x = dt/sig, k = Math.exp(-0.5*x*x), sg = A[o+4]*A[b+4]+A[o+5]*A[b+5]+A[o+6]*A[b+6]+A[o+7]*A[b+7] < 0 ? -1 : 1;
+      s0 += k; s1 += k*dt; s2 += k*dt*dt;
+      for (let c=0;c<8;c++){ const y = c >= 3 && c < 7 ? sg*A[b+1+c] : A[b+1+c]; Sy[c] += k*y; St[c] += k*dt*y; } }
+    const den = s0*s2 - s1*s1, fit = c => Math.abs(den) > 1e-12 ? (s2*Sy[c] - s1*St[c])/den : Sy[c]/s0, e = Math.min(1, ww);
+    for (let c=0;c<3;c++) out[o+1+c] = r4(A[o+1+c] + (fit(c) - A[o+1+c])*e);
+    out[o+8] = r4(A[o+8] + (fit(7) - A[o+8])*e);
+    let qx = A[o+4] + (fit(3)-A[o+4])*e, qy = A[o+5] + (fit(4)-A[o+5])*e, qz = A[o+6] + (fit(5)-A[o+6])*e, qw = A[o+7] + (fit(6)-A[o+7])*e; const ql = Math.hypot(qx, qy, qz, qw) || 1;
+    out[o+4] = +(qx/ql).toFixed(5); out[o+5] = +(qy/ql).toFixed(5); out[o+6] = +(qz/ql).toFixed(5); out[o+7] = +(qw/ql).toFixed(5); }
+  return out;
+}
+function trackWith(tr, raw, sm){   // a track with new moves underneath and its Smooth amount on top
+  if (sm == null) sm = smAmt(tr); const o = {...tr}; delete o.raw; delete o.sm; delete o.smSig;
+  if (!(sm > 0.004)){ o.samples = raw; return o; }
+  const S = smoothSamples(raw, smSigma(sm)); return Object.assign(o, {raw, sm:+sm.toFixed(3), samples:S, smSig:trSig(S)});
+}
+const mvCache = new WeakMap();
+function motionStats(S){   // per sample: how much it skitters (1 = you'd see it) and how fast it moves
+  let m = mvCache.get(S); if (m) return m; const n = S.length/9, j = new Float32Array(n), v = new Float32Array(n);
+  for (let i=1;i<n-1;i++){ const [d, r] = devAt(S, i); j[i] = d/0.008 + r/0.044; }
+  for (let i=1;i<n;i++){ const a = (i-1)*9, o = i*9, dt = Math.max(1e-3, S[o]-S[a]); _sq[0].fromArray(S, a+4); _sq[1].fromArray(S, o+4);
+    v[i] = (Math.hypot(S[o+1]-S[a+1], S[o+2]-S[a+2], S[o+3]-S[a+3]) + 0.1*_sq[0].angleTo(_sq[1]))/dt; }
+  const vs = Array.from(v).sort((x, y) => x - y); m = {j, v, vmax:Math.max(0.05, vs[Math.floor(vs.length*0.95)] || 0)}; mvCache.set(S, m); return m;
+}
+function skitterSpans(S, t0 = -1e9, t1 = 1e9){   // where it skitters: stretches of time, a little wider than the hiccups
+  const {j} = motionStats(S), n = S.length/9, out = [];
+  for (let i=1;i<n-1;i++){ const t = S[i*9]; if (j[i] < 1 || t < t0 || t > t1) continue; const a = t - 0.12, b = t + 0.12, L = out[out.length-1];
+    if (L && a <= L[1]) L[1] = b; else out.push([a, b]); }
+  return out;
+}
+const spanW = (spans, f, k = 1) => t => { let w = 0; for (const [a, b] of spans){ if (t < a - f || t > b + f) continue; const x = t < a ? (t - a + f)/f : t > b ? (b + f - t)/f : 1; w = Math.max(w, x*x*(3 - 2*x)); } return w*k; };
+function fixSkitters(raw){ const sp = skitterSpans(raw); if (!sp.length) return [raw, 0]; return [smoothSamples(raw, 0.05, spanW(sp, 0.08)), sp.length]; }
+function smoothRow(x, y, w, h, name, val, keys){   // '〰 Head ━━━○── 40%': one part's Smooth amount, slide it (one undo per slide)
+  rr(x, y, w, h, 10, '#0d1029'); g.font = ff(13, 800); const lab = fitStr('〰 Smooth '+name, Math.min(w*0.5, 190)), lw = g.measureText(lab).width + 18;
+  txt(lab, x + 10, y + h/2, 13, '#00c7be', 'left', 800); txt(val > 0.004 ? Math.round(val*100)+'%' : 'off', x + w - 8, y + h/2, 13, val > 0.004 ? '#ffd400' : '#8f97c7', 'right', 800);
+  const bx = x + lw, bw = w - lw - 52, by = y + h/2 - 7; rr(bx, by, bw, 14, 7, '#2a3060'); if (val > 0.004) rr(bx, by, Math.max(14, bw*val), 14, 7, '#00c7be');
+  g.beginPath(); g.arc(bx + Math.max(7, Math.min(bw - 7, bw*val)), by + 7, 10, 0, Math.PI*2); g.fillStyle = '#fff'; g.fill();
+  const set = px => { if (smSlide) setPartSmooth(keys, +clamp((px - bx)/bw, 0, 1).toFixed(2)); };
+  hit(x, y, w, h, px => { if (NET.guest){ toast('Only the host can do that one for now'); return; } smSlide = trkUndo(); set(px); }, set, () => { trkPush(smSlide); smSlide = null; requestUI(); });
+}
+function smoothSlider(x, y, w, label, val, keys){   // one slide = one undo
+  slider(x, y, w, label, val, 0, 1, v => setPartSmooth(keys, v), '#00c7be', val > 0.004 ? Math.round(val*100)+'%' : 'off');
+  const h = hits[hits.length-1], f0 = h.fn; h.fn = px => { if (NET.guest){ toast('Only the host can do that one for now'); return; } smSlide = trkUndo(); f0(px); };
+  const d0 = h.drag; h.drag = px => { if (smSlide) d0(px); }; h.up = () => { trkPush(smSlide); smSlide = null; requestUI(); }; }
+const charKeys = c => ['r'+c.id, 't'+c.id, 'e'+c.id, 'm'+c.id, ...partsOf(c).map(L => String(L.id))];
+function trkUndo(){ return {type:'trks', list:[], seen:new Set()}; }
+function trkTouch(U, sid, key){ const id = sid+'|'+key; if (U.seen.has(id)) return; U.seen.add(id); U.list.push({sid, key, tr:(trOf(sid) || {})[key]}); }
+function trkPush(U){ if (!U || !U.list.length) return false; delete U.seen; pushUndo(U); return true; }
+function trkSet(sid, key, tr){ const T = trOf(sid); if (!T) return; T[key] = tr; motionDirty = true; sceneDirty = true; if (play) play.clipId = null; }
+function smoothFixLoaded(){ for (const T of [show.tracks, ...scenes.map(sc => sc.tracks || {})]) for (const k in T){ const tr = T[k]; if (tr && tr.raw) tr.smSig = trSig(tr.samples); } }
+const trackName = key => { if (key[0]==='r') return 'Whole body'; if (key[0]==='t') return 'Look target'; if (key[0]==='e') return 'Eyes'; if (key[0]==='m') return 'Mouth'; if (key[0]==='f') return 'Face pull';
+  const L = layerById(+key); return L ? (PART_NAMES[L.part] || L.name || 'Part') : 'Part'; };
+// ACTION: the Smooth amount of one part, live while you slide it (one undo for the whole slide)
+let smSlide = null;
+function setPartSmooth(keys, sm){ for (const [sid, key] of keys){ const T = trOf(sid), tr = T && T[key]; if (!tr || !tr.samples || tr.samples.length < 27) continue;
+    if (smSlide) trkTouch(smSlide, sid, key); trkSet(sid, key, trackWith(tr, trRaw(tr), sm)); } if (sid0(keys) === curScene) applyShowPose(show.t || 0); requestUI(); }
+const sid0 = keys => keys.length ? keys[0][0] : null;
+function fixSkittersUI(keys){
+  if (NET.guest){ toast('Only the host can do that one for now'); return; }
+  const U = trkUndo(); let n = 0;
+  for (const [sid, key] of keys){ const T = trOf(sid), tr = T && T[key]; if (!tr || !tr.samples || tr.samples.length < 27) continue;
+    const [raw, k] = fixSkitters(trRaw(tr)); if (!k) continue; trkTouch(U, sid, key); trkSet(sid, key, trackWith(tr, raw)); n += k; }
+  if (!trkPush(U)){ toast('No skitters found'+(keys.length === 1 ? ' in '+trackName(keys[0][1]) : '')); return; }
+  applyShowPose(currentShowTime()); toast('Smoothed '+n+' skitter'+(n>1?'s':'')+' (undo puts them back)'); requestUI();
+}
 function kfOn(){ return state.phase === 'perform' && state.page === 'tracks' && !!state.motionSel && !!show.tracks[state.motionSel] && !'emf'.includes(state.motionSel[0]); }
 function kfSpace(key){ if (key[0] === 'r') return null; const L = layerById(+key), c = L ? charById(L.char) : null; if (!c) return null; c.root.updateMatrixWorld(true); return c.root.matrixWorld; }
 const kfDots = [], _kp = V(), _kq = new THREE.Quaternion();
@@ -6662,8 +6757,8 @@ function serialize(){
     lights: lights.map(l=>({id:l.id, p:l.p, col:l.col, bright:l.bright, range:l.range})),
     views,
     shots: {takes: shots.takes.map(copyTake), seq:shots.seq, sel:shots.sel, aspect:shots.aspect, res:shots.res, fps:shots.fps, small:!!shots.small, q:shots.q, fmt:shots.fmt, punch:!!shots.punch, blackRoom:shots.blackRoom, takeSeq:shots.takeSeq, spatial:shots.spatial ?? 1, lookHear:shots.lookHear ?? 1, subs:shots.subs !== false, subSize:shots.subSize ?? 1, cuts:(ensureCuts(), shots.cuts.map(c=>({id:c.id, name:c.name, sceneId:c.sceneId ?? null, seq:c.seq.slice(), mix:c.mix||{}, fin:c.fin||0, fout:c.fout ?? null}))), sceneCut:shots.sceneCut||{}, xfade:shots.xfade ?? 0.3, cut:shots.cut, clipSeq:shots.clipSeq||1},
-    scenes: (stashScene(), scenes.map(sc=>({id:sc.id, name:sc.name, places:sc.places||{}, music:sc.music||null, audio:(sc.audio||[]).filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, bleep:!!a.bleep})), tracks:Object.fromEntries(Object.entries(sc.tracks||{}).map(([k,v])=>[k,{samples:r5(v.samples)}])), takes:(sc.takes||[]).map(t=>({...t, before:Object.fromEntries(Object.entries(t.before||{}).map(([k,v])=>[k, v ? r5(v) : null]))}))}))), curScene, sceneSeq,
-    show: {music:show.music, tracks:Object.fromEntries(Object.entries(show.tracks).map(([k,v])=>[k,{samples:r5(v.samples)}])), audio:show.audio.filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, bleep:!!a.bleep})),
+    scenes: (stashScene(), scenes.map(sc=>({id:sc.id, name:sc.name, places:sc.places||{}, music:sc.music||null, audio:(sc.audio||[]).filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, bleep:!!a.bleep})), tracks:Object.fromEntries(Object.entries(sc.tracks||{}).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), takes:(sc.takes||[]).map(t=>({...t, before:Object.fromEntries(Object.entries(t.before||{}).map(([k,v])=>[k, v ? r5(v) : null]))}))}))), curScene, sceneSeq,
+    show: {music:show.music, tracks:Object.fromEntries(Object.entries(show.tracks).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), audio:show.audio.filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, bleep:!!a.bleep})),
            chars:show.chars.map(c=>({id:c.id, name:c.name, type:c.type, place:c.place, placed:c.placed, guide:c.guide||null, locked:!!c.locked, voiceFx:c.voiceFx||'none', voicePitch:c.voicePitch||0, voiceFxp:c.voiceFxp||null, arms:c.arms||null, shoulders:c.shoulders||null, lookOn:!!c.lookOn, lookRest:c.lookRest||null, sock:c.sock||null, outline:c.outline||null, light:c.light||null, bendArms:c.bendArms, bend:c.bend||null, pulls:c.pulls||null, pullSeq:c.pullSeq||0})), charSeq:show.charSeq, audioSeq:show.audioSeq},
     layers: layers.map(L => ({
       id:L.id, name:L.name, vs:L.vs, visible:L.visible, locked:L.locked, anim:!!L.anim, rest:L.rest, char:L.char, part:L.part, mat:L.matProps, pivot:L.pivot||null, fwd:L.fwd||null, light:!!L.light, rough:!!L.rough, film:!!L.filmOnly,
@@ -6744,7 +6839,7 @@ function deserialize(o){
   }
   if (!layerById(state.activeWorld) || layerById(state.activeWorld).char) state.activeWorld = worldLayers()[0]?.id;
   if (!charById(state.selChar)) state.selChar = show.chars[0]?.id ?? null;
-  fixMusicRefs(); applyWorld(); setAspect(shots.aspect||'16:9'); applyShowPose(0); pathDirty = true; requestUI();
+  fixMusicRefs(); smoothFixLoaded(); applyWorld(); setAspect(shots.aspect||'16:9'); applyShowPose(0); pathDirty = true; requestUI();
   if (NET.host && !netMute) netResync();
 }
 function idb(){ return new Promise((res,rej)=>{ const r=indexedDB.open('chikimoviemagic',1);
@@ -8723,7 +8818,13 @@ function drawShowRows(X,W,aud){
       button(X + W - w3, 114, w3, 40, ns ? '🩹 Fix '+ns+' seam'+(ns>1?'s':'') : '🩹 No seams', ns > 0, () => fixSeamsUI(), '#ff3b30'); }
     button(X, 114, w1, 40, back ? '↩ Let go: eases back' : '📌 Let go: stays put', back, () => { state.letGo = back ? 'stay' : 'back'; toast(state.letGo === 'back' ? 'Let go during a take and it eases back into what it did before' : 'Let go during a take and it stays where you left it, to the end of the take'); requestUI(); }, '#5e2bff');
     button(X + w1 + 8, 114, W - w1 - w3 - 16, 40, '±'+bt+' s', false, () => { state.bendT = bt === 0.6 ? 1.2 : bt === 1.2 ? 0.3 : 0.6; toast('Bending a dot and fixing seams reach '+state.bendT+' s either side'); requestUI(); }, '#ff2d95');
-    top = 164; }
+    { const key = state.motionSel, tr = key && show.tracks[key], sc = state.selChar != null && charById(state.selChar);   // smooth: the part you picked (its Smooth amount), or fix the skitters
+      if (tr){ const w2 = W*0.27, keys = [[curScene, key]], v = smAmt(tr);
+        smoothRow(X, 162, W - w2 - 8, 42, trackName(key), v, keys);
+        button(X + W - w2, 162, w2, 42, '🪄 Fix skitters', false, () => fixSkittersUI(keys), '#ff9500'); }
+      else { const keys = Object.keys(show.tracks).filter(k => !sc || charKeys(sc).includes(k)).map(k => [curScene, k]);
+        button(X, 162, W, 42, '🪄 Fix skitters · '+(sc ? sc.name : 'everyone')+'  (pick a part below to smooth just it)', false, () => fixSkittersUI(keys), '#ff9500'); } }
+    top = 210; }
   if (aud && !vs){ showClockRow(X, 112, W); top = 176; }
   if (!rows.length) para(aud ? ['No voices yet. Turn the mic on in Perform','and record, or use Voice only.'] : ['Nothing recorded yet.','Go to Perform and press Record.'], X, top+16, 15);
   else if (!vs) para(aud ? ['Tap a voice to change how it sounds.'] : ['Tap a strip to jump there: ◆ keyframes, red = seams.', 'Grab a dot on its path to bend it. Stick ←→: slide time.'], X, UIH-158, 13);
@@ -8759,6 +8860,8 @@ function drawShowRows(X,W,aud){
       for (const tk of show.takes || []) if (tk.rng && tk.rng[r.key]){ const [a, b] = tk.rng[r.key]; g.fillStyle = takeColor(tk); g.fillRect(tx(a), sy + sh - 4, Math.max(2, tx(b) - tx(a)), 4); }
       for (const t of ks){ const kx = tx(t), ky = sy + sh/2 - 2; g.beginPath(); g.moveTo(kx, ky - 5); g.lineTo(kx + 5, ky); g.lineTo(kx, ky + 5); g.lineTo(kx - 5, ky); g.closePath(); g.fillStyle = '#ffd400'; g.fill(); g.strokeStyle = '#111'; g.lineWidth = 1.5; g.stroke(); }
       g.fillStyle = '#ff3b30'; for (const t of seamsOf(S)) g.fillRect(tx(t) - 1.5, sy - 4, 3, sh + 8);   // seams: where the move jumps
+      { const {j} = motionStats(S); g.fillStyle = '#ff9500'; for (let i=1;i<S.length/9-1;i++) if (j[i] >= 1) g.fillRect(tx(S[i*9]) - 1, sy, 3, 6); }   // skitters: little orange ticks
+      if (smAmt(show.tracks[r.key])) txt('〰'+Math.round(show.tracks[r.key].sm*100)+'%', X+W-58-g.measureText(r.len.toFixed(1)+' s · '+ks.length+' ◆').width-8, y+11, 11, '#00c7be', 'right', 800);
       g.fillStyle = '#ffffff'; g.fillRect(tx(show.t || 0) - 1, sy - 3, 2, sh + 6);
       const jump = (px, snap) => { let t = (px - sx)/sw*L; if (snap && ks.length){ const k = ks.reduce((b, kt) => Math.abs(tx(kt) - px) < Math.abs(tx(b) - px) ? kt : b); if (Math.abs(tx(k) - px) < 12) t = k; }
         stopShow(); show.t = clamp(t, 0, L); if (cid != null) state.selChar = cid; if (state.motionSel !== r.key){ state.motionSel = r.key; motionDirty = true; } applyShowPose(show.t); requestUI(); };
@@ -14123,31 +14226,30 @@ function edLayout(on){   // returns where the picture goes (CSS px), or null whe
    edges between areas. Ctrl + / Ctrl − / Ctrl 0 zoom every panel of the app (the whole layout). */
 const AREA_TYPES = {
   program: {name:'Program', pic:true}, source: {name:'Source', pic:true}, timeline: {name:'Timeline'}, inspect: {name:'Effect Controls'},
-  effects: {name:'Effects'}, project: {name:'Project'}, meters: {name:'Audio'}, menu: {name:'Menu'} };
-const WS_DEFAULT = () => ({t:'split', dir:'row', ratio:0.2, a:{t:'area', id:'m', tabs:['menu'], cur:0},
-  b:{t:'split', dir:'col', ratio:0.56,
-    a:{t:'split', dir:'row', ratio:0.36, a:{t:'area', id:'i', tabs:['inspect','effects','source'], cur:0}, b:{t:'area', id:'p', tabs:['program'], cur:0}},
-    b:{t:'split', dir:'row', ratio:0.22, a:{t:'area', id:'b', tabs:['project'], cur:0},
-      b:{t:'split', dir:'row', ratio:0.93, a:{t:'area', id:'t', tabs:['timeline'], cur:0}, b:{t:'area', id:'v', tabs:['meters'], cur:0}}}}});
+  effects: {name:'Effects'}, project: {name:'Project'}, meters: {name:'Audio'}, menu: {name:'Menu'}, motion: {name:'Motion'} };
+const WS_DEFAULT = () => ({t:'split', dir:'col', ratio:0.47,   // the menu shares the top row with the monitors, so the bottom row (Timeline and Motion) runs the full width
+  a:{t:'split', dir:'row', ratio:0.2, a:{t:'area', id:'m', tabs:['menu'], cur:0}, b:{t:'split', dir:'row', ratio:0.36, a:{t:'area', id:'i', tabs:['inspect','effects','source'], cur:0}, b:{t:'area', id:'p', tabs:['program'], cur:0}}},
+  b:{t:'split', dir:'row', ratio:0.13, a:{t:'area', id:'b', tabs:['project'], cur:0},
+    b:{t:'split', dir:'row', ratio:0.965, a:{t:'area', id:'t', tabs:['timeline','motion'], cur:0}, b:{t:'area', id:'v', tabs:['meters'], cur:0}}}});
 function wsValid(n, d = 0){ if (!n || d > 14) return false; if (n.t === 'area') return Array.isArray(n.tabs) && n.tabs.length && n.tabs.every(t => AREA_TYPES[t]) && typeof n.id === 'string';
   return n.t === 'split' && (n.dir === 'row' || n.dir === 'col') && typeof n.ratio === 'number' && wsValid(n.a, d+1) && wsValid(n.b, d+1); }
 // layouts to pick from (each remembers your changes; ↺ puts it back)
 const A_ = (id, ...tabs) => ({t:'area', id, tabs, cur:0}), S_ = (dir, ratio, a, b) => ({t:'split', dir, ratio, a, b});
 const WS_PRESETS = {
   editing: {name:'Editing', blurb:'Premiere-style: monitors on top, Project and Timeline below', make:WS_DEFAULT},
-  big:     {name:'Big picture', blurb:'One huge Program monitor over the Timeline', make:() => S_('row', 0.17, A_('m','menu'), S_('col', 0.68, A_('p','program'), S_('row', 0.95, A_('t','timeline','inspect','effects','project'), A_('v','meters'))))},
+  big:     {name:'Big picture', blurb:'One huge Program monitor over the Timeline', make:() => S_('row', 0.17, A_('m','menu'), S_('col', 0.68, A_('p','program'), S_('row', 0.95, A_('t','timeline','inspect','effects','project','motion'), A_('v','meters'))))},
   takes:   {name:'Pick takes', blurb:'Project bin, Source and Program side by side: watch takes, set In and Out, Insert', make:() => S_('row', 0.17, A_('m','menu'), S_('col', 0.56, S_('row', 0.3, A_('b','project'), S_('row', 0.5, A_('s','source'), A_('p','program'))), S_('row', 0.28, A_('i','inspect','effects'), S_('row', 0.94, A_('t','timeline'), A_('v','meters')))))},
-  sound:   {name:'Sound', blurb:'Big Timeline, sound settings and meters, smaller picture', make:() => S_('row', 0.17, A_('m','menu'), S_('col', 0.42, S_('row', 0.55, A_('p','program'), A_('i','inspect','effects')), S_('row', 0.92, A_('t','timeline','project','source'), A_('v','meters'))))},
-  simple:  {name:'Simple', blurb:'Just the menu, the picture and the Timeline', make:() => S_('row', 0.22, A_('m','menu'), S_('col', 0.6, A_('p','program'), A_('t','timeline','inspect','effects','project','source','meters')))},
+  sound:   {name:'Sound', blurb:'Big Timeline, sound settings and meters, smaller picture', make:() => S_('row', 0.17, A_('m','menu'), S_('col', 0.42, S_('row', 0.55, A_('p','program'), A_('i','inspect','effects')), S_('row', 0.92, A_('t','timeline','project','source','motion'), A_('v','meters'))))},
+  motion:  {name:'Motion', blurb:'Smooth moves: every character part under the Timeline, on the same clock', make:() => S_('col', 0.36, S_('row', 0.2, A_('m','menu'), S_('row', 0.42, A_('i','inspect','effects','source','project'), A_('p','program'))), S_('row', 0.97, S_('col', 0.37, A_('t','timeline'), A_('o','motion')), A_('v','meters')))},
+  simple:  {name:'Simple', blurb:'Just the menu, the picture and the Timeline', make:() => S_('row', 0.22, A_('m','menu'), S_('col', 0.6, A_('p','program'), A_('t','timeline','inspect','effects','project','source','meters','motion')))},
 };
 function wsDedupe(n){ const seen = new Set(); wsEach(n, a => { a.tabs = a.tabs.filter(t => !seen.has(t) && seen.add(t)); if (!a.tabs.length){ const free = Object.keys(AREA_TYPES).find(t => !seen.has(t)) || 'effects'; seen.add(free); a.tabs = [free]; } a.cur = clamp(a.cur|0, 0, a.tabs.length-1); }); return n; }
-const wsBook = (() => { let b = null; try { b = JSON.parse(localStorage.getItem('cmm-ws2') || 'null'); } catch(e){}
+const wsBook = (() => { let b = null; try { b = JSON.parse(localStorage.getItem('cmm-ws3') || 'null'); } catch(e){}
   if (!b || typeof b !== 'object' || !b.trees) b = {cur:'editing', trees:{}};
-  if (!Object.keys(b.trees).length){ try { const old = JSON.parse(localStorage.getItem('cmm-ws1') || 'null'); if (wsValid(old)) b.trees.editing = old; } catch(e){} }
   for (const k of Object.keys(b.trees)) if (!WS_PRESETS[k] || !wsValid(b.trees[k])) delete b.trees[k]; if (!WS_PRESETS[b.cur]) b.cur = 'editing'; return b; })();
 let ws = wsDedupe(wsBook.trees[wsBook.cur] || WS_PRESETS[wsBook.cur].make());
 let wsMax = null, wsSaveT = 0, wsTLH = null, wsPics = {};
-const wsSave = () => { clearTimeout(wsSaveT); wsSaveT = setTimeout(() => { wsBook.trees[wsBook.cur] = ws; try { localStorage.setItem('cmm-ws2', JSON.stringify(wsBook, (k, v) => k[0] === '_' ? undefined : v)); } catch(e){} }, 300); };
+const wsSave = () => { clearTimeout(wsSaveT); wsSaveT = setTimeout(() => { wsBook.trees[wsBook.cur] = ws; try { localStorage.setItem('cmm-ws3', JSON.stringify(wsBook, (k, v) => k[0] === '_' ? undefined : v)); } catch(e){} }, 300); };
 function wsUse(k, reset){ if (!WS_PRESETS[k]) return; wsBook.trees[wsBook.cur] = ws; wsBook.cur = k; ws = wsDedupe(!reset && wsBook.trees[k] || WS_PRESETS[k].make()); wsBook.trees[k] = ws; wsMax = null; wsKey = ''; wsLayout(); requestUI(); toast(WS_PRESETS[k].name+(reset ? ' layout put back' : '')+': '+WS_PRESETS[k].blurb); }
 // one zoom for every screen panel (the edit areas and the menus in every tab)
 let uiZ = (() => { const v = +localStorage.getItem('cmm-uiz'); return v >= 0.6 && v <= 2 ? v : 1; })();
@@ -14368,7 +14470,7 @@ function drawWorkspace(){
       wsPaint(rec.bot, (W, H) => { rr(0, 0, W, H, 0, '#0d1029'); (t === 'program' ? progTransport : srcTransport)(W, H); }); continue; }
     if (t === 'menu'){ wsPaint(rec.top, W => wsTabs(n, W)); continue; }
     wsPaint(rec.top, (W, H) => { rr(0, 0, W, H, 0, '#151935'); wsTabs(n, W); const body = WS_PANELS[t]; if (!body) return;
-      if (t === 'timeline' || t === 'meters'){ body(12, WS_TAB + 10, W - 24, H - WS_TAB - 10); return; }
+      if (t === 'timeline' || t === 'meters' || t === 'motion'){ body(12, WS_TAB + 10, W - (t === 'motion' ? 32 : 24), H - WS_TAB - 10); return; }
       // a panel taller than its area scrolls (wheel or stick), with a thin bar on the right
       const key = 'ws_' + n.id, S = SCR(), top = WS_TAB + 2, h0 = hits.length; let sy = S[key] || 0;
       g.save(); g.beginPath(); g.rect(0, top, W, H - top); g.clip(); g.translate(0, -sy); body(12, WS_TAB + 10, W - 24, H - WS_TAB - 10); g.restore();
@@ -14468,7 +14570,103 @@ function meterTick(){   // every frame: read the output level; only the meter pa
   const now = performance.now(); if (!any && now - meterLastDraw > 500) return; if (now - meterLastDraw < 33) return; meterLastDraw = now;
   for (const [, rec] of wsRecs) if (wsType(rec.n) === 'meters') wsPaint(rec.top, (W, H) => { rr(0, 0, W, H, 0, '#151935'); wsTabs(rec.n, W); metersPanel(8, WS_TAB + 8, W - 16, H - WS_TAB - 14); });
 }
-const WS_PANELS = {timeline:tlPanel, inspect:inspectPanel, effects:effectsPanel, project:projectPanel, meters:(X, Y, W, H) => metersPanel(X - 4, Y - 2, W + 8, H - 6)};
+// Motion (EDIT): every character's parts on the film's clock. Teal = how fast it moves, orange/red = skitters.
+// Drag across a lane to smooth that stretch (a character's own row smooths all its parts there); the bar in each name box is that part's Smooth amount.
+const MV_BRUSH = [['Light', 0.04, 0.45], ['Medium', 0.1, 0.7], ['Strong', 0.25, 0.92]];
+let mvBr = null;
+function mvSegs(){ const segs = []; let acc = 0; for (const c of shots.seq){ const R = clipRange(c); if (!R) continue; const L = (R.b-R.a)/R.sp; segs.push({acc, L, R, sid:clipScene(c) ?? curScene}); acc += L; } return segs; }
+const trHas = (sid, key) => { const T = trOf(sid), tr = T && T[key]; return !!(tr && tr.samples && tr.samples.length >= 27); };
+function mvPairs(segs, keys){ const out = [], sids = [...new Set(segs.map(s => s.sid))]; for (const sid of sids) for (const k of keys) if (trHas(sid, k)) out.push([sid, k]); return out; }
+function mvRows(segs){   // a row per character (tap its name to open it), then a lane per part that moves somewhere in the film
+  const sids = [...new Set(segs.map(s => s.sid))], has = k => sids.some(sid => trHas(sid, k)), rows = [], taken = new Set();
+  const ORD = {r:0, body:1, head:2, lh:3, rh:4, leg:5, hair:6, extra:7, t:8, e:9, m:10};
+  for (const c of show.chars){ const keys = charKeys(c).filter(has); charKeys(c).forEach(k => taken.add(k)); if (!keys.length) continue;
+    const ord = k => 'rtem'.includes(k[0]) ? ORD[k[0]] : ((layerById(+k) || {}).part in ORD ? ORD[layerById(+k).part] : 7.5); keys.sort((a, b) => ord(a) - ord(b));
+    const open = (state.mvOpen || {})[c.id] ?? true; rows.push({kind:'h', name:c.name, cid:c.id, keys, open}); if (open) for (const k of keys) rows.push({kind:'p', key:k, cid:c.id, name:trackName(k)}); }
+  const set = []; for (const sid of sids) for (const k in (trOf(sid) || {})) if (!taken.has(k) && k[0] !== 'f' && !set.includes(k) && has(k)) set.push(k);
+  if (set.length){ const open = (state.mvOpen || {}).set ?? false; rows.push({kind:'h', name:'Moving scenery', cid:'set', keys:set, open}); if (open) for (const k of set) rows.push({kind:'p', key:k, cid:null, name:trackName(k)}); }
+  return rows;
+}
+function mvStamp(b, px){   // one dab of the smoothing brush: a soft-edged stretch around where you are, on every part of the lane
+  const t = b.tOf(px), sg = b.segs.find(s => t >= s.acc && t < s.acc + s.L) || b.segs[b.segs.length-1]; if (!sg) return;
+  const u = sg.R.a + (t - sg.acc)*sg.R.sp, hw = Math.max(0.08, 14/b.TW*b.span*sg.R.sp), [, sig, k] = MV_BRUSH[state.mvBrush ?? 1], w = spanW([[u - hw*0.5, u + hw*0.5]], hw*0.5, k);
+  for (const key of b.keys){ const T = trOf(sg.sid), tr = T && T[key]; if (!tr || !tr.samples || tr.samples.length < 27 || tr.samples[0] > u + hw || tr.samples[tr.samples.length-9] < u - hw) continue;
+    trkTouch(b.U, sg.sid, key); trkSet(sg.sid, key, trackWith(tr, smoothSamples(trRaw(tr), sig, w))); b.t0 = Math.min(b.t0, t); b.t1 = Math.max(b.t1, t); }
+}
+function smBar(x, y, w, val, pairs, col){   // a part's Smooth amount, as a little bar: slide it (one undo per slide)
+  rr(x, y, w, 8, 4, '#0d1029'); if (val > 0.004) rr(x, y, Math.max(8, w*val), 8, 4, col || '#00c7be');
+  const set = px => { if (!smSlide) return; setPartSmooth(pairs, +clamp((px - x)/w, 0, 1).toFixed(2)); };
+  hit(x - 4, y - 8, w + 8, 22, px => { if (NET.guest){ toast('Only the host can do that one for now'); return; } smSlide = trkUndo(); set(px); }, set, () => { trkPush(smSlide); smSlide = null; requestUI(); });
+}
+function motionPanel(X, Y, W, H){
+  const segs = mvSegs(), total = Math.max(0.001, filmLength());
+  if (!segs.length){ para(['No clips in the film yet. Film camera takes in ACTION, and every', "character's moves line up here on the film's clock."], X, Y + 20, 14, '#8f97c7'); return; }
+  const lab = W < 700 ? 118 : 190, TX = X + lab, TW = W - lab, z = state.tlZoom || 1, span = total/z, ph = play && play.mode==='film' ? play.t : shots.playhead;
+  let vs = state.tlVs ?? (ph - span/2); if (play && play.mode==='film' && (ph > vs + span*0.92 || ph < vs)) vs = ph - span*0.08; vs = state.tlVs = clamp(vs, 0, Math.max(0, total - span));
+  const tx = t => TX + (t - vs)/span*TW, tOf = px => clamp(vs + (px - TX)/TW*span, 0, total);
+  // tools: the brush, fix every skitter, zoom (the same zoom as the Timeline, so the two line up when stacked)
+  let x = X; const y0 = Y - 6, bh = 30, B = (w, l, on, fn, col) => { button(x, y0, w, bh, l, on, fn, col); x += w + 6; };
+  txt('〰 Brush', x, y0 + bh/2, 14, '#ffd400', 'left', 800); x += 70;
+  MV_BRUSH.forEach(([l], i) => B(74, l, (state.mvBrush ?? 1) === i, () => { state.mvBrush = i; requestUI(); }, '#00c7be'));
+  const rows = mvRows(segs), sel = rows.find(r => r.kind === 'p' && r.key === state.mvSel), selH = rows.find(r => r.kind === 'h' && 'c'+r.cid === state.mvSel);
+  const fixKeys = sel ? [sel.key] : selH ? selH.keys : rows.filter(r => r.kind === 'h').flatMap(r => r.keys);
+  B(Math.min(220, Math.max(150, W*0.16)), '🪄 Fix skitters'+(sel ? ' · '+sel.name : selH ? ' · '+selH.name : ''), false, () => fixSkittersUI(mvPairs(segs, fixKeys)), '#ff9500');
+  B(70, '− zoom', false, () => { state.tlZoom = Math.max(1, (state.tlZoom || 1)/2); state.tlVs = null; requestUI(); }, '#2a3060');
+  B(70, '+ zoom', false, () => { state.tlZoom = Math.min(64, (state.tlZoom || 1)*2); state.tlVs = null; requestUI(); }, '#2a3060');
+  if (x < X + W - 160) txt(fitStr(W > 1250 ? 'drag across a lane to smooth it · teal = moving · orange = skitters · bar under a name = its Smooth amount' : 'drag across a lane to smooth it · orange = skitters', X + W - x - 8), x + 4, y0 + bh/2, 12, '#8f97c7', 'left', 700);
+  // the ruler: tap or drag to move the playhead
+  const ry = Y + 30, rh = 22; rr(TX, ry, TW, rh, 6, '#0d1029'); txt('time', X + (lab - 6)/2, ry + rh/2, 11, '#8f97c7', 'center', 800);
+  const stepS = [0.25,0.5,1,2,5,10,15,30,60,120].find(s => s/span*TW > 70) || 120;
+  g.save(); g.beginPath(); g.rect(TX, ry - 4, TW, H); g.clip();
+  for (let t = Math.floor(vs/stepS)*stepS; t <= vs + span + stepS; t += stepS){ const px = tx(t); if (px < TX - 1) continue; g.fillStyle = '#4a5080'; g.fillRect(px, ry + rh - 7, 2, 7); txt(stepS < 1 ? t.toFixed(2)+'s' : fmtTime(t), px + 4, ry + rh/2 - 1, 11, '#8f97c7', 'left', 700); }
+  for (const sg of segs){ const px = tx(sg.acc); if (px > TX + 1 && px < TX + TW){ g.fillStyle = '#ffd40066'; g.fillRect(px - 1, ry, 2, H); } }   // the cuts
+  g.restore();
+  const scrub = px => { shots.playhead = tOf(px); if (play) stopPlay(); requestUI(); }; hit(TX, ry, TW, rh, scrub, scrub);
+  // the lanes (they scroll when there are more than fit)
+  const top = ry + rh + 6, bot = Y + H - 4, S0 = SCR(), RH = {h:30, p:42}, np = rows.filter(r => r.kind === 'p').length;
+  { const f0 = rows.reduce((a, r) => a + RH[r.kind[0]], 0); if (np && f0 < bot - top) RH.p = Math.min(64, 42 + Math.floor((bot - top - f0)/np)); }   // room to spare: taller lanes
+  const full = rows.reduce((a, r) => a + RH[r.kind[0]], 0), max = Math.max(0, full - (bot - top));
+  const off = S0.mv = clamp(S0.mv || 0, 0, max); if (max > 0) hits.push({x:X, y:top, w:W, h:bot - top, list:'mv', max, step:42});
+  const lane = (keys, y, h, cid, name, isH) => {   // the picture of one lane: per clip, the scene's moves over that stretch
+    rr(TX, y, TW, h, 6, '#0d1029'); g.save(); g.beginPath(); g.rect(TX, Math.max(top, y), TW, Math.min(bot, y + h) - Math.max(top, y)); g.clip();
+    for (const sg of segs){ const x0 = Math.max(TX, tx(sg.acc)), x1 = Math.min(TX + TW, tx(sg.acc + sg.L)); if (x1 <= x0) continue; const T = trOf(sg.sid) || {};
+      for (const key of keys){ const tr = T[key]; if (!tr || !tr.samples || tr.samples.length < 27) continue; const S = tr.samples, n = S.length/9, st = motionStats(S);
+        const uOf = px => sg.R.a + (tOf(px) - sg.acc)*sg.R.sp, find = u => { let lo = 0, hi = n - 1; while (lo < hi){ const m = (lo + hi) >> 1; if (S[m*9] < u) lo = m + 1; else hi = m; } return lo; };
+        const ta = S[0], tb = S[(n-1)*9]; let i = find(uOf(x0));
+        for (let px = x0; px < x1; px += 2){ const ua = uOf(px), ub = uOf(px + 2); if (ub < ta || ua > tb) continue; while (i > 0 && S[i*9] > ua) i--; while (i < n - 1 && S[i*9] < ua) i++;
+          let v = st.v[i], j = 0; for (let k = i; k < n && S[k*9] < ub; k++){ v = Math.max(v, st.v[k]); j = Math.max(j, st.j[k]); }
+          if (!isH){ const vh = Math.min(1, v/st.vmax)*(h - 10)*0.7; if (vh > 0.5){ g.fillStyle = 'rgba(0,199,190,0.45)'; g.fillRect(px, y + h - 3 - vh, 2, vh); } }
+          if (j >= 0.5){ const jh = Math.max(3, Math.min(1, j/3)*(h - 6)); g.fillStyle = j >= 2.5 ? '#ff3b30' : j >= 1 ? '#ff9500' : 'rgba(255,149,0,0.4)'; g.fillRect(px, y + h - 3 - jh, 2, jh); } } } }
+    if (mvBr && mvBr.y === y && mvBr.moved){ const a = tx(mvBr.t0), b2 = tx(mvBr.t1); g.fillStyle = 'rgba(0,199,190,0.25)'; g.fillRect(Math.min(a, b2) - 10, y, Math.abs(b2 - a) + 20, h); }
+    g.restore();
+    const brushKeys = keys, down = px => { if (NET.guest){ toast('Only the host can do that one for now'); return; } mvBr = {keys:brushKeys, x:px, last:px, moved:false, U:trkUndo(), segs, tOf, TW, span, y, t0:1e9, t1:-1e9, name}; };
+    const drag = px => { const b = mvBr; if (!b) return; if (!b.moved){ if (Math.abs(px - b.x) < 5) return; b.moved = true; mvStamp(b, b.x); }
+      const d = px - b.last, st = Math.max(1, Math.ceil(Math.abs(d)/6)); for (let s = 1; s <= st; s++) mvStamp(b, b.last + d*s/st); b.last = px; applyShowPose(currentShowTime()); requestUI(); };
+    const up = () => { const b = mvBr; mvBr = null; if (!b) return; if (!b.moved){ scrub(b.x); state.mvSel = isH ? 'c'+cid : keys[0]; if (cid != null && cid !== 'set') state.selChar = cid; requestUI(); return; }
+      if (trkPush(b.U)) toast('Smoothed '+b.name+' · '+fmtTime(b.t0)+'–'+fmtTime(b.t1)+' (undo puts it back)'); requestUI(); };
+    const ya = Math.max(top, y), yb = Math.min(bot, y + h); if (yb - ya > 6) hit(TX, ya, TW, yb - ya, down, drag, up);
+  };
+  g.save(); g.beginPath(); g.rect(X - 4, top, W + 8, bot - top); g.clip();
+  let y = top - off;
+  for (const r of rows){ const h = RH[r.kind[0]];
+    if (y + h > top && y < bot){
+      if (r.kind === 'h'){ const on = state.mvSel === 'c'+r.cid; rr(X, y, lab - 6, h - 4, 8, on ? '#ffd400' : '#1e6bff');
+        txt((r.open ? '▾ ' : '▸ ')+fitStr(r.name, lab - 40), X + 8, y + (h - 4)/2, 13, on ? '#111' : '#fff', 'left', 800);
+        const ya = Math.max(top, y), yb = Math.min(bot, y + h - 4); if (yb - ya > 6) hit(X, ya, lab - 6, yb - ya, () => { const o = state.mvOpen || (state.mvOpen = {}); if (state.mvSel === 'c'+r.cid) o[r.cid] = !r.open; state.mvSel = 'c'+r.cid; if (r.cid !== 'set') state.selChar = r.cid; requestUI(); });
+        lane(r.keys, y, h - 4, r.cid, r.name, true); }
+      else { const on = state.mvSel === r.key, pairs = mvPairs(segs, [r.key]), val = Math.max(0, ...pairs.map(([sid, k]) => smAmt(trOf(sid)[k])));
+        rr(X + 10, y, lab - 16, h - 4, 8, on ? '#ff2d95' : '#2a3060');
+        txt(fitStr(r.name, lab - 70), X + 18, y + 12, 13, '#fff', 'left', 800); txt(val > 0.004 ? '〰'+Math.round(val*100)+'%' : '〰 off', X + lab - 12, y + 12, 11, on ? '#fff' : val > 0.004 ? '#00c7be' : '#8f97c7', 'right', 800);
+        const ya = Math.max(top, y), yb = Math.min(bot, y + 22); if (yb - ya > 6) hit(X + 10, ya, lab - 16, yb - ya, () => { state.mvSel = r.key; if (r.cid != null) state.selChar = r.cid; if (r.key in show.tracks) state.motionSel = r.key; requestUI(); });
+        if (y + h - 14 > top && y + h - 6 < bot) smBar(X + 18, y + h - 15, lab - 34, val, pairs, on ? '#fff' : '#00c7be');
+        lane([r.key], y, h - 4, r.cid, r.cid != null ? (charById(r.cid) || {}).name+"'s "+r.name.toLowerCase() : r.name, false); } }
+    y += h; }
+  g.restore();
+  if (!rows.length) para(['Nothing moves in the scenes this film uses yet.', 'Record moves in ACTION and they show up here.'], X, top + 16, 14, '#8f97c7');
+  if (max > 0){ const vh = bot - top, bh2 = Math.max(24, vh*vh/(vh + max)); rr(X + W + 3, top + (vh - bh2)*off/max, 5, bh2, 3, '#ffd40099'); }
+  { const px = tx(ph); if (px >= TX && px <= TX + TW){ g.fillStyle = '#ffd400'; g.fillRect(px - 1, ry - 2, 3, bot - ry + 2); } }   // the playhead
+}
+const WS_PANELS = {timeline:tlPanel, motion:motionPanel, inspect:inspectPanel, effects:effectsPanel, project:projectPanel, meters:(X, Y, W, H) => metersPanel(X - 4, Y - 2, W + 8, H - 6)};
 // ---- the monitors' transport bars
 function progTransport(W, H){
   const pl = play && play.mode === 'film', t = pl ? play.t : shots.playhead, L = filmLength() || 1, bw = 46;
@@ -14600,7 +14798,7 @@ function desktopRender(){
   if (!loaded){ const L = makeLayer('Ground', 0.1); state.activeWorld = L.id; genIsland(L); setAspect('1:1'); }
   window.__envReady = true; for (const L of layers) if (layerShiny(L) && L.mat){ L.mat.envMap = skyTex; L.mat.needsUpdate = true; }
   requestUI(); checkUpdate(); setInterval(checkUpdate, 5*60*1000);
-  window.__cmm = {wsGet:()=>ws, wsU, musicPos, musicSpeedAt, buildStrokeMesh, turnUpq, DOODLES, state, shots, show, views, layers:()=>layers, applyOp, dirty, serialize, deserialize, rig, camera, scene, undo, redo, controls,
+  window.__cmm = {wsGet:()=>ws, smoothSamples, motionStats, trackWith, trRaw, smAmt, fixSkitters, setPartSmooth, mvRows, mvSegs, trOf, scenes:()=>scenes, curScene:()=>curScene, undo, wsU, musicPos, musicSpeedAt, buildStrokeMesh, turnUpq, DOODLES, state, shots, show, views, layers:()=>layers, applyOp, dirty, serialize, deserialize, rig, camera, scene, undo, redo, controls,
     setPhase, openPage, startRecording, stopRecording, startPlay, stopPlay, exportMP4, filmLength, newScene, setAspect,
     newCharacter, placeChar, deleteChar, startShowRec, cutShowRec, playShow, stopShow, startCharGrab, moveCharGrab, endCharGrab, findCharAt,
     layerById, charById, addKeyAt, deleteKey, lensNudge, findBlockAt, startBlockGrab, moveBlockGrab, endBlockGrab, beginStroke, setTool, activeLayer,
