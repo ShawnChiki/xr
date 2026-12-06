@@ -189,7 +189,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '630';
+const VERSION = '631';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -1522,12 +1522,29 @@ function makeClayMat(){
     for (const k of ['uBend','uBM','uRh','uS','uD','uBW']) sh.uniforms[k] = m.userData[k];
     sh.vertexShader = 'uniform mat4 uInv; varying vec3 vLP; varying vec3 vLN; attribute float fin; flat varying float vFin;\nuniform float uBend; uniform mat4 uBM, uRh; uniform vec3 uS, uD; uniform vec2 uBW;\nattribute vec3 mtl; varying vec3 vMtl;\n' + sh.vertexShader
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
-  float bw = 1.0;
-  if (uBend > 0.5){ vec3 pr = (uRh*vec4(position,1.0)).xyz; float bt = clamp(dot(pr - uS, uD)/max(dot(uD, uD), 1e-6), 0.0, 1.0); bw = smoothstep(uBW.x, max(uBW.x + 0.02, uBW.y), bt);
-    objectNormal = normalize(mix(mat3(uBM)*objectNormal, objectNormal, bw)); }`)
+  float bw = 1.0; mat4 bIM = mat4(1.0);
+#ifdef USE_INSTANCING
+  bIM = instanceMatrix;   // blocks: each box bends as one piece, by where it sits on the arm (its center), so boxes stay boxes
+  vec3 bpos = bIM[3].xyz;
+#else
+  vec3 bpos = position;
+#endif
+  if (uBend > 0.5){ vec3 pr = (uRh*vec4(bpos,1.0)).xyz; float bt = clamp(dot(pr - uS, uD)/max(dot(uD, uD), 1e-6), 0.0, 1.0); bw = smoothstep(uBW.x, max(uBW.x + 0.02, uBW.y), bt);
+#ifdef USE_INSTANCING
+    vec3 nI = mat3(bIM)*objectNormal; nI = mix(mat3(uBM)*nI, nI, bw); objectNormal = normalize(inverse(mat3(bIM))*nI);
+#else
+    objectNormal = normalize(mix(mat3(uBM)*objectNormal, objectNormal, bw));
+#endif
+  }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
   vMtl = mtl; vFin = fin;
-  if (uBend > 0.5) transformed = mix((uBM*vec4(transformed,1.0)).xyz, transformed, bw);`).replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 lp = vec4(transformed,1.0); vec3 ln = objectNormal;\n#ifdef USE_INSTANCING\nlp = instanceMatrix*lp; ln = mat3(instanceMatrix)*ln;\n#endif\nvLP = (uInv*modelMatrix*lp).xyz; vLN = mat3(uInv*modelMatrix)*ln; }');
+  if (uBend > 0.5){
+#ifdef USE_INSTANCING
+    vec3 ti = (bIM*vec4(transformed,1.0)).xyz; ti = mix((uBM*vec4(ti,1.0)).xyz, ti, bw); transformed = (inverse(bIM)*vec4(ti,1.0)).xyz;   // instancing puts the box back in place after
+#else
+    transformed = mix((uBM*vec4(transformed,1.0)).xyz, transformed, bw);
+#endif
+  }`).replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 lp = vec4(transformed,1.0); vec3 ln = objectNormal;\n#ifdef USE_INSTANCING\nlp = instanceMatrix*lp; ln = mat3(instanceMatrix)*ln;\n#endif\nvLP = (uInv*modelMatrix*lp).xyz; vLN = mat3(uInv*modelMatrix)*ln; }');
     sh.fragmentShader = 'uniform int uFin; uniform float uFinS, uFT; varying vec3 vLP; varying vec3 vLN; varying vec3 vMtl; flat varying float vFin;\n' + GLSL_NOISE + '\n' + FIN_GLSL + '\n' + sh.fragmentShader
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = mix(metalnessFactor, vMtl.y, clamp(vMtl.x, 0.0, 1.0));')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 1.0 - 0.96*vMtl.z, clamp(vMtl.x, 0.0, 1.0));')
@@ -1595,7 +1612,7 @@ function markShiny(L){ if (L._mt) return; L._mt = true; if (window.__envReady &&
 function setLayerMat(L, props){ L.matProps = {rough:0.85, metal:0, glow:0, ...(L.matProps||{}), ...props}; L.mat.roughness = L.matProps.rough; L.mat.metalness = L.matProps.metal; L.mat.emissiveIntensity = L.matProps.glow; L.mat.envMap = layerShiny(L) ? skyTex : null; if (L.mat.userData.uFin){ L.mat.userData.uFin.value = finIndex(L.matProps.fin); L.mat.userData.uFinS.value = L.matProps.fs ?? 1; } L.mat.needsUpdate = true; syncFinMats(L); }
 // a block stroke with its own texture: the layer's material with another finish (shares the layer's size, bending and shine)
 function finMat(L, fin, mt){ const key = fin+(mt ? '|'+mt.join(',') : ''); L._finMats = L._finMats || new Map(); let m = L._finMats.get(key);
-  if (!m){ m = makeClayMat(); for (const k of ['uInv','uFinS','uBend','uBM','uRh','uS','uD','uBW']) m.userData[k] = L.mat.userData[k]; m.userData.uFin = {value:finIndex(fin)}; m.userData.mt = mt || null; L._finMats.set(key, m); syncFinMats(L); }
+  if (!m){ m = makeClayMat(); for (const k of ['uInv','uFinS','uBend','uBM','uRh','uS','uD','uBW']) m.userData[k] = L.mat.userData[k]; m.userData.uFin = fin ? {value:finIndex(fin)} : L.mat.userData.uFin; m.userData.mt = mt || null; L._finMats.set(key, m); if (mt) chromeMats.add(m); syncFinMats(L); }
   return m; }
 function syncFinMats(L){ if (!L._finMats) return; for (const m of L._finMats.values()){ const mt = m.userData.mt;
   m.roughness = mt ? 1 - 0.96*mt[1] : L.mat.roughness; m.metalness = mt ? mt[0] : L.mat.metalness; m.emissiveIntensity = L.mat.emissiveIntensity; const env = mt || layerShiny(L) ? skyTex : null; if (m.envMap !== env){ m.envMap = env; m.needsUpdate = true; } } }
@@ -3654,7 +3671,7 @@ function rebuildStroke(L, s){
   if (!netQuiet()) netTouchSt(L, s);
   if (s.type==='blocks' && s._mesh && s._mesh.isInstancedMesh && s.items.length && s._mesh.count === s.items.length/13 && s._mesh.userData.fin === (s.fin || undefined)){ updateBlockMesh(s); return; }
   if (s._mesh){ L.group.remove(s._mesh); disposeMesh(s._mesh); s._mesh=null; }
-  const m = buildStrokeMesh(s); if (m){ if (s.type==='blocks' && s.fin && s.fin !== 'none' && m.isInstancedMesh && L.mat){ m.material.dispose(); m.material = finMat(L, s.fin, s.mt); } else if (s.mt) strokeMt(m, s.mt); else if (s.type==='blocks' && m.isInstancedMesh && L.mat){ m.material.dispose(); m.material = L.mat; }   // blocks wear the layer's Material (velvet, terrazzo, trippy…)
+  const m = buildStrokeMesh(s); if (m){ if (s.type==='blocks' && ((s.fin && s.fin !== 'none') || s.mt) && m.isInstancedMesh && L.mat){ m.material.dispose(); m.material = finMat(L, s.fin && s.fin !== 'none' ? s.fin : null, s.mt); } else if (s.mt) strokeMt(m, s.mt); else if (s.type==='blocks' && m.isInstancedMesh && L.mat){ m.material.dispose(); m.material = L.mat; }   // blocks wear the layer's Material (velvet, terrazzo, trippy…)
     m.userData.fin = s.fin || undefined; s._mesh=m; L.group.add(m); }
 }
 function strokeMt(m, mt){   // a doodle or blocks drawn with metal / shine on the brush
@@ -5904,10 +5921,10 @@ function drawDEdit(X,W){
 /* voices: each character can have its own voice sound, used whenever you record as it */
 function charVoiceRow(X,W,y,cc){
   const c = cc || selChar() || show.chars[0]; if (!c) return y;
-  const i = show.chars.indexOf(c);
+  const pool = flipPool(), i = pool.indexOf(c), n = pool.length;
   txt('Voice for '+c.name, X, y+14, 16, '#ffd400','left',700);
-  if (show.chars.length > 1 && !cc){ button(X+W-84,y,38,30,'◀',false,()=>{ state.selChar = show.chars[(i-1+show.chars.length)%show.chars.length].id; requestUI(); },'#ff2d95');
-    button(X+W-40,y,38,30,'▶',false,()=>{ state.selChar = show.chars[(i+1)%show.chars.length].id; requestUI(); },'#ff2d95'); }
+  if (n > 1 && !cc){ button(X+W-84,y,38,30,'◀',false,()=>{ state.selChar = pool[((i<0?0:i)-1+n)%n].id; requestUI(); },'#ff2d95');
+    button(X+W-40,y,38,30,'▶',false,()=>{ state.selChar = pool[((i<0?-1:i)+1)%n].id; requestUI(); },'#ff2d95'); }
   return y+40;
 }
 function syncCharVoice(c){   // every voice clip this character already said gets its voice
@@ -9053,7 +9070,8 @@ function drawChars(X,W){
   button(X+3*(t4+8),by4,t4,42,a?'Tap again':'Delete',a,()=>{ if(!a){state.confirm='delchar';requestUI();return;} state.confirm=null; deleteChar(c); },'#ff3b30');
 }
 function cycleTake(d){ const T = sceneTakes(), n = T.length; if (!n) return; const i = T.findIndex(t=>t.id===shots.sel); shots.sel = T[((i<0?0:i)+d+n)%n].id; shots.keySel=-1; pathDirty=true; requestUI(); }
-function cycleChar(d){ const pool = show.chars, n = pool.length; if (!n) return; const i = pool.findIndex(c=>c.id===state.selChar); const c = pool[((i<0?0:i)+d+n)%n]; state.selChar = c.id; for (const P of partsOf(c)) P.flashT = 0.9; selMarkT = 3; requestUI(); }
+const flipPool = () => { const p = show.chars.filter(c => c.type !== 'prop'); return p.length ? p : show.chars; };   // flipping through puppets skips props
+function cycleChar(d){ const pool = flipPool(), n = pool.length; if (!n) return; const i = pool.findIndex(c=>c.id===state.selChar); const c = pool[((i<0?0:i)+d+n)%n]; state.selChar = c.id; for (const P of partsOf(c)) P.flashT = 0.9; selMarkT = 3; requestUI(); }
 function charRow(c, x, y, w){
   const on = c.id===state.selChar, inside = show.embodied && show.embodied.c===c, bw = c.type==='puppet' || c.type==='sock' ? 70 : 0;
   rr(x,y,w,42,10,on?'#ff2d95':'#2a3060');
