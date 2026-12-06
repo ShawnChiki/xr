@@ -189,7 +189,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '629';
+const VERSION = '630';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -493,13 +493,14 @@ function chunkHash(ch){
   let h = 2166136261; for (let i=0;i<CN3;i++){ h ^= Math.round(ch.d[i]/DMAX*32767); h = Math.imul(h, 16777619); }
   for (let i=0;i<CN3*3;i+=3){ h ^= ch.c[i] | ch.c[i+1]<<8 | ch.c[i+2]<<16; h = Math.imul(h, 16777619); }
   if (ch.m) for (let i=0;i<CN3*3;i+=3){ h ^= ch.m[i] | ch.m[i+1]<<8 | ch.m[i+2]<<16; h = Math.imul(h, 16777619); }
+  if (ch.f) for (let i=0;i<CN3;i++){ h ^= ch.f[i] + 977; h = Math.imul(h, 16777619); }
   return h >>> 0 || 1;
 }
 function voxMsg(L, keys){
   const ks = [], blobs = [];
   for (const k of keys){ const ch = L.chunks.get(k), h = chunkHash(ch), hk = L.id+'|'+k;
     if (netHash.get(hk) === h) continue; netHash.set(hk, h);
-    if (ch && ch.d){ const q = new Int16Array(CN3); for (let i=0;i<CN3;i++) q[i] = Math.round(clamp(ch.d[i],-DMAX,DMAX)/DMAX*32767); blobs.push(new Uint8Array(q.buffer), ch.c.slice()); if (ch.m){ blobs.push(ch.m.slice()); ks.push([k,2]); } else ks.push([k,1]); }
+    if (ch && ch.d){ const q = new Int16Array(CN3); for (let i=0;i<CN3;i++) q[i] = Math.round(clamp(ch.d[i],-DMAX,DMAX)/DMAX*32767); blobs.push(new Uint8Array(q.buffer), ch.c.slice()); if (ch.m) blobs.push(ch.m.slice()); if (ch.f) blobs.push(ch.f.slice()); ks.push([k, (ch.m ? 2 : 1) | (ch.f ? 4 : 0)]); }
     else ks.push([k,0]); }
   if (!ks.length) return null;
   const tot = blobs.reduce((a,b)=>a+b.length,0), u8 = new Uint8Array(tot); let o = 0; for (const b of blobs){ u8.set(b, o); o += b.length; }
@@ -797,8 +798,9 @@ async function applyVox(m){
       if (has){ if (!ch.d){ ch.d = new Float32Array(CN3); ch.c = new Uint8Array(CN3*3); }
         const q = new Int16Array(buf.slice(o, o+CN3*2).buffer); o += CN3*2; for (let i=0;i<CN3;i++) ch.d[i] = q[i]/32767*DMAX;
         ch.c.set(buf.subarray(o, o+CN3*3)); o += CN3*3;
-        if (has === 2){ ch.m = buf.slice(o, o+CN3*3); o += CN3*3; markShiny(L); } else ch.m = null; }
-      else { ch.d = null; ch.c = null; ch.m = null; }
+        if ((has & 3) === 2){ ch.m = buf.slice(o, o+CN3*3); o += CN3*3; markShiny(L); } else ch.m = null;
+        if (has & 4){ ch.f = buf.slice(o, o+CN3); o += CN3; } else ch.f = null; }
+      else { ch.d = null; ch.c = null; ch.m = null; ch.f = null; }
       markAround(L, cx-1,cy-1,cz-1, cx+1,cy+1,cz+1); done.push([k, ch]); }
     for (const [k, ch] of done) netHash.set(L.id+'|'+k, chunkHash(ch));
     sceneDirty = true;
@@ -1518,75 +1520,76 @@ function makeClayMat(){
   m.onBeforeCompile = sh => {
     sh.uniforms.uFin = m.userData.uFin; sh.uniforms.uInv = m.userData.uInv; sh.uniforms.uFinS = m.userData.uFinS; sh.uniforms.uFT = finTime;
     for (const k of ['uBend','uBM','uRh','uS','uD','uBW']) sh.uniforms[k] = m.userData[k];
-    sh.vertexShader = 'uniform mat4 uInv; varying vec3 vLP; varying vec3 vLN;\nuniform float uBend; uniform mat4 uBM, uRh; uniform vec3 uS, uD; uniform vec2 uBW;\nattribute vec3 mtl; varying vec3 vMtl;\n' + sh.vertexShader
+    sh.vertexShader = 'uniform mat4 uInv; varying vec3 vLP; varying vec3 vLN; attribute float fin; flat varying float vFin;\nuniform float uBend; uniform mat4 uBM, uRh; uniform vec3 uS, uD; uniform vec2 uBW;\nattribute vec3 mtl; varying vec3 vMtl;\n' + sh.vertexShader
       .replace('#include <beginnormal_vertex>', `#include <beginnormal_vertex>
   float bw = 1.0;
   if (uBend > 0.5){ vec3 pr = (uRh*vec4(position,1.0)).xyz; float bt = clamp(dot(pr - uS, uD)/max(dot(uD, uD), 1e-6), 0.0, 1.0); bw = smoothstep(uBW.x, max(uBW.x + 0.02, uBW.y), bt);
     objectNormal = normalize(mix(mat3(uBM)*objectNormal, objectNormal, bw)); }`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>
-  vMtl = mtl;
+  vMtl = mtl; vFin = fin;
   if (uBend > 0.5) transformed = mix((uBM*vec4(transformed,1.0)).xyz, transformed, bw);`).replace('#include <project_vertex>', '#include <project_vertex>\n{ vec4 lp = vec4(transformed,1.0); vec3 ln = objectNormal;\n#ifdef USE_INSTANCING\nlp = instanceMatrix*lp; ln = mat3(instanceMatrix)*ln;\n#endif\nvLP = (uInv*modelMatrix*lp).xyz; vLN = mat3(uInv*modelMatrix)*ln; }');
-    sh.fragmentShader = 'uniform int uFin; uniform float uFinS, uFT; varying vec3 vLP; varying vec3 vLN; varying vec3 vMtl;\n' + GLSL_NOISE + '\n' + FIN_GLSL + '\n' + sh.fragmentShader
+    sh.fragmentShader = 'uniform int uFin; uniform float uFinS, uFT; varying vec3 vLP; varying vec3 vLN; varying vec3 vMtl; flat varying float vFin;\n' + GLSL_NOISE + '\n' + FIN_GLSL + '\n' + sh.fragmentShader
       .replace('#include <metalnessmap_fragment>', '#include <metalnessmap_fragment>\n  metalnessFactor = mix(metalnessFactor, vMtl.y, clamp(vMtl.x, 0.0, 1.0));')
       .replace('#include <roughnessmap_fragment>', '#include <roughnessmap_fragment>\n  roughnessFactor = mix(roughnessFactor, 1.0 - 0.96*vMtl.z, clamp(vMtl.x, 0.0, 1.0));')
       .replace('#include <color_fragment>', `#include <color_fragment>
+  int F = vFin > 0.5 ? int(vFin + 0.5) - 1 : uFin;   // a painted texture wins over the layer's
   vec3 fp = vLP/uFinS; float fN = 0.0;
-  if (uFin==1){ fN = h31(floor(fp*420.0)); diffuseColor.rgb *= 0.82 + 0.3*fN; }
-  else if (uFin==5){ vec3 q = fp*40.0, i = floor(q); float h = h31(i); vec3 e = fract(q)-0.5-(h33(i)-0.5)*0.4; if (h > 0.45 && length(e) < 0.12 + 0.12*h){ int k = int(h*97.0) - 6*int(h*97.0/6.0);
+  if (F==1){ fN = h31(floor(fp*420.0)); diffuseColor.rgb *= 0.82 + 0.3*fN; }
+  else if (F==5){ vec3 q = fp*40.0, i = floor(q); float h = h31(i); vec3 e = fract(q)-0.5-(h33(i)-0.5)*0.4; if (h > 0.45 && length(e) < 0.12 + 0.12*h){ int k = int(h*97.0) - 6*int(h*97.0/6.0);
       diffuseColor.rgb = k==0 ? vec3(1.0,0.18,0.58) : k==1 ? vec3(1.0,0.83,0.0) : k==2 ? vec3(0.0,0.78,0.75) : k==3 ? vec3(0.12,0.42,1.0) : k==4 ? vec3(0.1) : vec3(1.0); } }
-  else if (uFin==6){ float v = fbm(fp*5.0) + 0.5*turb(fp*11.0); float vein = pow(1.0 - abs(sin(fp.x*4.0 + fp.y*2.0 + v*7.0)), 5.0); diffuseColor.rgb = mix(diffuseColor.rgb*(0.93 + 0.07*v), vec3(0.35,0.36,0.42), vein*0.6); }
-  else if (uFin==7){ diffuseColor.rgb *= 0.25; }
-  else if (uFin==8){ vec3 q = floor(fp*8.0 + 0.001); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96), mod(q.x + q.y + q.z, 2.0)); }
-  else if (uFin==9){ float b = fp.y*12.0 + fbm(fp*2.5)*3.5, k = floor(b); vec3 tint = mix(vec3(0.72,0.42,0.28), vec3(1.0,0.86,0.62), h31(vec3(k, 1.0, 2.0)));
+  else if (F==6){ float v = fbm(fp*5.0) + 0.5*turb(fp*11.0); float vein = pow(1.0 - abs(sin(fp.x*4.0 + fp.y*2.0 + v*7.0)), 5.0); diffuseColor.rgb = mix(diffuseColor.rgb*(0.93 + 0.07*v), vec3(0.35,0.36,0.42), vein*0.6); }
+  else if (F==7){ diffuseColor.rgb *= 0.25; }
+  else if (F==8){ vec3 q = floor(fp*8.0 + 0.001); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.96), mod(q.x + q.y + q.z, 2.0)); }
+  else if (F==9){ float b = fp.y*12.0 + fbm(fp*2.5)*3.5, k = floor(b); vec3 tint = mix(vec3(0.72,0.42,0.28), vec3(1.0,0.86,0.62), h31(vec3(k, 1.0, 2.0)));
     diffuseColor.rgb *= tint*(0.78 + 0.28*smoothstep(0.0, 0.18, fract(b))); }
-  else if (uFin==10){ vec3 p = fp*2.0; vec3 w = vec3(fbm(p + uFT*0.05), fbm(p + 5.2), fbm(p + 9.1)); diffuseColor.rgb = hue3(fract(turb(p + 3.0*w)*3.4 + w.x*0.9 + uFT*0.03))*0.9 + 0.08; }
-  else if (uFin==11){ diffuseColor.rgb *= (0.82 + 0.22*fbm(fp*30.0))*(1.0 - 0.45*step(0.975, h31(floor(fp*220.0)))); }
-  else if (uFin==12){ float k = h31(floor(fp*130.0)); diffuseColor.rgb = k < 0.14 ? vec3(0.07) : k < 0.27 ? vec3(0.93) : k < 0.36 ? diffuseColor.rgb*vec3(1.0,0.75,0.7) : diffuseColor.rgb*(0.8 + 0.25*vn(fp*40.0)); }
-  else if (uFin==14){ float r = fbm(fp*6.0) + 0.3*vn(fp*40.0); diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.55,0.2,0.05), vec3(0.85,0.42,0.12), vn(fp*25.0)), smoothstep(0.45, 0.62, r))*(1.0 - 0.5*step(0.985, h31(floor(fp*160.0)))); }
-  else if (uFin==15){ float r = length(fp.xz*vec2(9.0, 7.0) + vec2(fbm(fp*vec3(1.5,0.25,1.5)), fbm(fp*vec3(1.5,0.25,1.5) + 3.0))*2.5) + fbm(fp*vec3(3.0,0.4,3.0))*1.5; float g = fract(r);
+  else if (F==10){ vec3 p = fp*2.0; vec3 w = vec3(fbm(p + uFT*0.05), fbm(p + 5.2), fbm(p + 9.1)); diffuseColor.rgb = hue3(fract(turb(p + 3.0*w)*3.4 + w.x*0.9 + uFT*0.03))*0.9 + 0.08; }
+  else if (F==11){ diffuseColor.rgb *= (0.82 + 0.22*fbm(fp*30.0))*(1.0 - 0.45*step(0.975, h31(floor(fp*220.0)))); }
+  else if (F==12){ float k = h31(floor(fp*130.0)); diffuseColor.rgb = k < 0.14 ? vec3(0.07) : k < 0.27 ? vec3(0.93) : k < 0.36 ? diffuseColor.rgb*vec3(1.0,0.75,0.7) : diffuseColor.rgb*(0.8 + 0.25*vn(fp*40.0)); }
+  else if (F==14){ float r = fbm(fp*6.0) + 0.3*vn(fp*40.0); diffuseColor.rgb = mix(diffuseColor.rgb, mix(vec3(0.55,0.2,0.05), vec3(0.85,0.42,0.12), vn(fp*25.0)), smoothstep(0.45, 0.62, r))*(1.0 - 0.5*step(0.985, h31(floor(fp*160.0)))); }
+  else if (F==15){ float r = length(fp.xz*vec2(9.0, 7.0) + vec2(fbm(fp*vec3(1.5,0.25,1.5)), fbm(fp*vec3(1.5,0.25,1.5) + 3.0))*2.5) + fbm(fp*vec3(3.0,0.4,3.0))*1.5; float g = fract(r);
     diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.78,0.55,0.32), 0.45)*(0.72 + 0.32*smoothstep(0.0, 0.35, g)*smoothstep(1.0, 0.6, g))*(0.94 + 0.08*vn(fp*vec3(80.0, 4.0, 80.0))); }
-  else if (uFin==24){ float st = sin(fp.x*48.0 + fp.z*12.0 + fbm(fp*vec3(4.0,6.0,4.0))*9.0); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05), smoothstep(0.15, 0.3, st)); }
-  else if (uFin==25){ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06), smoothstep(0.5, 0.53, fbm(fp*2.6 + 4.0))); }
-  else if (uFin==27){ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97), step(0.5, fract(fp.y*8.0))); }
-  else if (uFin==31){ float c = fbm(fp*3.5 + 2.0); diffuseColor.rgb = c < 0.42 ? diffuseColor.rgb*0.32 : c < 0.52 ? diffuseColor.rgb*0.62 : c < 0.6 ? mix(diffuseColor.rgb, vec3(0.62,0.56,0.4), 0.6) : diffuseColor.rgb; }
-  else if (uFin==33){ diffuseColor.rgb *= 0.45; }
-  else if (uFin==34){ diffuseColor.rgb = mix(vec3(0.02,0.0,0.05), diffuseColor.rgb*0.35, fbm(fp*3.0)); }
-  else if (uFin==35){ float v = h31(vec3(floor(fp*160.0)) + floor(uFT*20.0)*7.31); diffuseColor.rgb = mix(diffuseColor.rgb*0.25, vec3(0.95), v)*(0.85 + 0.15*step(0.5, fract(fp.y*60.0 - uFT*3.0))); }
-  else if (uFin==13 || (uFin>=16 && uFin<=23) || uFin==26 || (uFin>=28 && uFin<=30) || uFin==32 || uFin==36){   // flat patterns: laid on each face (box sides stay neat), blended on round clay
+  else if (F==24){ float st = sin(fp.x*48.0 + fp.z*12.0 + fbm(fp*vec3(4.0,6.0,4.0))*9.0); diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.05), smoothstep(0.15, 0.3, st)); }
+  else if (F==25){ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.06), smoothstep(0.5, 0.53, fbm(fp*2.6 + 4.0))); }
+  else if (F==27){ diffuseColor.rgb = mix(diffuseColor.rgb, vec3(0.97), step(0.5, fract(fp.y*8.0))); }
+  else if (F==31){ float c = fbm(fp*3.5 + 2.0); diffuseColor.rgb = c < 0.42 ? diffuseColor.rgb*0.32 : c < 0.52 ? diffuseColor.rgb*0.62 : c < 0.6 ? mix(diffuseColor.rgb, vec3(0.62,0.56,0.4), 0.6) : diffuseColor.rgb; }
+  else if (F==33){ diffuseColor.rgb *= 0.45; }
+  else if (F==34){ diffuseColor.rgb = mix(vec3(0.02,0.0,0.05), diffuseColor.rgb*0.35, fbm(fp*3.0)); }
+  else if (F==35){ float v = h31(vec3(floor(fp*160.0)) + floor(uFT*20.0)*7.31); diffuseColor.rgb = mix(diffuseColor.rgb*0.25, vec3(0.95), v)*(0.85 + 0.15*step(0.5, fract(fp.y*60.0 - uFT*3.0))); }
+  else if (F==13 || (F>=16 && F<=23) || F==26 || (F>=28 && F<=30) || F==32 || F==36){   // flat patterns: laid on each face (box sides stay neat), blended on round clay
     vec3 ln = normalize(vLN + 1e-6), tw = pow(abs(ln), vec3(6.0)); tw /= (tw.x + tw.y + tw.z);
     vec3 b = diffuseColor.rgb, cc = vec3(0.0);
-    if (tw.x > 0.01) cc += tw.x*finPat(uFin, fp.zy, b); if (tw.y > 0.01) cc += tw.y*finPat(uFin, fp.xz, b); if (tw.z > 0.01) cc += tw.z*finPat(uFin, fp.xy, b);
+    if (tw.x > 0.01) cc += tw.x*finPat(F, fp.zy, b); if (tw.y > 0.01) cc += tw.y*finPat(F, fp.xz, b); if (tw.z > 0.01) cc += tw.z*finPat(F, fp.xy, b);
     diffuseColor.rgb = cc; }`)
       .replace('#include <normal_fragment_maps>', `#include <normal_fragment_maps>
-  if (uFin==1){ normal = normalize(normal + 0.35*(h33(floor(vLP/uFinS*420.0))-0.5)); }
-  else if (uFin==2){ normal = normalize(normal + 0.12*(h33(floor(vLP/uFinS*300.0))-0.5)); }
-  else if (uFin==11 || uFin==12){ normal = normalize(normal + 0.18*(h33(floor(vLP/uFinS*260.0))-0.5)); }
-  else if (uFin==22 || uFin==21){ normal = normalize(normal + 0.08*(h33(floor(vLP/uFinS*200.0))-0.5)); }`)
+  if (F==1){ normal = normalize(normal + 0.35*(h33(floor(vLP/uFinS*420.0))-0.5)); }
+  else if (F==2){ normal = normalize(normal + 0.12*(h33(floor(vLP/uFinS*300.0))-0.5)); }
+  else if (F==11 || F==12){ normal = normalize(normal + 0.18*(h33(floor(vLP/uFinS*260.0))-0.5)); }
+  else if (F==22 || F==21){ normal = normalize(normal + 0.08*(h33(floor(vLP/uFinS*200.0))-0.5)); }`)
       .replace('#include <emissivemap_fragment>', `#include <emissivemap_fragment>
 #ifdef USE_COLOR
 totalEmissiveRadiance *= vColor.rgb;
 #endif
   { vec3 vd = normalize(vViewPosition); float fr = 1.0 - max(dot(normal, vd), 0.0);
-    if (uFin==2){ vec3 q = vLP/uFinS*160.0, i = floor(q); vec3 e = fract(q)-0.5-(h33(i+7.0)-0.5)*0.3; vec3 rd = h33(i)*2.0-1.0; float hit = ss(0.3, 0.12, length(e))*step(0.35, h31(i+3.0));
+    if (F==2){ vec3 q = vLP/uFinS*160.0, i = floor(q); vec3 e = fract(q)-0.5-(h33(i+7.0)-0.5)*0.3; vec3 rd = h33(i)*2.0-1.0; float hit = ss(0.3, 0.12, length(e))*step(0.35, h31(i+3.0));
       vec3 fl = normalize(normal + rd*0.55); float sp = pow(max(dot(fl, vd), 0.0), 24.0); float tw = 0.5 + 0.5*sin(uFT*5.0 + h31(i)*60.0);
       totalEmissiveRadiance += hit*sp*tw*(mix(diffuseColor.rgb, vec3(1.0), 0.65))*5.0 + hit*0.12*diffuseColor.rgb; }
-    else if (uFin==3){ totalEmissiveRadiance += hue3(fr*1.6 + dot(vLP/uFinS, vec3(0.6,0.9,0.4))*1.5)*(0.15 + pow(fr, 1.2)*0.7) + diffuseColor.rgb*0.05; }
-    else if (uFin==4){ totalEmissiveRadiance += mix(diffuseColor.rgb, vec3(1.0), 0.35)*pow(fr, 1.8)*1.3; }
-    else if (uFin==7){ vec3 q = vLP/uFinS*5.0; float c = turb(q + vec3(0.0, uFT*0.15, 0.0)); float glow = ss(0.18, 0.02, c)*(0.7 + 0.3*sin(uFT*2.0 + q.x*3.0));
+    else if (F==3){ totalEmissiveRadiance += hue3(fr*1.6 + dot(vLP/uFinS, vec3(0.6,0.9,0.4))*1.5)*(0.15 + pow(fr, 1.2)*0.7) + diffuseColor.rgb*0.05; }
+    else if (F==4){ totalEmissiveRadiance += mix(diffuseColor.rgb, vec3(1.0), 0.35)*pow(fr, 1.8)*1.3; }
+    else if (F==7){ vec3 q = vLP/uFinS*5.0; float c = turb(q + vec3(0.0, uFT*0.15, 0.0)); float glow = ss(0.18, 0.02, c)*(0.7 + 0.3*sin(uFT*2.0 + q.x*3.0));
       totalEmissiveRadiance += mix(vec3(1.0,0.25,0.0), vec3(1.0,0.9,0.2), glow)*glow*2.5 + vColor.rgb*0.0; }
-    else if (uFin==33){ vec3 q = vLP/uFinS; totalEmissiveRadiance += hue3(fr*1.4 + q.y*5.0 + dot(normal, vec3(0.3,0.5,0.2)) + uFT*0.08)*(0.25 + 0.75*pow(fr, 0.9))*(0.75 + 0.25*step(0.5, fract(q.y*90.0))); }
-    else if (uFin==34){ vec3 q = vLP/uFinS, i = floor(q*140.0); float st = step(0.986, h31(i))*(0.55 + 0.45*sin(uFT*3.0 + h31(i+2.0)*40.0)); float nb = fbm(q*2.2 + 1.0);
+    else if (F==33){ vec3 q = vLP/uFinS; totalEmissiveRadiance += hue3(fr*1.4 + q.y*5.0 + dot(normal, vec3(0.3,0.5,0.2)) + uFT*0.08)*(0.25 + 0.75*pow(fr, 0.9))*(0.75 + 0.25*step(0.5, fract(q.y*90.0))); }
+    else if (F==34){ vec3 q = vLP/uFinS, i = floor(q*140.0); float st = step(0.986, h31(i))*(0.55 + 0.45*sin(uFT*3.0 + h31(i+2.0)*40.0)); float nb = fbm(q*2.2 + 1.0);
       totalEmissiveRadiance += vec3(st*2.2) + hue3(nb*1.3 + 0.55)*pow(nb, 3.0)*1.6; }
-    else if (uFin==35){ totalEmissiveRadiance += diffuseColor.rgb*0.35; }
-    else if (uFin==36){ vec3 q = vLP/uFinS*22.0; vec3 tn = normalize(normal + (h33(floor(q))-0.5)*0.9); float sp = pow(max(dot(tn, vd), 0.0), 40.0)*(0.6 + 0.4*sin(uFT*4.0 + h31(floor(q))*50.0));
+    else if (F==35){ totalEmissiveRadiance += diffuseColor.rgb*0.35; }
+    else if (F==36){ vec3 q = vLP/uFinS*22.0; vec3 tn = normalize(normal + (h33(floor(q))-0.5)*0.9); float sp = pow(max(dot(tn, vd), 0.0), 40.0)*(0.6 + 0.4*sin(uFT*4.0 + h31(floor(q))*50.0));
       totalEmissiveRadiance += sp*mix(vec3(1.0), hue3(h31(floor(q)+3.0)), 0.4)*3.0; } }`)
       .replace('#include <roughnessmap_fragment>', `#include <roughnessmap_fragment>
-  if (uFin==1) roughnessFactor = 1.0; else if (uFin==3) roughnessFactor = min(roughnessFactor, 0.25); else if (uFin==4) roughnessFactor = 1.0; else if (uFin==6) roughnessFactor = min(roughnessFactor, 0.2); else if (uFin==8 || uFin==10) roughnessFactor = min(roughnessFactor, 0.3);
-  else if (uFin==11 || uFin==13 || uFin==14 || uFin==16 || uFin==19 || uFin==21 || uFin==22 || uFin==25 || uFin==31) roughnessFactor = 1.0; else if (uFin==12 || uFin==18 || uFin==33 || uFin==36) roughnessFactor = min(roughnessFactor, 0.2); else if (uFin==15) roughnessFactor = min(roughnessFactor, 0.6);`);
+  if (F==1) roughnessFactor = 1.0; else if (F==3) roughnessFactor = min(roughnessFactor, 0.25); else if (F==4) roughnessFactor = 1.0; else if (F==6) roughnessFactor = min(roughnessFactor, 0.2); else if (F==8 || F==10) roughnessFactor = min(roughnessFactor, 0.3);
+  else if (F==11 || F==13 || F==14 || F==16 || F==19 || F==21 || F==22 || F==25 || F==31) roughnessFactor = 1.0; else if (F==12 || F==18 || F==33 || F==36) roughnessFactor = min(roughnessFactor, 0.2); else if (F==15) roughnessFactor = min(roughnessFactor, 0.6);`);
   };
   return m;
 }
-function finishTick(time){ finTime.value = time; for (const L of layers) if ((L.matProps && L.matProps.fin && L.matProps.fin !== 'none') || L._finMats){ L.group.updateMatrixWorld(); L.mat.userData.uInv.value.copy(L.group.matrixWorld).invert(); } }
+function finishTick(time){ finTime.value = time; for (const L of layers) if (L.group.visible !== false){ L.group.updateMatrixWorld(); L.mat.userData.uInv.value.copy(L.group.matrixWorld).invert(); } }
 const layerShiny = L => (L.matProps && L.matProps.metal > 0.05) || !!L._mt;   // reflects the sky: a metal layer, or one with metal/shine brushed on
 function markShiny(L){ if (L._mt) return; L._mt = true; if (window.__envReady && L.mat && skyTex){ L.mat.envMap = skyTex; L.mat.needsUpdate = true; } }
 function setLayerMat(L, props){ L.matProps = {rough:0.85, metal:0, glow:0, ...(L.matProps||{}), ...props}; L.mat.roughness = L.matProps.rough; L.mat.metalness = L.matProps.metal; L.mat.emissiveIntensity = L.matProps.glow; L.mat.envMap = layerShiny(L) ? skyTex : null; if (L.mat.userData.uFin){ L.mat.userData.uFin.value = finIndex(L.matProps.fin); L.mat.userData.uFinS.value = L.matProps.fs ?? 1; } L.mat.needsUpdate = true; syncFinMats(L); }
@@ -1637,11 +1640,13 @@ function getChunk(L, cx, cy, cz, create){
   if (!ch && create){ ch = {cx,cy,cz,k,d:null,c:null,mesh:null}; L.chunks.set(k, ch); }
   return ch;
 }
+function setFin(ch, i, fin, w){ if (w < 0.3) return; if (!ch.f){ if (!fin) return; ch.f = new Uint8Array(CN3); } ch.f[i] = fin; }   // a voxel's texture (0 = the layer's): painted on, not blended
 function mixMt(ch, i3, mt, w){   // blend a voxel's metal & shine toward the brush's, the way its colour blends
   if (!ch.m){ if (!mt[0]) return; ch.m = new Uint8Array(CN3*3); }
   ch.m[i3] += (mt[0]-ch.m[i3])*w; ch.m[i3+1] += (mt[1]-ch.m[i3+1])*w; ch.m[i3+2] += (mt[2]-ch.m[i3+2])*w;
 }
 const DEF_SHINE = 0.15;
+const brushFin = () => state.paintFin === 'layer' ? 0 : state.paintFin ? finIndex(state.paintFin) + 1 : undefined;   // the texture you paint with, like a color ('' = keep what's there)
 function brushMt(){ const m = state.metal || 0, sh = state.shine ?? DEF_SHINE; return m < 0.01 && Math.abs(sh - DEF_SHINE) < 0.01 ? [0,0,0] : [255, Math.round(m*255), Math.round(sh*255)]; }   // plain clay: weight 0, so the layer's own look shows
 function alloc(ch){
   if (ch.d) return;
@@ -1680,7 +1685,7 @@ function applyOp0(op, undoMap){
   const g0 = [Math.floor(px/VS - rv - pad), Math.floor(py/VS - rv - pad), Math.floor(pz/VS - rv - pad)];
   const g1 = [Math.ceil (px/VS + rv + pad), Math.ceil (py/VS + rv + pad), Math.ceil (pz/VS + rv + pad)];
   const c0 = g0.map(v=>Math.floor(v/CN)), c1 = g1.map(v=>Math.floor(v/CN));
-  const col = op.col, s = op.s, mt = op.mt || null;   // mt: the brush's metal & shine, laid down like its colour
+  const col = op.col, s = op.s, mt = op.mt || null, fin = op.fin;   // fin: the brush's texture (undefined = leave textures alone)   // mt: the brush's metal & shine, laid down like its colour
   const writes = [];
   let changed = false;
   for (let cz=c0[2]; cz<=c1[2]; cz++) for (let cy=c0[1]; cy<=c1[1]; cy++) for (let cx=c0[0]; cx<=c1[0]; cx++){
@@ -1706,7 +1711,7 @@ function applyOp0(op, undoMap){
           if (op.t==='clay'){
             const target = Math.min(DMAX, Math.max(old, field));
             if (target <= old + 1e-4) continue;
-            if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, ch.d ? {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null} : null);
+            if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, ch.d ? {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null, f:ch.f ? ch.f.slice() : null} : null);
             alloc(ch);
             ch.d[i] = old + (target-old)*s;
             if (old < 0.6 && field > -1){
@@ -1715,12 +1720,13 @@ function applyOp0(op, undoMap){
               ch.c[i3+1]+= (col[1]-ch.c[i3+1])*w;
               ch.c[i3+2]+= (col[2]-ch.c[i3+2])*w;
               if (mt) mixMt(ch, i3, mt, w);
+              if (fin != null) setFin(ch, i, fin, w);
             }
             changed = true;
           } else if (op.t==='carve'){
             const target = Math.max(-DMAX, Math.min(old, -field));
             if (target >= old - 1e-4) continue;
-            if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null});
+            if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null, f:ch.f ? ch.f.slice() : null});
             ch.d[i] = old + (target-old)*s;
             changed = true;
           } else if (op.t==='smooth'){
@@ -1737,18 +1743,20 @@ function applyOp0(op, undoMap){
             const rnd = Math.abs(Math.sin(gx*12.9898 + gy*78.233 + gz*37.719 + (op.seed||0))*43758.5453) % 1;
             if (rnd > f*(0.35+0.65*s)) continue;
             const w = 0.85, i3=i*3;
-            if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null});
-            ch.c[i3]  += (col[0]-ch.c[i3])*w; ch.c[i3+1]+= (col[1]-ch.c[i3+1])*w; ch.c[i3+2]+= (col[2]-ch.c[i3+2])*w;
+            if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null, f:ch.f ? ch.f.slice() : null});
+            if (col){ ch.c[i3]  += (col[0]-ch.c[i3])*w; ch.c[i3+1]+= (col[1]-ch.c[i3+1])*w; ch.c[i3+2]+= (col[2]-ch.c[i3+2])*w; }
             if (mt) mixMt(ch, i3, mt, w);
+            if (fin != null) setFin(ch, i, fin, 1);
             changed = true;
           } else if (op.t==='paint'){
             if (field <= 0 || old < -1.2) continue;
             const w = clamp(field/Math.max(1,rv*0.5),0,1)*s*0.8, i3=i*3;
-            if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null});
-            ch.c[i3]  += (col[0]-ch.c[i3])*w;
+            if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null, f:ch.f ? ch.f.slice() : null});
+            if (col){ ch.c[i3]  += (col[0]-ch.c[i3])*w;
             ch.c[i3+1]+= (col[1]-ch.c[i3+1])*w;
-            ch.c[i3+2]+= (col[2]-ch.c[i3+2])*w;
+            ch.c[i3+2]+= (col[2]-ch.c[i3+2])*w; }
             if (mt) mixMt(ch, i3, mt, w);
+            if (fin != null) setFin(ch, i, fin, w*2);
             changed = true;
           }
         }
@@ -1757,7 +1765,7 @@ function applyOp0(op, undoMap){
   }
   for (let w=0; w<writes.length; w+=3){
     const ch=writes[w];
-    if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null});
+    if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null, f:ch.f ? ch.f.slice() : null});
     ch.d[writes[w+1]] = writes[w+2]; changed = true;
   }
   if (changed && mt && mt[0]) markShiny(L);
@@ -1770,7 +1778,7 @@ function applyOp0(op, undoMap){
 
 /* ---------------- surface-nets mesher ---------------- */
 const S = CN+2, C = CN+1;
-const sd = new Float32Array(S*S*S), sc = new Uint8Array(S*S*S*3), sm = new Uint8Array(S*S*S*3);   // sm: each voxel's own metal & shine (weight, metal, shine)
+const sd = new Float32Array(S*S*S), sc = new Uint8Array(S*S*S*3), sm = new Uint8Array(S*S*S*3), sf = new Uint8Array(S*S*S);   // sf: each voxel's painted texture (0 = the layer's)   // sm: each voxel's own metal & shine (weight, metal, shine)
 const vidx = new Int32Array(C*C*C);
 const offA = new Int8Array(S), locA = new Int8Array(S);
 for (let i=0;i<S;i++){ const gg=i-1; const o=Math.floor(gg/CN); offA[i]=o; locA[i]=gg-o*CN; }
@@ -1784,7 +1792,7 @@ function meshChunk(L, ch){
   const nbs = new Array(27);
   for (let z=-1;z<=1;z++) for (let y=-1;y<=1;y++) for (let x=-1;x<=1;x++)
     nbs[(x+1)+3*((y+1)+3*(z+1))] = L.chunks.get(ckey(ch.cx+x, ch.cy+y, ch.cz+z));
-  let anyIn=false, anyOut=false;
+  let anyIn=false, anyOut=false, anyF=false;
   for (let k=0;k<S;k++) for (let j=0;j<S;j++) for (let i=0;i<S;i++){
     const si = i + S*(j + S*k);
     const nb = nbs[(offA[i]+1)+3*((offA[j]+1)+3*(offA[k]+1))];
@@ -1793,11 +1801,12 @@ function meshChunk(L, ch){
       const v = nb.d[li]; sd[si]=v;
       sc[si*3]=nb.c[li*3]; sc[si*3+1]=nb.c[li*3+1]; sc[si*3+2]=nb.c[li*3+2];
       if (nb.m){ sm[si*3]=nb.m[li*3]; sm[si*3+1]=nb.m[li*3+1]; sm[si*3+2]=nb.m[li*3+2]; } else { sm[si*3]=0; sm[si*3+1]=0; sm[si*3+2]=0; }
+      sf[si] = nb.f ? nb.f[li] : 0; if (sf[si]) anyF = true;
       if (v>0) anyIn=true; else anyOut=true;
     } else { sd[si]=-DMAX; anyOut=true; }
   }
   if (!anyIn || !anyOut){ dropMesh(L, ch); return; }
-  const pos=[], nor=[], colr=[], mtl=[], ind=[];
+  const pos=[], nor=[], colr=[], mtl=[], fins=[], ind=[];
   const bx=ch.cx*CN-1, by=ch.cy*CN-1, bz=ch.cz*CN-1;
   vidx.fill(-1);
   for (let k=0;k<C;k++) for (let j=0;j<C;j++) for (let i=0;i<C;i++){
@@ -1819,14 +1828,14 @@ function meshChunk(L, ch){
     const gy=(cd[2]+cd[3]+cd[6]+cd[7])-(cd[0]+cd[1]+cd[4]+cd[5]);
     const gz=(cd[4]+cd[5]+cd[6]+cd[7])-(cd[0]+cd[1]+cd[2]+cd[3]);
     const gl=Math.hypot(gx,gy,gz)||1;
-    let cr=0,cg=0,cb=0,cw=0,mw=0,mm=0,ms=0;
+    let cr=0,cg=0,cb=0,cw=0,mw=0,mm=0,ms=0,fv=0,fw=-1;
     for (let n=0;n<8;n++){ if (cd[n]<=0) continue; const c=CORN[n];
-      const si=((i+c[0]) + S*((j+c[1]) + S*(k+c[2])))*3; const w=cd[n]+0.05;
-      cr+=sc[si]*w; cg+=sc[si+1]*w; cb+=sc[si+2]*w; cw+=w; mw+=sm[si]*w; mm+=sm[si+1]*w; ms+=sm[si+2]*w; }
+      const s1=(i+c[0]) + S*((j+c[1]) + S*(k+c[2])), si=s1*3; const w=cd[n]+0.05;
+      cr+=sc[si]*w; cg+=sc[si+1]*w; cb+=sc[si+2]*w; cw+=w; mw+=sm[si]*w; mm+=sm[si+1]*w; ms+=sm[si+2]*w; if (anyF && w > fw){ fw = w; fv = sf[s1]; } }
     vidx[i + C*(j + C*k)] = pos.length/3;
     pos.push((bx+i+ax)*VS, (by+j+ay)*VS, (bz+k+az)*VS);
     nor.push(-gx/gl, -gy/gl, -gz/gl);
-    colr.push(srgb2lin(cr/cw/255), srgb2lin(cg/cw/255), srgb2lin(cb/cw/255)); mtl.push(mw/cw/255, mm/cw/255, ms/cw/255);
+    colr.push(srgb2lin(cr/cw/255), srgb2lin(cg/cw/255), srgb2lin(cb/cw/255)); mtl.push(mw/cw/255, mm/cw/255, ms/cw/255); if (anyF) fins.push(fv);
   }
   const vi = (i,j,k) => vidx[i + C*(j + C*k)];
   const quad = (a,b,c,d,flip) => {
@@ -1849,6 +1858,7 @@ function meshChunk(L, ch){
   geo.setAttribute('normal',   new THREE.Float32BufferAttribute(nor,3));
   geo.setAttribute('color',    new THREE.Float32BufferAttribute(colr,3));
   geo.setAttribute('mtl',      new THREE.Float32BufferAttribute(mtl,3));
+  if (anyF) geo.setAttribute('fin', new THREE.Float32BufferAttribute(fins,1));   // painted textures (a flat value per voxel: they don't blur into each other)
   geo.setIndex(pos.length/3 > 65535 ? new THREE.Uint32BufferAttribute(ind,1) : new THREE.Uint16BufferAttribute(ind,1));
   geo.computeBoundingSphere();
   if (!ch.mesh){ ch.mesh = new THREE.Mesh(geo, L.mat || clayMat); ch.mesh.userData.clay = true; L.group.add(ch.mesh); }
@@ -1951,7 +1961,7 @@ function genTerrain(L, o){
             : depth > 0.45 ? (o.style === 'mesas' || o.style === 'canyons' ? [col.dirt, col.rock, col.sand][Math.floor(y/Math.max(0.2, H*0.12)) & 1 ? 1 : (Math.floor(y/(H*0.12)) % 3 === 0 ? 2 : 0)] : col.dirt)
             : slope > 1.1 ? col.dirt : f > 0.82 && o.style !== 'dunes' ? col.snow : (y < 0.25 || o.style === 'dunes') ? col.sand : col.grass;
           c[i*3] = cc[0]; c[i*3+1] = cc[1]; c[i*3+2] = cc[2]; } }
-      if (any){ ch.d = d; ch.c = c; ch.m = null; } } }
+      if (any){ ch.d = d; ch.c = c; ch.m = null; ch.f = null; } } }
   for (const ch of L.chunks.values()) markDirty(L, ch);
 }
 function makeTerrain(again){
@@ -1959,7 +1969,7 @@ function makeTerrain(again){
   const o = state.terrain; if (again) o.seed = Math.floor(Math.random()*99999);
   let L = layerById(state.terrainL); const fresh = !L || L.char != null;
   const vs = +clamp(o.size/110, 0.08, 0.4).toFixed(3);
-  if (fresh){ L = makeLayer('Terrain', vs); state.terrainL = L.id; } else { for (const ch of L.chunks.values()){ ch.d = null; ch.c = null; ch.m = null; dropMesh(L, ch); } L.vs = vs; }
+  if (fresh){ L = makeLayer('Terrain', vs); state.terrainL = L.id; } else { for (const ch of L.chunks.values()){ ch.d = null; ch.c = null; ch.m = null; ch.f = null; dropMesh(L, ch); } L.vs = vs; }
   state.activeWorld = L.id; genTerrain(L, o);
   if (o.style === 'islands') state.world.water = true;
   if (!renderer.xr.isPresenting){ controls.target.set(0, o.height*0.3, 0); camera.position.set(0, o.height*1.4 + o.size*0.5, o.size*1.25); controls.update(); }
@@ -3642,10 +3652,10 @@ function disposeMesh(m){ m.traverse(o => { if (o.geometry && o.geometry!==boxGeo
 function rebuildStroke(L, s){
   if (!s.uid) s.uid = netTag + (++uidSeq);
   if (!netQuiet()) netTouchSt(L, s);
-  if (s.type==='blocks' && s._mesh && s._mesh.isInstancedMesh && s.items.length && s._mesh.count === s.items.length/13){ updateBlockMesh(s); return; }
+  if (s.type==='blocks' && s._mesh && s._mesh.isInstancedMesh && s.items.length && s._mesh.count === s.items.length/13 && s._mesh.userData.fin === (s.fin || undefined)){ updateBlockMesh(s); return; }
   if (s._mesh){ L.group.remove(s._mesh); disposeMesh(s._mesh); s._mesh=null; }
   const m = buildStrokeMesh(s); if (m){ if (s.type==='blocks' && s.fin && s.fin !== 'none' && m.isInstancedMesh && L.mat){ m.material.dispose(); m.material = finMat(L, s.fin, s.mt); } else if (s.mt) strokeMt(m, s.mt); else if (s.type==='blocks' && m.isInstancedMesh && L.mat){ m.material.dispose(); m.material = L.mat; }   // blocks wear the layer's Material (velvet, terrazzo, trippy…)
-    s._mesh=m; L.group.add(m); }
+    m.userData.fin = s.fin || undefined; s._mesh=m; L.group.add(m); }
 }
 function strokeMt(m, mt){   // a doodle or blocks drawn with metal / shine on the brush
   const one = M => { if (!M.isMeshStandardMaterial) return M; if (M === clayMat) M = M.clone();
@@ -3681,15 +3691,16 @@ function applyStrokeUndo(L, r){
 function voxDiff(r){
   const L = layerById(r.L); if (!L || !r.map) return; const diff = new Map();
   for (const [k, old] of r.map){
-    const ch = L.chunks.get(k), cd = ch && ch.d, cc = ch && ch.c, om0 = old && old.m, cm = ch && ch.m, idx = [], od = [], nd = [], oc = [], nc = [], om = [], nm = [];
+    const ch = L.chunks.get(k), cd = ch && ch.d, cc = ch && ch.c, om0 = old && old.m, cm = ch && ch.m, of0 = old && old.f, cf = ch && ch.f, idx = [], od = [], nd = [], oc = [], nc = [], om = [], nm = [], ofa = [], nfa = [];
     for (let i=0;i<CN3;i++){
       const a = old ? old.d[i] : -DMAX, b = cd ? cd[i] : -DMAX, i3 = i*3;
       const a0 = old ? old.c[i3] : 200, a1 = old ? old.c[i3+1] : 200, a2 = old ? old.c[i3+2] : 200, b0 = cc ? cc[i3] : 200, b1 = cc ? cc[i3+1] : 200, b2 = cc ? cc[i3+2] : 200;
       const m0 = om0 ? om0[i3] : 0, m1 = om0 ? om0[i3+1] : 0, m2 = om0 ? om0[i3+2] : 0, n0 = cm ? cm[i3] : 0, n1 = cm ? cm[i3+1] : 0, n2 = cm ? cm[i3+2] : 0;
-      if (Math.abs(a-b) > 1e-6 || a0!==b0 || a1!==b1 || a2!==b2 || m0!==n0 || m1!==n1 || m2!==n2){ idx.push(i); od.push(a); nd.push(b); oc.push(a0,a1,a2); nc.push(b0,b1,b2); om.push(m0,m1,m2); nm.push(n0,n1,n2); }
+      const f0 = of0 ? of0[i] : 0, f1 = cf ? cf[i] : 0;
+      if (Math.abs(a-b) > 1e-6 || a0!==b0 || a1!==b1 || a2!==b2 || m0!==n0 || m1!==n1 || m2!==n2 || f0!==f1){ idx.push(i); od.push(a); nd.push(b); oc.push(a0,a1,a2); nc.push(b0,b1,b2); om.push(m0,m1,m2); nm.push(n0,n1,n2); ofa.push(f0); nfa.push(f1); }
     }
-    const anyM = om.some(v=>v) || nm.some(v=>v);
-    if (idx.length) diff.set(k, {idx:Int32Array.from(idx), od:Float32Array.from(od), nd:Float32Array.from(nd), oc:Uint8Array.from(oc), nc:Uint8Array.from(nc), om: anyM ? Uint8Array.from(om) : null, nm: anyM ? Uint8Array.from(nm) : null});
+    const anyM = om.some(v=>v) || nm.some(v=>v), anyF = ofa.some(v=>v) || nfa.some(v=>v);
+    if (idx.length) diff.set(k, {idx:Int32Array.from(idx), od:Float32Array.from(od), nd:Float32Array.from(nd), oc:Uint8Array.from(oc), nc:Uint8Array.from(nc), om: anyM ? Uint8Array.from(om) : null, nm: anyM ? Uint8Array.from(nm) : null, of: anyF ? Uint8Array.from(ofa) : null, nf: anyF ? Uint8Array.from(nfa) : null});
   }
   r.diff = diff; r.map = null;
 }
@@ -3699,8 +3710,9 @@ function applyVoxDiff(L, r){
     for (let j=0;j<f.idx.length;j++){ const i = f.idx[j], i3 = i*3, j3 = j*3;
       if (Math.abs(ch.d[i] - f.nd[j]) < 2e-4 && ch.c[i3]===f.nc[j3] && ch.c[i3+1]===f.nc[j3+1] && ch.c[i3+2]===f.nc[j3+2]){   // still as we left it: put it back
         ch.d[i] = f.od[j]; ch.c[i3] = f.oc[j3]; ch.c[i3+1] = f.oc[j3+1]; ch.c[i3+2] = f.oc[j3+2];
-        if (f.om){ if (!ch.m && (f.om[j3] || f.om[j3+1] || f.om[j3+2])) ch.m = new Uint8Array(CN3*3); if (ch.m){ ch.m[i3] = f.om[j3]; ch.m[i3+1] = f.om[j3+1]; ch.m[i3+2] = f.om[j3+2]; } } } }
-    const t1 = f.od; f.od = f.nd; f.nd = t1; const t2 = f.oc; f.oc = f.nc; f.nc = t2; const t3 = f.om; f.om = f.nm; f.nm = t3;
+        if (f.om){ if (!ch.m && (f.om[j3] || f.om[j3+1] || f.om[j3+2])) ch.m = new Uint8Array(CN3*3); if (ch.m){ ch.m[i3] = f.om[j3]; ch.m[i3+1] = f.om[j3+1]; ch.m[i3+2] = f.om[j3+2]; } }
+        if (f.of){ if (!ch.f && f.of[j]) ch.f = new Uint8Array(CN3); if (ch.f) ch.f[i] = f.of[j]; } } }
+    const t1 = f.od; f.od = f.nd; f.nd = t1; const t2 = f.oc; f.oc = f.nc; f.nc = t2; const t3 = f.om; f.om = f.nm; f.nm = t3; const t4 = f.of; f.of = f.nf; f.nf = t4;
     markAround(L, cx-1,cy-1,cz-1, cx+1,cy+1,cz+1);
   }
 }
@@ -3746,7 +3758,7 @@ function beginStroke(rWorld){
   if (state.tool==='doodle'){
     stroke = {kind:'doodle', L, snap:snapStrokes(L), s:{type:state.doodle, v:2, pts:[], ups:[], upq:upqFor(L), r:0, col:state.color, mt:strokeMtNow(), seed:(Math.random()*1e9)|0, tint: TINTABLE.has(state.doodle) && !!state.doodleTint || undefined}, last:null, lastBuild:0};
   } else if (state.tool==='blocks'){
-    const s = {type:'blocks', form:state.blockForm||'box', items:[], mt:strokeMtNow(), fin:state.blockFin || undefined};
+    const s = {type:'blocks', form:state.blockForm||'box', items:[], mt:strokeMtNow(), fin:brushFinKey()};
     stroke = {kind: state.blockMode==='angle' ? 'angle' : 'blocks', L, snap:snapStrokes(L), s, A:null, last:null, cells:new Set(), lastBuild:0, stage:0};
     L.strokes.push(s);
   } else if (state.tool==='erase'){
@@ -3808,7 +3820,7 @@ function magicTo(pW, rWorld){   // the magic eraser: carve clay and clear doodle
 }
 function stamp(p, r, pressure){
   const t = state.tool==='clay' ? (state.carve ? 'carve' : 'clay') : state.tool;
-  applyOp({t, L:stroke.L.id, p:[p.x,p.y,p.z], r: t==='spray' ? r*1.4 : r, s:clamp(0.35+0.65*pressure,0.02,1), col:hexRgb(state.color), mt:brushMt(), seed: t==='spray' ? Math.random()*1000 : 0}, stroke.map);
+  applyOp({t, L:stroke.L.id, p:[p.x,p.y,p.z], r: t==='spray' ? r*1.4 : r, s:clamp(0.35+0.65*pressure,0.02,1), col:(t==='paint' || t==='spray') && state.paintNoCol ? null : hexRgb(state.color), mt:brushMt(), fin:brushFin(), seed: t==='spray' ? Math.random()*1000 : 0}, stroke.map);
   if (t==='carve' && eraseInside(stroke.L, p, r)) stroke.strokesChanged = true;
   if ((t==='paint' || t==='spray') && recolorAt(stroke.L, p, r)) stroke.strokesChanged = true;
 }
@@ -4055,12 +4067,18 @@ function recolorAt(L, p, r){
   const col = hexRgb(state.color), tmp = V(); let any = false;
   for (const s of [...L.strokes]){
     if (s.type==='blocks'){
-      const it = s.items; let ch = false;
+      const it = s.items, pf = state.paintFin, want = pf === 'layer' ? undefined : pf, doF = !!pf && (s.fin || undefined) !== want, hitO = []; let ch = false;
       for (let o=0;o<it.length;o+=13){
-        if (tmp.set(it[o],it[o+1],it[o+2]).distanceTo(p) < r + 0.5*Math.max(it[o+7],it[o+8],it[o+9]) && (it[o+10]!==col[0]||it[o+11]!==col[1]||it[o+12]!==col[2])){ it[o+10]=col[0]; it[o+11]=col[1]; it[o+12]=col[2]; ch = true; }
+        if (tmp.set(it[o],it[o+1],it[o+2]).distanceTo(p) >= r + 0.5*Math.max(it[o+7],it[o+8],it[o+9])) continue;
+        if (!state.paintNoCol && (it[o+10]!==col[0]||it[o+11]!==col[1]||it[o+12]!==col[2])){ it[o+10]=col[0]; it[o+11]=col[1]; it[o+12]=col[2]; ch = true; }
+        if (doF) hitO.push(o);
       }
+      if (hitO.length){ ch = true;
+        if (hitO.length*13 >= it.length) s.fin = want;
+        else { const hs = new Set(hitO), moved = [], keep = []; for (let o=0;o<it.length;o+=13) (hs.has(o) ? moved : keep).push(...Array.from(it.slice(o, o+13)));
+          s.items = keep; const s2 = {type:'blocks', form:s.form, items:moved, mt:s.mt, fin:want}; L.strokes.push(s2); rebuildStroke(L, s2); } }
       if (ch){ rebuildStroke(L, s); any = true; }
-    } else if (s.pts && s.col!==state.color && s.type!=='dots' && s.type!=='stars' && s.type!=='confetti' && s.type!=='flames' && s.type!=='holes'){
+    } else if (s.pts && !state.paintNoCol && s.col!==state.color && s.type!=='dots' && s.type!=='stars' && s.type!=='confetti' && s.type!=='flames' && s.type!=='holes'){
       let near = false; for (let o=0;o<s.pts.length;o+=3) if (tmp.set(s.pts[o],s.pts[o+1],s.pts[o+2]).distanceTo(p) < r + s.r){ near = true; break; }
       if (near){ const ns = {...s, col:state.color, _mesh:null}; dropStroke(L, s); L.strokes.push(ns); rebuildStroke(L, ns); any = true; }
     }
@@ -4086,8 +4104,8 @@ function swapChunks(L, map){
   for (const [k, snap] of map){
     const [cx,cy,cz] = k.split(',').map(Number);
     const ch = getChunk(L,cx,cy,cz,true);
-    other.set(k, ch.d ? {d:ch.d, c:ch.c, m:ch.m || null} : null);
-    ch.d = snap ? snap.d : null; ch.c = snap ? snap.c : null; ch.m = snap ? snap.m || null : null;
+    other.set(k, ch.d ? {d:ch.d, c:ch.c, m:ch.m || null, f:ch.f || null} : null);
+    ch.d = snap ? snap.d : null; ch.c = snap ? snap.c : null; ch.m = snap ? snap.m || null : null; ch.f = snap ? snap.f || null : null;
     markAround(L, cx-1,cy-1,cz-1, cx+1,cy+1,cz+1);
   }
   return other;
@@ -4719,7 +4737,7 @@ function funnyName(){ const R2 = a => a[Math.floor(Math.random()*a.length)]; let
 function copyEye(L){
   const c = charById(L.char); if (!c) return;
   const E = addPart(c, 'eye', L.vs);
-  for (const ch of L.chunks.values()) if (ch.d){ const nc = getChunk(E, ch.cx, ch.cy, ch.cz, true); nc.d = ch.d.slice(); nc.c = ch.c.slice(); nc.m = ch.m ? ch.m.slice() : null; }
+  for (const ch of L.chunks.values()) if (ch.d){ const nc = getChunk(E, ch.cx, ch.cy, ch.cz, true); nc.d = ch.d.slice(); nc.c = ch.c.slice(); nc.m = ch.m ? ch.m.slice() : null; nc.f = ch.f ? ch.f.slice() : null; }
   for (const ch of [...E.chunks.values()]) markAround(E, ch.cx-1,ch.cy-1,ch.cz-1, ch.cx+1,ch.cy+1,ch.cz+1);
   for (const st of L.strokes){ const ns = st.type==='blocks' ? {type:'blocks', form:st.form, items:st.items.slice(), mt:st.mt} : {...st, _mesh:null, uid:undefined, pts:st.pts.slice(), ups:(st.ups||[]).slice()}; E.strokes.push(ns); rebuildStroke(E, ns); }
   const ctr = partCenter(L), x = ctr ? L.rest.p[0] + ctr.x : 0;
@@ -6643,12 +6661,23 @@ function finPicker(X, y, W, key, cur, pick, plainLabel){
   g.fillStyle = C[3]; g.fillRect(X, y+64, W, 3);
   C[2].forEach((k,j) => button(X+(j%4)*(bw+8), y+70+Math.floor(j/4)*44, bw, 40, FIN_NAME[k], cur===k, ()=>pick(k), C[3]));
 }
+// the brush's texture: painted like a color on clay (Clay, Paint, Spray) and blocks (new ones, and Paint on old ones)
+const brushFinKey = () => state.paintFin && state.paintFin !== 'layer' ? state.paintFin : undefined;
+const texLabel = () => !state.paintFin ? 'keep' : state.paintFin === 'layer' ? "the layer's" : FIN_NAME[state.paintFin];
+function texBtn(x, y, w, h){ button(x, y, w, h, 'Texture: '+texLabel()+(state.paintNoCol ? ' (no color)' : '')+'  ▸', !!state.paintFin, ()=>{ state._texBack = state.page; state.page = 'btex'; requestUI(); }, '#5e2bff'); }
 function drawBlockTex(X,W){
-  txt('Block texture', X, 100, 26);
-  txt('New blocks', X, 140, 16, '#cfd6ff','left',700);
-  finPicker(X, 128, W, 'blk', state.blockFin || 'none', k => { state.blockFin = k === 'none' ? '' : k; if (state.tool!=='blocks') setTool('blocks'); requestUI(); }, "Layer's");
-  para(["Each block stroke keeps the texture it was built","with, so boxes side by side can differ.","\"Layer's\" = the layer's texture (BUILD › Material).","Texture size, shine and glow come from the layer."], X, 300, 14);
-  button(X,UIH-118,W,44,'◀ Back to Blocks',false,()=>{ state.page='blocks'; requestUI(); },'#1e6bff');
+  txt('Texture', X, 100, 26);
+  const hw = (W-8)/2;
+  button(X, 116, hw, 40, 'Keep what’s there', !state.paintFin, ()=>{ state.paintFin = ''; requestUI(); }, '#2a3060');
+  button(X+hw+8, 116, hw, 40, "Layer's texture", state.paintFin === 'layer', ()=>{ state.paintFin = 'layer'; requestUI(); }, '#2a3060');
+  txt('Paint with', X, 188, 16, '#cfd6ff','left',700);
+  finPicker(X, 176, W, 'brush', state.paintFin && state.paintFin !== 'layer' ? state.paintFin : '', k => { state.paintFin = k; if (!['clay','paint','spray','blocks'].includes(state.tool)) setTool('paint'); requestUI(); }, 'Plain');
+  toggle(X, 346, W, 40, 'Paint changes the color too', !state.paintNoCol, ()=>{ state.paintNoCol = !state.paintNoCol; requestUI(); }, '#ff2d95');
+  para(['Like a color: Paint and Spray lay it on clay', 'and blocks you touch. Clay and new Blocks', 'are made of it. "Layer\'s" wipes painted', 'textures back to BUILD › Material.'], X, 404, 14);
+  const hw2 = (W-8)/2;
+  button(X, 500, hw2, 44, '🖌 Paint', state.tool==='paint', ()=>{ setTool('paint'); requestUI(); }, '#ff2d95');
+  button(X+hw2+8, 500, hw2, 44, '💨 Spray', state.tool==='spray', ()=>{ setTool('spray'); requestUI(); }, '#ff2d95');
+  button(X,UIH-118,W,44,'◀ Back',false,()=>{ state.page = state._texBack && state._texBack !== 'btex' ? state._texBack : 'color'; requestUI(); },'#1e6bff');
 }
 function drawSun(X,W){
   txt('Sun', X, 100, 26);
@@ -6961,7 +6990,7 @@ function serialize(){
       id:L.id, name:L.name, vs:L.vs, visible:L.visible, locked:L.locked, anim:!!L.anim, rest:L.rest, char:L.char, part:L.part, mat:L.matProps, pivot:L.pivot||null, fwd:L.fwd||null, light:!!L.light, rough:!!L.rough, film:!!L.filmOnly,
       chunks: [...L.chunks.values()].filter(ch => ch.d && ch.d.some(v=>v>-DMAX+0.01)).map(ch => {
         const q = new Int8Array(CN3); for (let i=0;i<CN3;i++) q[i]=Math.round(ch.d[i]/DMAX*127);
-        return {k:ch.k, d:u8ToB64(rleEnc(new Uint8Array(q.buffer),1)), c:u8ToB64(rleEnc(ch.c,3)), ...(ch.m && ch.m.some(v=>v) ? {m:u8ToB64(rleEnc(ch.m,3))} : {})};
+        return {k:ch.k, d:u8ToB64(rleEnc(new Uint8Array(q.buffer),1)), c:u8ToB64(rleEnc(ch.c,3)), ...(ch.m && ch.m.some(v=>v) ? {m:u8ToB64(rleEnc(ch.m,3))} : {}), ...(ch.f && ch.f.some(v=>v) ? {f:u8ToB64(rleEnc(ch.f,1))} : {})};
       }),
       strokes: L.strokes.map(strokeData),
     })),
@@ -6994,7 +7023,7 @@ function deserialize(o){
       const q = new Int8Array(dq.buffer, dq.byteOffset, CN3); ch.d = new Float32Array(CN3);
       for (let i=0;i<CN3;i++) ch.d[i] = q[i]/127*DMAX;
       ch.c = rle ? rleDec(b64ToU8(cd.c),3,CN3*3) : b64ToU8(cd.c);
-      ch.m = cd.m ? rleDec(b64ToU8(cd.m),3,CN3*3) : null; if (ch.m) L._mt = true;   // its metal & shine, if any was brushed on
+      ch.m = cd.m ? rleDec(b64ToU8(cd.m),3,CN3*3) : null; if (ch.m) L._mt = true; ch.f = cd.f ? rleDec(b64ToU8(cd.f),1,CN3) : null;   // its metal & shine, if any was brushed on
     }
     for (const ch of [...L.chunks.values()]) markAround(L, ch.cx-1,ch.cy-1,ch.cz-1, ch.cx+1,ch.cy+1,ch.cz+1);
     for (const s of ld.strokes){ L.strokes.push(s); rebuildStroke(L, s); }
@@ -8274,6 +8303,7 @@ function drawColor(X,W){
     const tw=(W-24)/4;
     [['wheel','Wheel'],['hsv','Sliders'],['dots','Ball'],['chips','Chips']].forEach(([id,l],i)=> button(X+i*(tw+8),532,tw,40,l,state.pickStyle===id,()=>{ state.pickStyle=id; requestUI(); },'#ff2d95'));
   }
+  texBtn(X, 572, W, 32);
 }
 // metal & shine ride on the brush like its colour: clay, paint, spray, doodles and blocks all lay them down
 function drawMtSliders(X, W, y){
@@ -8346,7 +8376,7 @@ function drawBlocks(X,W){
   button(X,494,hw2,44,'Build',state.tool==='blocks',()=>setTool('blocks'),'#34c759');
   button(X+hw2+8,494,hw2,44,'Erase',state.tool==='erase',()=>{ setTool('erase'); state.eraseFor='blocks'; requestUI(); },'#ff3b30');
   para(BLOCK_HINTS[state.blockMode].concat(['A flips build ↔ erase. Right grip picks one up.']), X, 556, 13, '#8f97c7', 20);
-  button(X,632,W,40,'Texture: '+(state.blockFin ? FIN_NAME[state.blockFin] : "the layer's")+'  ▸',!!state.blockFin,()=>{ state.page='btex'; requestUI(); },'#5e2bff');
+  texBtn(X, 632, W, 40);
 }
 function changeDetail(L, dir){
   if (!L) return;
@@ -8387,7 +8417,7 @@ function resampleLayer(L, nv, keys){
   const D = (gx,gy,gz) => { const ch = chunkAt(gx,gy,gz); return ch && ch.d ? ch.d[(gx&15)+16*((gy&15)+16*(gz&15))] : -DMAX; };
   for (const key of keys){
     const [cx,cy,cz] = key.split(',').map(Number);
-    const d = new Float32Array(CN3), c = new Uint8Array(CN3*3).fill(200); let any = false;
+    const d = new Float32Array(CN3), c = new Uint8Array(CN3*3).fill(200); let any = false, f = null;
     for (let lz=0; lz<CN; lz++) for (let ly=0; ly<CN; ly++) for (let lx=0; lx<CN; lx++){
       const fx = (cx*CN+lx)*q, fy = (cy*CN+ly)*q, fz = (cz*CN+lz)*q;
       const x0 = Math.floor(fx), y0 = Math.floor(fy), z0 = Math.floor(fz), tx = fx-x0, ty = fy-y0, tz = fz-z0;
@@ -8398,10 +8428,10 @@ function resampleLayer(L, nv, keys){
       if (v > -DMAX+0.01){
         any = true;
         const gx = Math.round(fx), gy = Math.round(fy), gz = Math.round(fz), ch = chunkAt(gx,gy,gz);
-        if (ch && ch.c){ const i3 = ((gx&15)+16*((gy&15)+16*(gz&15)))*3; c[i*3]=ch.c[i3]; c[i*3+1]=ch.c[i3+1]; c[i*3+2]=ch.c[i3+2]; }
+        if (ch && ch.c){ const i1 = (gx&15)+16*((gy&15)+16*(gz&15)), i3 = i1*3; c[i*3]=ch.c[i3]; c[i*3+1]=ch.c[i3+1]; c[i*3+2]=ch.c[i3+2]; if (ch.f && ch.f[i1]){ if (!f) f = new Uint8Array(CN3); f[i] = ch.f[i1]; } }   // painted textures come along
       }
     }
-    if (any) out.set(key, {cx,cy,cz,k:key,d,c,mesh:null});
+    if (any) out.set(key, {cx,cy,cz,k:key,d,c,f,mesh:null});
   }
   for (const ch of old.values()) dropMesh(L, ch);
   undirty(L);
@@ -8750,7 +8780,7 @@ function drawExport(X,W){
 function clearPart(L){
   if (!L) return;
   const map = new Map();
-  for (const ch of L.chunks.values()) if (ch.d){ map.set(ch.k, {d:ch.d, c:ch.c, m:ch.m || null}); ch.d = null; ch.c = null; ch.m = null; dropMesh(L, ch); }
+  for (const ch of L.chunks.values()) if (ch.d){ map.set(ch.k, {d:ch.d, c:ch.c, m:ch.m || null, f:ch.f || null}); ch.d = null; ch.c = null; ch.m = null; ch.f = null; dropMesh(L, ch); }
   const snap = snapStrokes(L); for (const st of [...L.strokes]) dropStroke(L, st);
   pushUndo({type:'multi', parts:[{type:'vox', L:L.id, map}, {type:'strokes', L:L.id, snap}]});
   sceneDirty = true; toast('Cleared: sculpt it fresh (X undoes)'); requestUI();
@@ -13288,7 +13318,7 @@ async function importListWorld(id){
 function loadLayerData(ld, enc, L){
   for (const cd of ld.chunks){ const [cx,cy,cz] = cd.k.split(',').map(Number), ch = getChunk(L,cx,cy,cz,true), rle = enc==='rle';
     const dq = rle ? rleDec(b64ToU8(cd.d),1,CN3) : b64ToU8(cd.d), q = new Int8Array(dq.buffer, dq.byteOffset, CN3); ch.d = new Float32Array(CN3);
-    for (let i=0;i<CN3;i++) ch.d[i] = q[i]/127*DMAX; ch.c = rle ? rleDec(b64ToU8(cd.c),3,CN3*3) : b64ToU8(cd.c); ch.m = cd.m ? rleDec(b64ToU8(cd.m),3,CN3*3) : null; }
+    for (let i=0;i<CN3;i++) ch.d[i] = q[i]/127*DMAX; ch.c = rle ? rleDec(b64ToU8(cd.c),3,CN3*3) : b64ToU8(cd.c); ch.m = cd.m ? rleDec(b64ToU8(cd.m),3,CN3*3) : null; ch.f = cd.f ? rleDec(b64ToU8(cd.f),1,CN3) : null; }
   for (const ch of [...L.chunks.values()]) markAround(L, ch.cx-1,ch.cy-1,ch.cz-1, ch.cx+1,ch.cy+1,ch.cz+1);
   for (const s2 of (ld.strokes||[])){ const s3 = {...s2, uid:undefined, _mesh:null}; L.strokes.push(s3); rebuildStroke(L, s3); }
 }
@@ -13324,7 +13354,7 @@ function makeThumb(o, cd){
       L.group.position.fromArray(L.rest.p); L.group.quaternion.fromArray(L.rest.q); L.group.scale.setScalar(L.rest.s||1); root.add(L.group); temps.push(L);
       for (const cdk of (ld.chunks||[])){ const [cx,cy,cz] = cdk.k.split(',').map(Number), ch = getChunk(L,cx,cy,cz,true), rle = o.enc==='rle';
         const dq = rle ? rleDec(b64ToU8(cdk.d),1,CN3) : b64ToU8(cdk.d), q = new Int8Array(dq.buffer, dq.byteOffset, CN3); ch.d = new Float32Array(CN3);
-        for (let i=0;i<CN3;i++) ch.d[i] = q[i]/127*DMAX; ch.c = rle ? rleDec(b64ToU8(cdk.c),3,CN3*3) : b64ToU8(cdk.c); ch.m = cdk.m ? rleDec(b64ToU8(cdk.m),3,CN3*3) : null; }
+        for (let i=0;i<CN3;i++) ch.d[i] = q[i]/127*DMAX; ch.c = rle ? rleDec(b64ToU8(cdk.c),3,CN3*3) : b64ToU8(cdk.c); ch.m = cdk.m ? rleDec(b64ToU8(cdk.m),3,CN3*3) : null; ch.f = cdk.f ? rleDec(b64ToU8(cdk.f),1,CN3) : null; }
       for (const ch of L.chunks.values()) meshChunk(L, ch);
       for (const s2 of (ld.strokes||[])){ const m = buildStrokeMesh({...s2, _mesh:null}); if (m) L.group.add(m); }
     }
@@ -14116,7 +14146,7 @@ function smoothLayer(L){
     news.push([ch, nd]);
   }
   if (!news.length){ toast('No clay on this layer to smooth'); return; }
-  for (const [ch, nd] of news){ map.set(ch.k, {d:ch.d, c:ch.c.slice(), m:ch.m ? ch.m.slice() : null}); ch.d = nd; markAround(L, ch.cx-1,ch.cy-1,ch.cz-1, ch.cx+1,ch.cy+1,ch.cz+1); }
+  for (const [ch, nd] of news){ map.set(ch.k, {d:ch.d, c:ch.c.slice(), m:ch.m ? ch.m.slice() : null, f:ch.f ? ch.f.slice() : null}); ch.d = nd; markAround(L, ch.cx-1,ch.cy-1,ch.cz-1, ch.cx+1,ch.cy+1,ch.cz+1); }
   pushUndo({type:'vox', L:L.id, map}); sceneDirty = true;
   toast('Smoothed "'+layerLabel(L)+'" · tap again for more (X undoes)'); requestUI();
 }
@@ -15439,7 +15469,7 @@ function desktopRender(){
     gridState, setGrid, gridCellAt, pickGridCell, moveLane, bigRT, ovMesh, renderGridRT, steadyCam, zoomOf, fovOfZoom, get gridHover(){return gridHover;},
     smoothLayer, toggleLight, buildLight, mirrorHand, punchSplice, layerTris, charTris, orbPickV18, hsvHex, hexHsv, setPivotAt, partCenter, partLayer, layerHasClay, orb, diceMesh, updateOrb,
     filmClips, clipRange, setSwitch, addTakeToFilm, removeTakeEverywhere, cutHere, showLane, audioLanes, laneGain, drawEditorWin, editorWin, placeEditor, applyShotsMsg, applyPhMsg, liveMap, applyLive, handCamera, netCamHost, get play(){return play;}, filmAt, clipAt, migrateSeq,
-    fxOf, fxChain, buildFx, songBuf, SONGS, musicPlayFrom, armsOf, updateArms, drawBodyDiagram, embGrab, climb, updateEmbodiedHands, embGripStart, embGripEnd, tryEat, importChar, importListWorld, mouthWorld, loadPitchWorklet, updateMonitor, get monitor(){return monitor;}, get musicSrc(){return musicSrc;}, ctrlRef:()=>ctrl, capFontsScan, unzipFonts, capFontLoad, CAPF, capCfg, capRedraw, findCapAt, capLines, filmTimeOfShow, capJump, subPool, mirrorCam, placeMirror, placeTwin, updateTwin, twinTip, get twin(){return twin;}, get twinMap(){return twinMap;}, get twinMat(){return twinM;},
+    fxOf, fxChain, buildFx, songBuf, SONGS, musicPlayFrom, armsOf, updateArms, drawBodyDiagram, embGrab, climb, updateEmbodiedHands, embGripStart, embGripEnd, tryEat, importChar, importListWorld, mouthWorld, loadPitchWorklet, updateMonitor, get monitor(){return monitor;}, get musicSrc(){return musicSrc;}, ctrlRef:()=>ctrl, recolorAt, serialize, deserialize, capFontsScan, unzipFonts, capFontLoad, CAPF, capCfg, capRedraw, findCapAt, capLines, filmTimeOfShow, capJump, subPool, mirrorCam, placeMirror, placeTwin, updateTwin, twinTip, get twin(){return twin;}, get twinMap(){return twinMap;}, get twinMat(){return twinM;},
     PHASES, railNow, renderPreview, liveMouth, openFaceCam, faceCamOf, autoGaze, splitMusicAt, musicPieces, audioLanes, buildPlayToggle, cutHere, snapShow, setPerf, perfP, PERF, get perfMode(){return perfMode;}, get rtSize(){return [rt.width, rt.height, rt.samples];}, shotCam, placeChar, autoFiner, worldList:()=>worldList, startPoseCapture, tickPose, restMat, GUIDE_Q, renderer, xrUpdate, updateWins, winVisible, menuWin, updateEmbodied, followRoot, stepIn, riding, workView, toggleLight, overwriteVoice, punchSplice, sortVoices, animateDoodles, rebuildStroke, applyWorld, makeClayMat, FINISHES, finishTick, updateOutlines, faceCamPose, mirrorOnly, aacFromMP4, blendJoins, drawEditorWin, renderSong, SONGS, VC, vcLevel, bxIn, sendAllToPhone, worldName, get audioSrcs(){return audioSrcs;}, get audioPending(){return audioPending;}, exportBlender, get lastSave(){return lastSave;}, newFaceCam, poseShotCam, shotCam, partLayer, deleteTake, clearCharMotion, setSection, filmRange, limitOn, toggleLimit, offStage, deleteChar, charsWin, layersWin, drawUI, uiW:()=>UIW, hands, handFrame, updateSocks, sockVisuals, wearSock, recBall, updateRecBall, remoteTap, uiCtx, netSocks, buildSand, buildRope, buildLogs, dangleLegs, followBody, wobMain, audioDbg:()=>({n:audioSrcs.length, tok:audioToken, music:!!musicSrc, loop:!!(musicSrc && musicSrc.loop), dur:musicSrc && musicSrc.buffer ? +musicSrc.buffer.duration.toFixed(1) : 0, busy:[...songBusy]}), applyAudList, audioPlayFrom, audioStop, netAudioList, followHead, guideScale, guides, guideHands, guideHead, netGrabs, netGrabMove, netGrabEnd, endCharGrab, startCharGrab, moveCharGrab, onNet, netPoses, applyShowPose, addPart, partLayer, updateEmbodiedHands, embGripHeld, climb, updateRecording, riding, saveLocal, dupWorld, scrollAt, newClip, visibleK, setEditorTall, navUpdate, setLayerDown, renderFocused, rt, activateScene, updatePlay, keepNeck, get exporting(){ return exporting; }, trackAt, fixSkips, toggleBigPic, setAspect, exportSize, clipAt, filmLength, shotCam, giveCrown, updCrown, wearCrown, vrScrub, vrCut, autoArms, setShoulderAt, armsOf, TOOL_TABS, drawEditorWin, editorWin, layersWin, charsWin, transWin, startShowRec, cutShowRec, sendCarry, occupantOf, getRig:()=>rig, getMic:()=>micStream, getGuestRec:()=>guestRec, ensureMic, audioLanes, renderFilmAudio, cutHere, newSceneTimeline, getScene:()=>curScene, wavBytes, filmClips, crownOnPuppet, getCrown:()=>crownObj, makeCrownNow:()=>(crownObj = crownObj || makeCrown()), SONGS, renderSong, startPullAt, movePull, endPull, applyPulls, pullObj, tickPulls, updateShow, applyShowPose, showLength, facePage, charMeshes, currentShowTime, keyframesOf, startKf, moveKf, endKf, kfOn, kfDots, updateKfDots, randPick, SHARED, loadShared, sharedSong, songBuf, drawColor, trackAt, drawTracks, rebuildStroke, inStudio, makeTerrain, genTerrain, terrainFn, dragSound, snapShow, toggleHide, viewHidden, subPool, updateSubs, editSub, setSub, askName, openRename, gum, gumPick, held, makeLayer, seamsOf, fixSeams, fixSeamsUI, gridLanes, renderGridFrame, propToLayer, brushMt, motionScrub, skyDome, dofMat, water, mirrorInFront, previewWin, updateMotionLine, bodyLines, drawWater, drawLens, drawExport, drawChars, drawWorld, setLayerMat, strokeData, applySkyPat, applyWorld, guideScale, stepOut, buildStrokeMesh, dupChar, lookRestOf, startTargetGrab, setEyeForward, oneToOne, previewWin, THREE, worldLayers, applyHostView, hostViewLive, netHostView, beginStroke, strokeTo, endStroke, setTool, partBox, partCenter, wobbleApply, wobbleRestore, wobMain, idleBlink, thirdsOn, snapMusic, songGrid, controlledKeys, snapShow, riding, uiPointer, cutHere, tidySwitches, shiftWalk, stepIn, updateEmbodied, show, goScene, ensureCuts, sceneCuts, get curSceneV(){return curScene;}, scenes:()=>scenes, offStage, transWin, restoreVoices, emptyTimeline, autoSortOnce, splitVoiceAt, splitByTalker, filmRange, setSwitch, renderFilmAudio, filmClips, pathFrames, touchesWorld, updateShow, inFrame, startScreenGrab, moveScreenGrab, endScreenGrab, bigScreen, get screenGrab(){return screenGrab;}, set gridHitT(v){gridHit=v;}, evalTake, autoAlignVoice, lineUpVoices, cycleChar, drawCharsWin, syncCharVoice, nearDock, pickToolTab, get hearVoice(){return hearVoice;}, updateCtrlModels, updatePivotDot, applyStage, NET, netHost, netJoin, netLeave, netAssign, netUnassign, playBuf, wsola, get netPose(){return netPose;}, drawTogether, railNow,
     deleteHeld, animateDoodles, setDoodleAnim, copyEye, applyFace, get lastDoodle(){return lastDoodle;},
     findGrabTarget, startSetGrab, startLayerGrab, moveLayerGrab, endLayerGrab, centerPart, duplicateHeld, get blockGrab(){return blockGrab;},
