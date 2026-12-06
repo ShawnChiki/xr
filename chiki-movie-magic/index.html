@@ -189,7 +189,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '624';
+const VERSION = '625';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -1298,8 +1298,10 @@ function skyColors(){
   if (w.sky==='custom'){ const c = w.custom; return {top:hsl(...c.top), hor:hsl(...c.hor), low:hsl(...c.low), light:1}; }
   return SKIES[w.sky] || SKIES.day;
 }
+let skyKey = '';
 function applyWorld(){
-  const Sk = skyColors();
+  const Sk = skyColors(), key = [Sk.top, Sk.hor, Sk.low, !!Sk.stars].join('|');
+  if (key !== skyKey || !skyTex){ skyKey = key;   // the sky picture is only remade when its colors change: sun sliders just move the light (remaking it mid-frame made the headset's left eye flicker)
   const skyCanvas = document.createElement('canvas'); skyCanvas.width = 1024; skyCanvas.height = 512;
   const g2 = skyCanvas.getContext('2d'), H = skyCanvas.height;
   const gr = g2.createLinearGradient(0,0,0,H);
@@ -1309,12 +1311,12 @@ function applyWorld(){
   if (Sk.stars){ const R=rng(7); g2.fillStyle='#fff'; for (let i=0;i<700;i++){ g2.globalAlpha=0.4+R()*0.6; g2.fillRect(R()*skyCanvas.width, R()*H*0.46, 1, 1); } g2.globalAlpha=1; }
   if (skyTex) skyTex.dispose();
   skyTex = new THREE.CanvasTexture(skyCanvas);
-  skyTex.mapping = THREE.EquirectangularReflectionMapping; skyTex.colorSpace = THREE.SRGBColorSpace;
+  skyTex.mapping = THREE.EquirectangularReflectionMapping; skyTex.colorSpace = THREE.SRGBColorSpace; }
   const w = state.world;
   hemi.intensity = 1.4*Sk.light*(w.amb ?? 1); sun.intensity = 2.2*Sk.light*(w.sun ?? 1); sun.color.set(w.sunCol || '#ffffff');
   const el = (w.sunH ?? 55)*Math.PI/180, az = (w.sunA ?? 35)*Math.PI/180;
   sun.position.set(Math.cos(el)*Math.sin(az)*50, Math.sin(el)*50, Math.cos(el)*Math.cos(az)*50); sun.userData.wp = sun.position.clone();
-  if (window.__envReady) for (const L of layers) if (layerShiny(L)){ L.mat.envMap = skyTex; L.mat.needsUpdate = true; }
+  if (window.__envReady) for (const L of layers) if (layerShiny(L) && L.mat.envMap !== skyTex){ L.mat.envMap = skyTex; L.mat.needsUpdate = true; }
   { const M = water.material, mir = !!w.mirror;   // the chrome sea: water that mirrors the sky
     M.color.set(mir ? '#d8ecff' : (w.waterCol || '#1e6bff')); M.metalness = mir ? 1 : 0; M.roughness = mir ? 0.06 : 0.35*(1 - (w.waterShine ?? 0)*0.85); M.envMap = mir || (w.waterShine ?? 0) > 0.3 ? skyTex : null; M.envMapIntensity = mir ? 1 : (w.waterShine ?? 0); M.needsUpdate = true;
     water.position.y = -0.02 + (w.waterH || 0); }
@@ -4724,7 +4726,9 @@ async function ensureMic(){
 
 /* step into a puppet */
 const MIRROR_BG = new THREE.Color('#2a2f5c');
-function mirrorOnly(c, fn){   // the mirror shows just the puppet you're wearing: no set, no sky, no other puppets
+let mirrorC = null;   // the screen mirror is drawing: withShotView hides everything but this puppet, after it has set up its own view
+function mirrorOnly(c, fn){ mirrorC = c; try { fn(); } finally { mirrorC = null; } }
+function mirrorBare(c, fn){   // the mirror shows just the puppet you're wearing: no set, no sky, no other puppets
   const hid = [], bg = scene.background, fog = scene.fog;
   const chain = new Set(); for (let o = c.root; o; o = o.parent) chain.add(o);   // keep the way down to the puppet (the studio, or the world's actors) and hide everything beside it
   const hideKids = P => { for (const o of P.children){ if (chain.has(o)){ if (o !== c.root) hideKids(o); continue; } if (o.visible && !o.isLight && o !== lightGroup){ hid.push(o); o.visible = false; } } };
@@ -4804,7 +4808,7 @@ function stepIn(c){
     rig.updateMatrix(); tipT.multiply(rig.matrix).decompose(rig.position, rig.quaternion, rig.scale); rig.updateMatrixWorld(true);
     updateBodyFollow(true); updateEmbodied(); }
   if (!state.mic || !micStream){ state.mic = true; ensureMic(); }   // in a puppet your voice is on
-  placeMirror(); if (studioTry){ state.win.preview = true; mirrorInFront(); toast('Trying on '+c.name+': look in the mirror'); } else toast('You are '+c.name+' — B records, A plays'); requestUI();
+  placeMirror(); if (studioTry){ state.win.preview = true; if (mirrorKind() === '3d'){ placeTwin(); toast('Trying on '+c.name+': your reflection is right in front of you. Sculpt it to sculpt yourself'); } else { mirrorInFront(); toast('Trying on '+c.name+': look in the mirror'); } } else toast('You are '+c.name+' — B records, A plays'); requestUI();
 }
 function stepOut(){
   if (remoteFrom){ netUnassign(remoteFrom); return; }
@@ -4823,6 +4827,69 @@ function mirrorInFront(){
   scene.attach(w.mesh); w.mesh.position.copy(head).addScaledVector(fwd, 1.1*s); w.mesh.position.y = head.y - 0.08*s;
   w.mesh.lookAt(head); w.mesh.scale.setScalar(2.4*s); rig.attach(w.mesh);
   w.dock = 'room'; w.placedOnce = true; requestUI();
+}
+// the 3D mirror (PUPPETS › Try on): a live mirror image of the puppet you're wearing stands right in front of you, no screen.
+// It's the puppet's own meshes drawn a second time, flipped through an upright mirror plane: sculpt it face to face and you're sculpting yourself.
+const twin = new THREE.Group(); twin.name = 'mirror3d'; twin.matrixAutoUpdate = false; twin.visible = false; scene.add(twin);
+const twinMap = new Map();   // the puppet's meshes → their mirror images (same geometry and materials: nothing is copied)
+const twinM = new THREE.Matrix4(), twinN = new THREE.Vector3(0,0,1), twinP = new THREE.Vector3();
+let twinFor = null, twinPlaced = false, twinStroke = false;
+const twinFrame = new THREE.LineLoop(new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(new Float32Array(12), 3)), new THREE.LineBasicMaterial({color:'#8fd3ff', transparent:true, opacity:0.4, depthWrite:false}));
+twinFrame.frustumCulled = false; twinFrame.raycast = () => {}; twin.add(twinFrame);
+const mirrorKind = () => state.mirrorKind || '3d';   // '3d' (in front of you) · 'screen' (the camera window) · 'off'
+const twinOn = () => renderer.xr.isPresenting && state.phase === 'characters' && !!show.embodied && !!show.embodied.studio && mirrorKind() === '3d' && twinPlaced;
+function placeTwin(){   // the mirror stands a short reach in front of you, facing you: your reflection is close enough to sculpt
+  if (!renderer.xr.isPresenting) return;
+  const s = rig.scale.x, head = V(); camera.getWorldPosition(head); const fwd = flatFwd();
+  twinN.copy(fwd).negate().normalize();   // the mirror faces you
+  twinP.copy(head).addScaledVector(fwd, 0.36*s);
+  const n = twinN, d = 2*n.dot(twinP);
+  twinM.set(1-2*n.x*n.x, -2*n.x*n.y, -2*n.x*n.z, d*n.x,
+            -2*n.y*n.x, 1-2*n.y*n.y, -2*n.y*n.z, d*n.y,
+            -2*n.z*n.x, -2*n.z*n.y, 1-2*n.z*n.z, d*n.z,
+            0, 0, 0, 1);
+  const r = V().crossVectors(new THREE.Vector3(0,1,0), n).normalize().multiplyScalar(0.45*s), y0 = Math.min(head.y - 1.7*s, 0), y1 = head.y + 0.3*s, pa = twinFrame.geometry.attributes.position;
+  [[-1,y0],[1,y0],[1,y1],[-1,y1]].forEach(([k,y],i) => pa.setXYZ(i, twinP.x + r.x*k, y, twinP.z + r.z*k)); pa.needsUpdate = true;
+  twinPlaced = true;
+}
+function clearTwin(){ for (const t of twinMap.values()) twin.remove(t); twinMap.clear(); twinFor = null; }   // never dispose: the geometry belongs to the puppet
+function makeTwin(o){
+  let t;
+  if (o.isInstancedMesh){ t = new THREE.InstancedMesh(o.geometry, o.material, 1); }
+  else if (o.isMesh) t = new THREE.Mesh(o.geometry, o.material);
+  else if (o.isLineSegments) t = new THREE.LineSegments(o.geometry, o.material);
+  else if (o.isLine) t = new THREE.Line(o.geometry, o.material);
+  else if (o.isPoints) t = new THREE.Points(o.geometry, o.material);
+  else return null;
+  t.matrixAutoUpdate = false; t.matrixWorldAutoUpdate = false; t.raycast = () => {};
+  return t;
+}
+function updateTwin(){
+  const on = twinOn(); twin.visible = on;
+  if (!on){ if (twinMap.size && !(show.embodied && show.embodied.c === twinFor)) clearTwin(); return; }
+  const c = show.embodied.c; if (twinFor !== c){ clearTwin(); twinFor = c; }
+  c.root.updateMatrixWorld(true);
+  const seen = new Set();
+  c.root.traverseVisible(o => {
+    if (!(o.isMesh || o.isLine || o.isPoints) || o.isSprite) return;
+    let t = twinMap.get(o); if (!t){ t = makeTwin(o); if (!t) return; twinMap.set(o, t); twin.add(t); }
+    t.geometry = o.geometry; t.material = o.material; t.renderOrder = o.renderOrder; t.frustumCulled = o.frustumCulled;
+    if (o.isInstancedMesh){ t.instanceMatrix = o.instanceMatrix; t.instanceColor = o.instanceColor; t.count = o.count; }
+    t.matrix.multiplyMatrices(twinM, o.matrixWorld); t.matrixWorld.copy(t.matrix); t.visible = true; seen.add(o);
+  });
+  for (const [o, t] of twinMap) if (!seen.has(o)){
+    let k = o; while (k && k !== c.root) k = k.parent;
+    if (k) t.visible = false; else { twin.remove(t); twinMap.delete(o); }   // hidden for now, or gone for good (a rebuilt chunk)
+  }
+}
+// sculpting your reflection: a tool tip on the far side of the mirror lands on the matching spot of the real puppet (you)
+const _mt = {p:new THREE.Vector3(), u:new THREE.Vector3(), q:new THREE.Quaternion()}, _mb = new THREE.Matrix4(), _mx = new THREE.Vector3(), _my = new THREE.Vector3(), _mz = new THREE.Vector3();
+function twinTip(p, u, q, idle){
+  if (idle) twinStroke = twin.visible && _mx.copy(p).sub(twinP).dot(twinN) < 0;   // decided when a stroke starts, so a stroke never jumps sides
+  if (!twinStroke){ _mt.p.copy(p); _mt.u.copy(u); _mt.q.copy(q); return _mt; }
+  _mt.p.copy(p).applyMatrix4(twinM); _mt.u.copy(u).reflect(twinN);
+  _mx.set(1,0,0).applyQuaternion(q).reflect(twinN).negate(); _my.set(0,1,0).applyQuaternion(q).reflect(twinN); _mz.set(0,0,1).applyQuaternion(q).reflect(twinN);
+  _mt.q.setFromRotationMatrix(_mb.makeBasis(_mx, _my, _mz)); return _mt;
 }
 const bodyFollow = new THREE.Object3D(); scene.add(bodyFollow);
 const NECK_TO_EYE = new THREE.Vector3(0, 0.11, -0.09);   // eyes sit about this far above and in front of the neck
@@ -5857,7 +5924,7 @@ function withShotView(fn){
   const wv = world.visible, wa = water.visible, bg = scene.background, fg = scene.fog, sv = studio.visible;
   try {
   world.visible = true; studio.visible = false; water.visible = state.world.water; scene.background = skyTex; scene.fog = state.world.fog ? fogObj() : null;
-  fn();
+  if (mirrorC) mirrorBare(mirrorC, fn); else fn();   // the mirror: only the puppet, on its own backdrop (the set used to sneak back in here and bury a puppet on the PUPPETS stage)
   } catch(e){ console.warn('shot view', e); } finally {
   world.visible = wv; studio.visible = sv; water.visible = wa; scene.background = bg; scene.fog = fg; shotHidden.forEach((o,i)=>o.visible=vis[i]); WINS.forEach((w,i)=>w.mesh.visible=wvis[i]); }
 }
@@ -7131,7 +7198,7 @@ function winVisible(win){
   if (win===transWin) return (state.phase==='perform' || state.phase==='shoot') && (state.panelOpen || transWin.dock!=='hand');
   if (win===cbarWin) return state.phase==='characters' && (state.panelOpen || cbarWin.dock!=='hand');
   if (win===charsWin) return state.phase==='characters' && state.win.chars!==false && (state.panelOpen || charsWin.dock!=='hand');
-  if (win===previewWin && state.phase==='characters' && show.embodied) return !state.mirrorHide;   // the try-on mirror (✕ hides it)
+  if (win===previewWin && state.phase==='characters' && show.embodied) return !state.mirrorHide && mirrorKind() === 'screen';   // the try-on mirror (✕ hides it)
   if (win===previewWin) return state.camOn || !!NET.camPeer || state.win.preview && ((state.phase==='shoot' && !renderer.xr.isPresenting) || (state.phase==='perform' && ((state.mirrorOn && !!show.embodied) || !!selTake())));
   if (win===kbWin) return !!state.rename && renderer.xr.isPresenting;
   if (win.isPage) return win.page!=='layers' && railNow().some(([id])=>id===win.page);
@@ -7633,14 +7700,20 @@ function drawLayersWin(){
   const top = pup ? 92 : 54, bottom = H - (studioMode ? 5 : 6)*48 - 12, rowH = e => e.h ? 24 : 46;
   if (pup){ const tw = (W-32)/2; button(12,52,tw,32,'Drawing',diag,()=>{ state.partView='body'; requestUI(); },'#ff9500'); button(20+tw,52,tw,32,'List',!diag,()=>{ state.partView='list'; requestUI(); },'#ff9500'); }
   if (diag){ E.length = 0; const mw = 58; drawPartsDiagram(sc, 12, top, W-24-mw-8, bottom-top-6);
-    { const on = !!(show.embodied && show.embodied.c === sc), mx = W-12-mw, my = top + 8, mh = Math.min(150, bottom-top-60);   // a standing mirror beside the drawing: tap it to try the puppet on
+    { const on = !!(show.embodied && show.embodied.c === sc), mx = W-12-mw, my = top + 8, mh = Math.min(150, bottom-top-140);   // a standing mirror beside the drawing: tap it to try the puppet on
       g.fillStyle = '#5a6290'; g.fillRect(mx + mw/2 - 3, my + mh, 6, 18); g.fillRect(mx + 8, my + mh + 16, mw - 16, 5);
       g.beginPath(); g.ellipse(mx + mw/2, my + mh/2, mw/2, mh/2, 0, 0, 7); g.fillStyle = on ? '#ffd400' : '#c9ced6'; g.fill();
       const gr = g.createLinearGradient(mx, my, mx + mw, my + mh); gr.addColorStop(0, '#e8f6ff'); gr.addColorStop(0.5, '#8fd3ff'); gr.addColorStop(1, '#3a7bd5');
       g.beginPath(); g.ellipse(mx + mw/2, my + mh/2, mw/2 - 5, mh/2 - 5, 0, 0, 7); g.fillStyle = gr; g.fill();
       g.strokeStyle = 'rgba(255,255,255,0.8)'; g.lineWidth = 3; g.beginPath(); g.moveTo(mx + 14, my + mh*0.35); g.lineTo(mx + 26, my + mh*0.22); g.stroke();
       txt(on ? 'Take off' : 'Try on', mx + mw/2, my + mh + 36, 13, on ? '#ffd400' : '#fff', 'center', 800);
-      hit(mx - 4, my - 4, mw + 8, mh + 48, ()=>{ if (!renderer.xr.isPresenting){ toast('Try it on in the headset'); return; } if (on) stepOut(); else stepIn(sc); requestUI(); }); } }
+      hit(mx - 4, my - 4, mw + 8, mh + 48, ()=>{ if (!renderer.xr.isPresenting){ toast('Try it on in the headset'); return; } if (on) stepOut(); else stepIn(sc); requestUI(); });
+      const mk = mirrorKind(), kl = {['3d']:'3D', screen:'Screen', off:'None'}[mk], by = my + mh + 50;   // which mirror: 3D in front of you, the screen, or none
+      rr(mx - 4, by, mw + 8, 36, 10, mk === '3d' ? '#1e6bff' : mk === 'screen' ? '#00c7be' : '#2a3060'); txt(kl, mx + mw/2, by + 18, 14, '#fff', 'center', 800);
+      hit(mx - 4, by, mw + 8, 36, ()=>{ state.mirrorKind = mk === '3d' ? 'screen' : mk === 'screen' ? 'off' : '3d'; state.mirrorHide = false; try { localStorage.setItem('cmm.mirk', state.mirrorKind); } catch(e){}
+        if (show.embodied && show.embodied.studio){ if (state.mirrorKind === '3d') placeTwin(); else if (state.mirrorKind === 'screen') mirrorInFront(); }
+        toast({['3d']:'3D mirror: your reflection stands in front of you, sculpt it to sculpt yourself', screen:'Screen mirror: the camera window', off:'No mirror'}[state.mirrorKind]); requestUI(); });
+      if (on && mk === '3d'){ rr(mx - 4, by + 42, mw + 8, 36, 10, '#5e2bff'); txt('Here', mx + mw/2, by + 60, 14, '#fff', 'center', 800); hit(mx - 4, by + 42, mw + 8, 36, ()=>{ placeTwin(); toast('Mirror moved in front of you'); requestUI(); }); } } }
   const dupName = L => { const same = E.filter(e=>e.L && e.L.part===L.part); return same.length > 1 ? ' '+(same.findIndex(e=>e.L===L)+1) : ''; };
   const tr = (t,n) => t.length>n ? t.slice(0,n-1)+'…' : t, Wwin = W;
   if (E.length) pageScroll('layers'+(studioMode ? 'S' : ''), 12, top, W-24, bottom, RW => { const W = RW + 24; let y = top;   // the rows scroll when there are more than fit
@@ -9684,7 +9757,7 @@ for (let i=0;i<2;i++){
 for (let i=0;i<2;i++){ const h = renderer.xr.getHand(i); rig.add(h); shotHidden.push(h);   // bare hands: only used to work sock puppets
   h.addEventListener('connected', e => { const sd = e.data.handedness; if (sd === 'left' || sd === 'right'){ h.userData.side = sd; hands[sd] = h; } });
   h.addEventListener('disconnected', () => { for (const sd of ['left','right']) if (hands[sd] === h) hands[sd] = null; }); }
-shotHidden.push(motionLine, bulbs, tpRing, tpLine, cursor, ghost, pointerDot, pathGroup, ghostCam, bigScreen, camModel, menuWin.mesh, layersWin.mesh, previewWin.mesh, charsWin.mesh, transWin.mesh, cbarWin.mesh);
+shotHidden.push(twin, motionLine, bulbs, tpRing, tpLine, cursor, ghost, pointerDot, pathGroup, ghostCam, bigScreen, camModel, menuWin.mesh, layersWin.mesh, previewWin.mesh, charsWin.mesh, transWin.mesh, cbarWin.mesh);
 
 // paint the real controller buttons the same colors as the labels
 const BTN_KEYS = [['a-button','A'],['b-button','B'],['x-button','X'],['y-button','Y'],['trigger','T'],['squeeze','G'],['thumbstick','S']];
@@ -10085,6 +10158,7 @@ function xrUpdate(dt){
       cursor.visible = true; cursor.position.copy(_tip); cursor.scale.setScalar(gr);
       cursor.material.color.set(c ? '#ff2d95' : '#ffffff'); cursor.material.opacity = c ? 0.35 : 0.1; cursorRing.material.color.set(c ? '#ff2d95' : '#ffffff');
     } }
+    const mt = twinTip(_tip, _up, _tq, !stroke);   // reaching into the 3D mirror: you sculpt yourself
     const pressEdge = pr && edge(R,pr,'trigP');
     if (pressEdge && !onPanel && (blockGrab || (doodleGrab && !doodleGrab.bend))) duplicateHeld();
     if (state.fwdFor && !onPanel){ if (pressEdge) setEyeForward(R); }
@@ -10094,11 +10168,11 @@ function xrUpdate(dt){
     else if (state.pivotFor && sculpt && !onPanel){ if (pressEdge) setPivotAt(_tip); }
     else if (sculpt && state.tool==='blocks' && state.blockMode==='angle'){
       const held = !!(pr && pr.trig > 0.12);
-      if (showTool && pressEdge){ if (!stroke) { if (beginStroke(base)) { stroke.A = _tip.clone(); } } else angleClick(); }
-      if (stroke && stroke.kind==='angle'){ const side = V().set(1,0,0).transformDirection(R.grip.matrixWorld); angleUpdate(_tip, stroke.stage===0 && held, side); }
+      if (showTool && pressEdge){ if (!stroke) { if (beginStroke(base)) { stroke.A = mt.p.clone(); } } else angleClick(); }
+      if (stroke && stroke.kind==='angle'){ const side = V().set(1,0,0).transformDirection(R.grip.matrixWorld); if (twinStroke) side.reflect(twinN); angleUpdate(mt.p, stroke.stage===0 && held, side); }
     } else if (showTool && pr && pr.trig > 0.12){
       if (!stroke) beginStroke(base);
-      if (stroke) strokeTo(_tip, base, pr.trig, _up, dt, _tq);
+      if (stroke) strokeTo(mt.p, base, pr.trig, mt.u, dt, mt.q);
     } else if (stroke && stroke.kind!=='angle' && (!pr || pr.trig < 0.08)) endStroke();
 
     if (state.chainMode && pressEdge && !onPanel && !uiCapture && !winGrab) chainClick(_tip.clone());   // adding a chain: tap one end, then the other
@@ -14064,7 +14138,7 @@ function punchSplice(old, nw, t0, t1){
   return out;
 }
 // the beats of a scene's song, in show time (the song's own speed included); snapping lands on the nearest one
-try { if (localStorage.getItem('cmm.edloop') === '0') state.edLoop = false; if (localStorage.getItem('cmm.eat') === '1') state.eatProps = true; } catch(e){}
+try { if (localStorage.getItem('cmm.edloop') === '0') state.edLoop = false; if (localStorage.getItem('cmm.eat') === '1') state.eatProps = true; { const mk = localStorage.getItem('cmm.mirk'); if (mk === 'screen' || mk === 'off') state.mirrorKind = mk; } } catch(e){}
 { const tv = document.getElementById('topver'); if (tv) tv.textContent = 'v'+VERSION; }   // the version beside the app's name
 function saveSnapPref(){ try { localStorage.setItem('cmm.snap', state.musicSnap ? '1' : ''); } catch(e){} }
 try { if (localStorage.getItem('cmm.snap')) state.musicSnap = true; } catch(e){}
@@ -14386,6 +14460,7 @@ renderer.setAnimationLoop(() => {
     else if (state.phase==='perform' && selTake() && state.win.preview) renderPreview(shotCam);
     const dark = state.phase==='edit' && shots.blackRoom;
     const wv = world.visible, wa = water.visible, bg = scene.background, fg = scene.fog, av = actors.visible;
+    updateTwin();   // your 3D reflection: it shows your face, which your own eyes don't
     const faceLs = show.embodied ? show.embodied.parts.filter(p=>p.tracker===camera).map(p=>p.L) : [];
     const fv = faceLs.map(L=>L.group.visible); faceLs.forEach(L=>L.group.visible = false);   // your own head, eyes and mouth stay out of your eyes (the camera and mirror still see them)
     lightViewScale(rig.scale.x);
@@ -15076,7 +15151,7 @@ function desktopRender(){
     gridState, setGrid, gridCellAt, pickGridCell, moveLane, bigRT, ovMesh, renderGridRT, steadyCam, zoomOf, fovOfZoom, get gridHover(){return gridHover;},
     smoothLayer, toggleLight, buildLight, mirrorHand, punchSplice, layerTris, charTris, orbPickV18, hsvHex, hexHsv, setPivotAt, partCenter, partLayer, layerHasClay, orb, diceMesh, updateOrb,
     filmClips, clipRange, setSwitch, addTakeToFilm, removeTakeEverywhere, cutHere, showLane, audioLanes, laneGain, drawEditorWin, editorWin, placeEditor, applyShotsMsg, applyPhMsg, liveMap, applyLive, handCamera, netCamHost, get play(){return play;}, filmAt, clipAt, migrateSeq,
-    fxOf, fxChain, buildFx, songBuf, SONGS, musicPlayFrom, armsOf, updateArms, drawBodyDiagram, embGrab, climb, updateEmbodiedHands, embGripStart, embGripEnd, tryEat, importChar, importListWorld, mouthWorld, loadPitchWorklet, updateMonitor, get monitor(){return monitor;}, get musicSrc(){return musicSrc;}, ctrlRef:()=>ctrl,
+    fxOf, fxChain, buildFx, songBuf, SONGS, musicPlayFrom, armsOf, updateArms, drawBodyDiagram, embGrab, climb, updateEmbodiedHands, embGripStart, embGripEnd, tryEat, importChar, importListWorld, mouthWorld, loadPitchWorklet, updateMonitor, get monitor(){return monitor;}, get musicSrc(){return musicSrc;}, ctrlRef:()=>ctrl, mirrorCam, placeMirror, placeTwin, updateTwin, twinTip, get twin(){return twin;}, get twinMap(){return twinMap;}, get twinMat(){return twinM;},
     PHASES, railNow, renderPreview, liveMouth, openFaceCam, faceCamOf, autoGaze, splitMusicAt, musicPieces, audioLanes, buildPlayToggle, cutHere, snapShow, setPerf, perfP, PERF, get perfMode(){return perfMode;}, get rtSize(){return [rt.width, rt.height, rt.samples];}, shotCam, placeChar, autoFiner, worldList:()=>worldList, startPoseCapture, tickPose, restMat, GUIDE_Q, renderer, xrUpdate, updateWins, winVisible, menuWin, updateEmbodied, followRoot, stepIn, riding, workView, toggleLight, overwriteVoice, punchSplice, sortVoices, animateDoodles, rebuildStroke, applyWorld, makeClayMat, FINISHES, finishTick, updateOutlines, faceCamPose, mirrorOnly, aacFromMP4, blendJoins, drawEditorWin, renderSong, SONGS, VC, vcLevel, bxIn, sendAllToPhone, worldName, get audioSrcs(){return audioSrcs;}, get audioPending(){return audioPending;}, exportBlender, get lastSave(){return lastSave;}, newFaceCam, poseShotCam, shotCam, partLayer, deleteTake, clearCharMotion, setSection, filmRange, limitOn, toggleLimit, offStage, deleteChar, charsWin, layersWin, drawUI, uiW:()=>UIW, hands, handFrame, updateSocks, sockVisuals, wearSock, recBall, updateRecBall, remoteTap, uiCtx, netSocks, buildSand, buildRope, buildLogs, dangleLegs, followBody, wobMain, audioDbg:()=>({n:audioSrcs.length, tok:audioToken, music:!!musicSrc, loop:!!(musicSrc && musicSrc.loop), dur:musicSrc && musicSrc.buffer ? +musicSrc.buffer.duration.toFixed(1) : 0, busy:[...songBusy]}), applyAudList, audioPlayFrom, audioStop, netAudioList, followHead, guideScale, guides, guideHands, guideHead, netGrabs, netGrabMove, netGrabEnd, endCharGrab, startCharGrab, moveCharGrab, onNet, netPoses, applyShowPose, addPart, partLayer, updateEmbodiedHands, embGripHeld, climb, updateRecording, riding, saveLocal, dupWorld, scrollAt, newClip, visibleK, setEditorTall, navUpdate, setLayerDown, renderFocused, rt, activateScene, updatePlay, keepNeck, get exporting(){ return exporting; }, trackAt, fixSkips, toggleBigPic, setAspect, exportSize, clipAt, filmLength, shotCam, giveCrown, updCrown, wearCrown, vrScrub, vrCut, autoArms, setShoulderAt, armsOf, TOOL_TABS, drawEditorWin, editorWin, layersWin, charsWin, transWin, startShowRec, cutShowRec, sendCarry, occupantOf, getRig:()=>rig, getMic:()=>micStream, getGuestRec:()=>guestRec, ensureMic, audioLanes, renderFilmAudio, cutHere, newSceneTimeline, getScene:()=>curScene, wavBytes, filmClips, crownOnPuppet, getCrown:()=>crownObj, makeCrownNow:()=>(crownObj = crownObj || makeCrown()), SONGS, renderSong, startPullAt, movePull, endPull, applyPulls, pullObj, tickPulls, updateShow, applyShowPose, showLength, facePage, charMeshes, currentShowTime, keyframesOf, startKf, moveKf, endKf, kfOn, kfDots, updateKfDots, randPick, SHARED, loadShared, sharedSong, songBuf, drawColor, trackAt, drawTracks, rebuildStroke, inStudio, makeTerrain, genTerrain, terrainFn, dragSound, snapShow, toggleHide, viewHidden, subPool, updateSubs, editSub, setSub, askName, openRename, gum, gumPick, held, makeLayer, seamsOf, fixSeams, fixSeamsUI, gridLanes, renderGridFrame, propToLayer, brushMt, motionScrub, skyDome, dofMat, water, mirrorInFront, previewWin, updateMotionLine, bodyLines, drawWater, drawLens, drawExport, drawChars, drawWorld, setLayerMat, strokeData, applySkyPat, applyWorld, guideScale, stepOut, buildStrokeMesh, dupChar, lookRestOf, startTargetGrab, setEyeForward, oneToOne, previewWin, THREE, worldLayers, applyHostView, hostViewLive, netHostView, beginStroke, strokeTo, endStroke, setTool, partBox, partCenter, wobbleApply, wobbleRestore, wobMain, idleBlink, thirdsOn, snapMusic, songGrid, controlledKeys, snapShow, riding, uiPointer, cutHere, tidySwitches, shiftWalk, stepIn, updateEmbodied, show, goScene, ensureCuts, sceneCuts, get curSceneV(){return curScene;}, scenes:()=>scenes, offStage, transWin, restoreVoices, emptyTimeline, autoSortOnce, splitVoiceAt, splitByTalker, filmRange, setSwitch, renderFilmAudio, filmClips, pathFrames, touchesWorld, updateShow, inFrame, startScreenGrab, moveScreenGrab, endScreenGrab, bigScreen, get screenGrab(){return screenGrab;}, set gridHitT(v){gridHit=v;}, evalTake, autoAlignVoice, lineUpVoices, cycleChar, drawCharsWin, syncCharVoice, nearDock, pickToolTab, get hearVoice(){return hearVoice;}, updateCtrlModels, updatePivotDot, applyStage, NET, netHost, netJoin, netLeave, netAssign, netUnassign, playBuf, wsola, get netPose(){return netPose;}, drawTogether, railNow,
     deleteHeld, animateDoodles, setDoodleAnim, copyEye, applyFace, get lastDoodle(){return lastDoodle;},
     findGrabTarget, startSetGrab, startLayerGrab, moveLayerGrab, endLayerGrab, centerPart, duplicateHeld, get blockGrab(){return blockGrab;},
