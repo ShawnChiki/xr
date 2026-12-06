@@ -7,6 +7,7 @@ const CORE = [
   './',
   '../updated.js',
   '../turn-config.js',
+  './capworker.js',
   CDN + 'three@0.170.0/build/three.module.js',
   CDN + 'three@0.170.0/examples/jsm/controls/OrbitControls.js',
   CDN + 'three@0.170.0/examples/jsm/controls/TransformControls.js',
