@@ -23,7 +23,14 @@ self.onmessage = async e => {
   try {
     const asr = await load();
     if (kind === 'warm'){ self.postMessage({ id, ok: true }); return; }
-    const r = await asr(pcm, { chunk_length_s: 30, stride_length_s: 5 });
-    self.postMessage({ id, ok: true, text: clean(Array.isArray(r) ? r.map(x => x.text).join(' ') : r.text) });
+    // word timings when the model can give them, sentence timings if not, plain words as a last resort
+    let r = null;
+    for (const ts of ['word', true, false]){
+      try { r = await asr(pcm, ts ? { chunk_length_s: 30, stride_length_s: 5, return_timestamps: ts } : { chunk_length_s: 30, stride_length_s: 5 }); break; }
+      catch (e2){ if (ts === false) throw e2; } }
+    const one = Array.isArray(r) ? r[0] : r, all = Array.isArray(r) ? r : [r];
+    const chunks = [];
+    for (const x of all) for (const c of (x.chunks || [])){ const t = clean(c.text); if (t && c.timestamp) chunks.push([c.timestamp[0], c.timestamp[1], t]); }
+    self.postMessage({ id, ok: true, text: clean(all.map(x => x.text).join(' ')), chunks });
   } catch (err) { self.postMessage({ id, ok: false, err: String((err && err.message) || err) }); }
 };

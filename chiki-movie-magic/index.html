@@ -196,7 +196,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '643';
+const VERSION = '644';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -8063,7 +8063,7 @@ function placeKb(){   // in front of you, a little below your eyes, tilted up to
   kbWin.mesh.lookAt(head); kbWin.mesh.scale.setScalar(s2); rig.attach(kbWin.mesh); kbWin.dock = 'room'; kbWin.placedOnce = true;
 }
 function kbType(R0, ch){ if (R0.text.length < (R0.max || 28)) R0.text += ch; R0.caps = false; requestUI(); }
-function kbDone(R0, ok){ if (ok){ if (R0.kind==='sub') setSub(R0.a, R0.text.trim()); else if (R0.text.trim()) applyName(R0.kind, R0.id, R0.text.trim()); } state.page = R0.back; state.rename = null; requestUI(); }
+function kbDone(R0, ok){ if (ok){ if (R0.kind==='sub') setSub(R0.a, R0.text.trim(), R0.piece); else if (R0.text.trim()) applyName(R0.kind, R0.id, R0.text.trim()); } state.page = R0.back; state.rename = null; requestUI(); }
 function drawKbWin(){
   const kbBtn = (x, y, w, h, l, on, fn, col) => { rr(x, y, w, h, 12, on ? col : '#2a3060'); if (!on && col !== '#2a3060') rr(x, y + h - 6, w, 6, 3, col);   // big letters on every key
     txtLoud(l, x + w/2, y + h/2 + 1, l.length > 2 ? 26 : 34, '#fff', 'center'); hit(x, y, w, h, fn); };
@@ -8332,54 +8332,125 @@ function askName(old, done, title, o = {}){
   inp.onkeydown = e => { if (e.key === 'Enter'){ e.preventDefault(); close(true); } else if (e.key === 'Escape'){ e.preventDefault(); close(false); } e.stopPropagation(); };
 }
 // 3D SUBTITLES: a voice line can carry the words; while it plays they float over that puppet's head as a speech bubble, in the scene (so the film has them)
-function editSub(a){
-  if (!renderer.xr.isPresenting){ askName(a.sub || '', v => setSub(a, v), 'Caption: what they say (empty = none)', {max:140, empty:true}); return; }
-  state.rename = {kind:'sub', a, text:a.sub || '', caps:true, back:state.page, max:140}; state.page = 'rename'; state.panelOpen = true; kbWin._place = true; requestUI();
+function editSub(a, piece){   // the whole line, or just one bit of it
+  const one = piece != null && a.cuts && a.cuts[piece], cur = one ? a.cuts[piece][2] : a.sub || '';
+  if (!renderer.xr.isPresenting){ askName(cur, v => setSub(a, v, one ? piece : null), one ? 'This bit of the caption (empty = remove it)' : 'Caption: what they say (empty = none)', {max:140, empty:true}); return; }
+  state.rename = {kind:'sub', a, piece: one ? piece : null, text:cur, caps:!one, back:state.page, max:140}; state.page = 'rename'; state.panelOpen = true; kbWin._place = true; requestUI();
 }
-function setSub(a, v){ if (v) a.sub = v; else delete a.sub; sceneDirty = true; if (v && a.cid == null) toast('Pick whose voice it is, so the words float over them'); requestUI(); }
+// --- caption pieces: each line is broken into short bits that appear as they're said. a.cuts = [[start, end, words], …] in the clip's own seconds
+function capSplitText(text){   // short readable bits: up to ~7 words, breaking after . ? ! and after , ; : once a bit has a few words
+  const W = String(text || '').trim().split(/\s+/).filter(Boolean), out = []; let cur = [];
+  for (const w of W){ cur.push(w); const n = cur.length, ch = cur.join(' ').length;
+    if (n >= 7 || ch >= 34 || /[.?!…]["')\]]?$/.test(w) || (n >= 3 && /[,;:]$/.test(w))){ out.push(cur); cur = []; } }
+  if (cur.length){ if (out.length && cur.length === 1 && out[out.length-1].length < 8) out[out.length-1].push(...cur); else out.push(cur); }
+  return out.map(ws => ws.join(' '));
+}
+function capSpan(a){ const at = a.at || 0; return [Math.max(0, (a.k0 ?? at) - at), Math.max(0.2, Math.min(a.dur || 1, (a.k1 ?? 1e9) - at))]; }
+function capEven(a){   // first guess: spread the bits over the line by how long each one is
+  const P = capSplitText(a.sub), [s0, s1] = capSpan(a), tot = P.reduce((n, p) => n + p.length + 4, 0) || 1; let t = s0;
+  return P.map(p => { const d = (s1 - s0)*(p.length + 4)/tot, c = [+t.toFixed(3), +(t + d).toFixed(3), p]; t += d; return c; });
+}
+function capFromVoice(text, pcm, off){   // no timings for the words: lay the bits over the stretches where the voice is actually going
+  const P = capSplitText(text); if (!P.length) return [];
+  const fr = 320, n = Math.floor(pcm.length/fr), env = new Float32Array(n);
+  for (let i=0;i<n;i++){ let s = 0; for (let j=i*fr;j<(i+1)*fr;j++) s += pcm[j]*pcm[j]; env[i] = Math.sqrt(s/fr); }
+  const srt = [...env].sort((x, y) => x - y), thr = Math.max(0.008, srt[Math.floor(n*0.95)]*0.18), on = [...env].map(v => v > thr);
+  for (let i=1;i<n-1;i++) if (!on[i] && on[i-1] && on[i+1]) on[i] = true;   // fill one-frame gaps
+  const voiced = on.reduce((k, v) => k + (v ? 1 : 0), 0) || n, tot = P.reduce((k, p) => k + p.length + 4, 0), sec = f => f*fr/16000;
+  const first = Math.max(0, on.indexOf(true)), last = n - Math.max(0, [...on].reverse().indexOf(true));
+  const gaps = []; for (let i=first, g0=-1; i<last; i++){ if (!on[i]){ if (g0 < 0) g0 = i; } else if (g0 >= 0){ if (i - g0 >= 10) gaps.push([g0, i]); g0 = -1; } }   // pauses of 0.2 s or more
+  const B = [], used = new Set(); let acc = 0, i = first, k = 0;   // where each bit would end, by its share of the talking…
+  for (let j=0;j<P.length-1;j++){ acc += voiced*(P[j].length + 4)/tot; while (i < last && k < acc){ if (on[i]) k++; i++; } B.push(i); }
+  const cuts = [[first, null]];   // …then nudged onto the nearest pause, so a bit starts and ends with a breath
+  for (const b of B){ const prev = cuts[cuts.length-1][0]; let best = null, bd = 45;
+    gaps.forEach((g, gi) => { if (used.has(gi) || g[0] <= prev + 12) return; const d = Math.abs((g[0] + g[1])/2 - b); if (d < bd){ bd = d; best = gi; } });
+    if (best != null){ used.add(best); cuts[cuts.length-1][1] = gaps[best][0]; cuts.push([gaps[best][1], null]); }
+    else { const at = Math.max(prev + 12, b); cuts[cuts.length-1][1] = at; cuts.push([at, null]); } }
+  cuts[cuts.length-1][1] = Math.max(cuts[cuts.length-1][0] + 12, last);
+  return P.map((p, j) => [+(off + sec(cuts[j][0])).toFixed(3), +(off + sec(cuts[j][1])).toFixed(3), p]);
+}
+function capFromWords(chunks, off){   // the headset heard the words with their times: group them into bits at pauses and sentence ends
+  const ws = chunks.filter(c => c[2] && c[0] != null), wordy = ws.length && ws.reduce((k, c) => k + c[2].split(/\s+/).length, 0)/ws.length < 2.5;
+  if (!wordy){ const out = []; for (const [s, e, t] of ws){ const P = capSplitText(t), tot = P.reduce((k, p) => k + p.length + 4, 0) || 1, end = e ?? s + 2; let u = s;
+      for (const p of P){ const d = (end - s)*(p.length + 4)/tot; out.push([+(off + u).toFixed(3), +(off + u + d).toFixed(3), p]); u += d; } } return out; }
+  const out = []; let cur = null;
+  for (const [s, e0, t] of ws){ const e = e0 ?? s + 0.3, w = t.trim();
+    if (cur && (s - cur[1] > 0.35 || cur[3] >= 7 || (cur[2] + ' ' + w).length > 36 || /[.?!…]$/.test(cur[2]) || (cur[3] >= 3 && /[,;:]$/.test(cur[2])))){ out.push(cur); cur = null; }
+    if (!cur) cur = [s, e, w, 1]; else { cur[1] = e; cur[2] += ' ' + w; cur[3]++; } }
+  if (cur) out.push(cur);
+  return out.map(([s, e, t]) => [+(off + s).toFixed(3), +(off + Math.max(e, s + 0.25)).toFixed(3), t]);
+}
+async function capRetime(a){   // typed (or old) words: find where the voice is and time the bits to it
+  if (a._cutBusy) return; a._cutBusy = true;
+  try { const pcm = await capPCM(a), [s0] = capSpan(a); if (pcm && a.sub){ const cuts = capFromVoice(a.sub, pcm, s0); if (cuts.length){ a.cuts = cuts; a.cutsFor = a.sub; capRedraw(); requestUI(); } } }
+  catch(e){ console.warn('caption timing', e); }
+  a._cutBusy = false;
+}
+function capEnsure(a){ if (!a.sub || a.cutsFor === a.sub) return; a.cuts = capEven(a); a.cutsFor = a.sub; capRetime(a); }   // words changed (or an old line): split now, time it to the voice
+function capPieceAt(a, t){   // which bit is up at show time t (it stays a moment after it's said, until the next one)
+  const C = a.cuts, rel = t - (a.at || 0); if (!C || !C.length) return null;
+  for (let i=0;i<C.length;i++){ const nx = C[i+1], end = Math.min(nx ? nx[0] : 1e9, C[i][1] + 0.5); if (rel >= C[i][0] - 0.04 && rel < end) return i; }
+  return null;
+}
+function setSub(a, v, piece){
+  if (piece != null && a.cuts && a.cuts[piece]){ if (v) a.cuts[piece][2] = v; else a.cuts.splice(piece, 1); a.sub = a.cuts.map(c => c[2]).join(' ') || undefined; if (!a.sub) delete a.sub; a.cutsFor = a.sub; capRedraw(); sceneDirty = true; requestUI(); return; }
+  if (v) a.sub = v; else { delete a.sub; delete a.cuts; } if (v) capEnsure(a); sceneDirty = true; if (v && a.cid == null) toast('Pick whose voice it is, so the words float over them'); requestUI(); }
 const subPool = new Map();
 function subSprite(cid){ let sp = subPool.get(cid); if (sp) return sp;
   const cv = document.createElement('canvas'); cv.width = 512; cv.height = 256; const tex = new THREE.CanvasTexture(cv); tex.colorSpace = THREE.SRGBColorSpace;
   sp = new THREE.Sprite(new THREE.SpriteMaterial({map:tex, depthTest:false, transparent:true})); sp.renderOrder = 30; sp.frustumCulled = false; sp.userData = {cv, tex, text:null, ar:0.5}; scene.add(sp); subPool.set(cid, sp); return sp; }
-function drawSub(sp, text, key){
+function drawSub(sp, text, key, dir = 'down'){
   const {cv, tex} = sp.userData, x = cv.getContext('2d'), F = capFontCss(42), st = capCfg().style || 'bubble'; x.font = F;
-  const words = text.split(/\s+/), lines = []; let ln = '';
-  for (const w of words){ const tr = ln ? ln+' '+w : w; if (x.measureText(tr).width > 440 && ln){ lines.push(ln); ln = w; } else ln = tr; } if (ln) lines.push(ln);
-  const L = lines.slice(0, 5), bh = L.length*50 + 34, tail = st === 'bubble' ? 30 : 6, H = bh + tail; if (cv.height !== H){ cv.height = H; }
+  const words = text.split(/\s+/), lines = []; let ln = '', side = st === 'bubble' && (dir === 'left' || dir === 'right');
+  for (const w of words){ const tr = ln ? ln+' '+w : w; if (x.measureText(tr).width > (side ? 400 : 440) && ln){ lines.push(ln); ln = w; } else ln = tr; } if (ln) lines.push(ln);
+  const L = lines.slice(0, 5), bh = L.length*50 + 34, tail = st === 'bubble' && !side ? 30 : 6, H = bh + tail; if (cv.height !== H){ cv.height = H; }
   x.clearRect(0,0,512,H); x.font = F; x.lineJoin = 'round'; x.textAlign = 'center'; x.textBaseline = 'middle';
-  const bw = Math.min(496, Math.max(...L.map(l => x.measureText(l).width)) + 56), bx = (512 - bw)/2, ly = i => 4 + 17 + 25 + i*50;
-  if (st === 'bubble'){
-    x.beginPath(); x.roundRect(bx, 4, bw, bh, 30); x.moveTo(236, bh + 2); x.lineTo(256, H - 4); x.lineTo(282, bh + 2);
-    x.fillStyle = '#fff'; x.strokeStyle = '#111'; x.lineWidth = 7; x.fill(); x.stroke(); x.fillStyle = '#fff'; x.fillRect(238, bh - 4, 42, 10);
-    x.fillStyle = '#111'; L.forEach((l, i) => x.fillText(l, 256, ly(i)));
+  const up = st === 'bubble' && dir === 'up', y0 = up ? tail - 2 : 4, bw = Math.min(side ? 456 : 496, Math.max(...L.map(l => x.measureText(l).width)) + 56), bx = side ? (dir === 'left' ? 512 - 4 - bw : 4) : (512 - bw)/2, cx = bx + bw/2, ly = i => y0 + 17 + 25 + i*50;
+  if (st === 'bubble'){   // the tail points at whoever's talking: down, up, or off one side
+    x.beginPath(); x.roundRect(bx, y0, bw, bh, 30);
+    if (dir === 'up'){ x.moveTo(236, y0 + 2); x.lineTo(256, 4); x.lineTo(282, y0 + 2); }
+    else if (dir === 'left'){ x.moveTo(bx + 2, y0 + bh/2 - 18); x.lineTo(4, y0 + bh/2 + 14); x.lineTo(bx + 2, y0 + bh/2 + 14); }
+    else if (dir === 'right'){ x.moveTo(bx + bw - 2, y0 + bh/2 - 18); x.lineTo(508, y0 + bh/2 + 14); x.lineTo(bx + bw - 2, y0 + bh/2 + 14); }
+    else { x.moveTo(236, bh + 2); x.lineTo(256, H - 4); x.lineTo(282, bh + 2); }
+    x.fillStyle = '#fff'; x.strokeStyle = '#111'; x.lineWidth = 7; x.fill(); x.stroke(); x.fillStyle = '#fff';
+    if (dir === 'up') x.fillRect(238, y0 - 6, 42, 12); else if (dir === 'left') x.fillRect(bx - 6, y0 + bh/2 - 15, 12, 27); else if (dir === 'right') x.fillRect(bx + bw - 6, y0 + bh/2 - 15, 12, 27); else x.fillRect(238, bh - 4, 42, 10);
+    x.fillStyle = '#111'; L.forEach((l, i) => x.fillText(l, cx, ly(i)));
   } else if (st === 'box'){
     x.beginPath(); x.roundRect(bx, 4, bw, bh, 14); x.fillStyle = 'rgba(10,10,20,0.82)'; x.fill();
-    x.fillStyle = '#fff'; L.forEach((l, i) => x.fillText(l, 256, ly(i)));
+    x.fillStyle = '#fff'; L.forEach((l, i) => x.fillText(l, cx, ly(i)));
   } else {   // just the words, outlined so they read on anything
-    x.strokeStyle = '#111'; x.lineWidth = 12; L.forEach((l, i) => x.strokeText(l, 256, ly(i)));
-    x.fillStyle = '#fff'; L.forEach((l, i) => x.fillText(l, 256, ly(i)));
+    x.strokeStyle = '#111'; x.lineWidth = 12; L.forEach((l, i) => x.strokeText(l, cx, ly(i)));
+    x.fillStyle = '#fff'; L.forEach((l, i) => x.fillText(l, cx, ly(i)));
   }
   tex.needsUpdate = true; sp.userData.text = key || text; sp.userData.ar = H/512;
 }
 function updateSubs(t){
   const on = shots.subs !== false && !inStudio() && (exporting || ['perform','shoot','edit'].includes(state.phase)), want = new Map();
   if (on) for (const a of show.audio){ if (!a.sub || a.capOff || a.cid == null || (a.vol ?? 1) === 0 || !capOnFor(a.cid)) continue;
-    const at = a.at || 0, s0 = Math.max(at, a.k0 ?? at), s1 = Math.min(at + (a.dur || 0), a.k1 ?? 1e9); if (t >= s0 - 0.05 && t < s1 + 0.3) want.set(a.cid, a); }
-  if (capGrab && !want.has(capGrab.a.cid)) want.set(capGrab.a.cid, capGrab.a);   // held: it stays up while you place it
+    const at = a.at || 0, s0 = Math.max(at, a.k0 ?? at), s1 = Math.min(at + (a.dur || 0), a.k1 ?? 1e9); if (!(t >= s0 - 0.05 && t < s1 + 0.6)) continue;
+    capEnsure(a); const i = capPieceAt(a, t); if (i != null && t < s1 + 0.3) want.set(a.cid, [a, a.cuts[i][2]]); else if (i == null && !(a.cuts && a.cuts.length) && t < s1 + 0.3) want.set(a.cid, [a, a.sub]); }
+  if (capGrab && !want.has(capGrab.a.cid)) want.set(capGrab.a.cid, [capGrab.a, capGrab.a.cuts && capGrab.a.cuts[0] ? capGrab.a.cuts[0][2] : capGrab.a.sub]);   // held: it stays up while you place it
   for (const [cid, sp] of subPool) if (!want.has(cid)) sp.visible = false;
   const C = capCfg(), ck = '|'+(C.style || 'bubble')+'|'+(capFam(C.font) || '')+'|'+(C.font && C.font.src !== 'chiki' && CAPF.loaded.has(capFam(C.font)) ? 1 : 0);
-  for (const [cid, a] of want){ const c = charById(cid); if (!c || !c.placed || !c.root.visible) continue; const sp = subSprite(cid); sp.userData.a = a; if (sp.userData.text !== a.sub+ck) drawSub(sp, a.sub, a.sub+ck);
+  for (const [cid, [a, text]] of want){ const c = charById(cid); if (!c || !c.placed || !c.root.visible) continue; const sp = subSprite(cid); sp.userData.a = a;
+    const md = a.capPos ? 'pin' : capModeOf(a), tail = md === 'below' ? 'up' : md === 'left' ? 'right' : md === 'right' ? 'left' : 'down';
+    if (sp.userData.text !== text+ck+tail) drawSub(sp, text, text+ck+tail, tail);
     c.root.updateMatrixWorld(true); const u = sp.userData, now = performance.now();
     const k = c.root.getWorldScale(V()).x; u.k = k;
-    if (capMode() === 'camera'){ capCamPlace(sp, a); sp.visible = true; continue; }   // in the camera's view
+    if (md === 'camera'){ capCamPlace(sp, a); sp.visible = true; continue; }   // in the camera's view
     if (a.capPos){ const sz = 0.62*(a.capK ?? k)*(shots.subSize ?? 1); sp.position.fromArray(a.capPos); sp.scale.set(sz, sz*u.ar, 1); sp.visible = true; continue; }   // put somewhere in ACTION: it stays there
     if (!u.top || now - u.topT > 1000){   // the top of the puppet as it really is (its clay), kept in its own space so the bubble rides along smoothly
       const box = new THREE.Box3(); for (const P of partsOf(c)) if (P.group.visible !== false) box.expandByObject(P.group);
       if (box.isEmpty()) box.setFromObject(c.root);
-      if (box.isEmpty()){ const h = c.guide && c.guide.head ? c.guide.head : [0, 1.5, 0]; u.top = new THREE.Vector3(h[0], h[1] + 0.15, h[2]); u.topT = now - 800; }   // not built yet: its head guide for now
-      else { const ctr = box.getCenter(V()); u.top = c.root.worldToLocal(new THREE.Vector3(ctr.x, box.max.y, ctr.z)); u.topT = now; } }
-    const sz = 0.62*k*(shots.subSize ?? 1);
-    sp.position.copy(c.root.localToWorld(u.top.clone())); sp.position.y += 0.2*k + sz*u.ar*0.5; sp.scale.set(sz, sz*u.ar, 1); sp.visible = true; }
+      if (box.isEmpty()){ const h = c.guide && c.guide.head ? c.guide.head : [0, 1.5, 0]; u.top = new THREE.Vector3(h[0], h[1] + 0.15, h[2]); u.bot = new THREE.Vector3(h[0], 0, h[2]); u.half = 0.35; u.topT = now - 800; }   // not built yet: its head guide for now
+      else { const ctr = box.getCenter(V()), sz3 = box.getSize(V()); u.top = c.root.worldToLocal(new THREE.Vector3(ctr.x, box.max.y, ctr.z)); u.bot = c.root.worldToLocal(new THREE.Vector3(ctr.x, box.min.y, ctr.z)); u.half = Math.max(sz3.x, sz3.z)*0.5/Math.max(1e-6, k); u.topT = now; } }
+    const sz = 0.62*k*(shots.subSize ?? 1), top = c.root.localToWorld(u.top.clone()), bot = c.root.localToWorld((u.bot || u.top).clone()), hh = sz*u.ar*0.5;
+    if (md === 'below'){ sp.position.copy(bot); sp.position.y -= 0.08*k + hh; }   // under their feet
+    else if (md === 'left' || md === 'right'){   // beside them, as the camera sees it
+      const C = exporting || state.phase === 'edit' ? (capCamRef || shotCam) : camera, rt = V().setFromMatrixColumn(C.matrixWorld, 0); rt.y = 0; if (rt.lengthSq() < 1e-6) rt.set(1, 0, 0); rt.normalize();
+      sp.position.lerpVectors(bot, top, 0.72).addScaledVector(rt, (md === 'right' ? 1 : -1)*((u.half ?? 0.35)*k + 0.08*k + sz*0.5)); }
+    else { sp.position.copy(top); sp.position.y += 0.2*k + hh; }   // over their head
+    sp.scale.set(sz, sz*u.ar, 1); sp.visible = true; }
 }
 // ===== CAPTIONS: words that appear and disappear in 3D while a puppet talks, in your own fonts =====
 // Per puppet on/off (just the hard-to-understand one), per line on/off, typed or heard by the headset itself (offline after one download).
@@ -8466,9 +8537,10 @@ async function capRun(){
   CAP.busy = 1; CAP.err = null;
   while (CAP.queue.length){ const a = CAP.queue[0];
     try { const pcm = await capPCM(a);
-      if (pcm){ const r = await capAsk({kind:'hear', pcm}, [pcm.buffer]);
+      if (pcm){ const r = await capAsk({kind:'hear', pcm:pcm.slice()}, []);
         if (!r.ok){ CAP.err = /fetch|network|Failed/i.test(r.err || '') ? 'Needs internet once to download the captions brain (about 40 MB)' : 'Could not hear it: '+(r.err || '').slice(0, 60); CAP.queue.length = 0; break; }
-        CAP.ready = true; if (r.text){ a.sub = r.text.slice(0, 140); sceneDirty = true; } else toast('No words heard in that line'); }
+        CAP.ready = true; if (r.text){ a.sub = r.text.slice(0, 140); const [s0] = capSpan(a); let cuts = r.chunks && r.chunks.length ? capFromWords(r.chunks, s0) : [];
+          if (!cuts.length) cuts = capFromVoice(a.sub, pcm, s0); a.cuts = cuts; a.cutsFor = a.sub; capRedraw(); sceneDirty = true; } else toast('No words heard in that line'); }
     } catch(e){ console.warn('caption', e); }
     CAP.queue.shift(); requestUI(); }
   CAP.busy = 0; requestUI(); }
@@ -8478,12 +8550,13 @@ function findCapAt(p){ let best = null, bd = 1e9;
   for (const sp of subPool.values()){ if (!sp.visible || !sp.userData.a) continue; const r = Math.max(sp.scale.x, sp.scale.y)*0.6, d = sp.position.distanceTo(p); if (d < r && d < bd){ bd = d; best = sp; } }
   return best; }
 function startCapGrab(sp, tip){ capGrab = {a:sp.userData.a, off:sp.position.clone().sub(tip), k:sp.userData.k}; pulse('right', 0.35, 20); }
-function moveCapGrab(tip){ if (!capGrab) return; const p = tip.clone().add(capGrab.off); if (capMode() === 'camera'){ capGrab.a.capCam = capCamFromWorld(p); sceneDirty = true; return; } capGrab.a.capPos = p.toArray().map(r4); capGrab.a.capK = +(capGrab.k || 1).toFixed(4); sceneDirty = true; }
+function moveCapGrab(tip){ if (!capGrab) return; const p = tip.clone().add(capGrab.off); if (capModeOf(capGrab.a) === 'camera'){ capGrab.a.capCam = capCamFromWorld(p); sceneDirty = true; return; } capGrab.a.capPos = p.toArray().map(r4); capGrab.a.capK = +(capGrab.k || 1).toFixed(4); sceneDirty = true; }
 function endCapGrab(){ if (!capGrab) return; capGrab = null; toast('Caption placed here: it shows up here whenever this line plays'); requestUI(); }
 // captions placed in the camera's view: across, up/down (−1…1 of the frame) and how far in front of the lens. They ride with whichever
 // camera films the shot, so they stay put in the frame, but they're still in 3D (things can pass in front of the lens side of them).
 let capCamRef = null;   // the camera the film is being made with right now (export sets it); otherwise the preview camera
 const capMode = () => (capCfg().place === 'camera' ? 'camera' : 'speaker');
+const capModeOf = a => (a && a.capPlace) || capCfg().place || 'speaker';   // above (speaker), below, left, right or camera; a line can have its own
 const capCamOf = a => a.capCam || capCfg().cam || [0, -0.72, 1.2];
 function capCamPlace(sp, a){
   const C = capCamRef || shotCam; C.updateMatrixWorld(true); const q = capCamOf(a), d = q[2], th = Math.tan(THREE.MathUtils.degToRad(C.fov || 50)/2), asp = C.aspect || 16/9;
@@ -8496,15 +8569,15 @@ function capCamFromWorld(p){ const C = capCamRef || shotCam; C.updateMatrixWorld
 function drawCapPlace(X, W){
   txt('Captions', X, 100, 26);
   toggle(X+W-120, 78, 120, 36, 'Show', shots.subs !== false, ()=>{ shots.subs = shots.subs === false; sceneDirty = true; requestUI(); }, '#ff2d95');
-  const C = capCfg(), cm = capMode() === 'camera', hw = (W-8)/2, lines = capLines(), sel = lines.find(a => a.id === state.capSel) || null;
-  button(X, 120, hw, 42, '💬 Over the speaker', !cm, ()=>{ C.place = 'speaker'; sceneDirty = true; requestUI(); }, '#ff2d95');
-  button(X+hw+8, 120, hw, 42, "🎥 In the camera's view", cm, ()=>{ C.place = 'camera'; sceneDirty = true; requestUI(); }, '#5e2bff');
-  let y = 172;
+  const C = capCfg(), hw = (W-8)/2, lines = capLines(), sel = lines.find(a => a.id === state.capSel) || null, one = !!(sel && state.capOne);
+  button(X, 120, hw, 34, 'All lines', !one, ()=>{ state.capOne = false; requestUI(); }, '#1e6bff');   // set it for every line, or just the one picked below
+  button(X+hw+8, 120, hw, 34, sel ? 'Just: '+(sel.sub ? sel.sub.slice(0, 12)+(sel.sub.length > 12 ? '…' : '') : 'this line') : 'Pick a line below', one, ()=>{ if (sel) state.capOne = true; requestUI(); }, '#1e6bff');
+  const md = one ? capModeOf(sel) : (C.place || 'speaker'), pw5 = (W - 4*6)/5;
+  [['speaker','⬆ Above'],['below','⬇ Below'],['left','⬅ Left'],['right','➡ Right'],['camera','🎥 Camera']].forEach(([id, l], i) => button(X + i*(pw5 + 6), 162, pw5, 40, l, md === id, ()=>{
+    if (one){ sel.capPlace = id === (C.place || 'speaker') ? undefined : id; delete sel.capPos; } else C.place = id; capRedraw(); sceneDirty = true; requestUI(); }, id === 'camera' ? '#5e2bff' : '#ff2d95'));
+  const cm = md === 'camera'; let y = 212;
+  if (one && sel.capPos){ button(X, y, W, 34, '📌 This line is pinned in the scene · tap to unpin', true, ()=>{ delete sel.capPos; delete sel.capK; sceneDirty = true; requestUI(); }, '#ff9500'); y += 42; }
   if (cm){
-    const one = !!(sel && state.capOne);
-    button(X, y, hw, 34, 'All lines', !one, ()=>{ state.capOne = false; requestUI(); }, '#1e6bff');
-    button(X+hw+8, y, hw, 34, sel ? 'Just: '+(sel.sub ? sel.sub.slice(0, 12)+(sel.sub.length > 12 ? '…' : '') : 'this line') : 'Pick a line below', one, ()=>{ if (sel) state.capOne = true; requestUI(); }, '#1e6bff');
-    y += 42;
     const q = one ? capCamOf(sel) : (C.cam || [0, -0.72, 1.2]), set = v => { if (one) sel.capCam = v; else C.cam = v; sceneDirty = true; requestUI(); };
     const pw = W, ph = Math.round(W*9/16*0.8), px = X, py = y;   // the camera's frame: drag where the words sit
     rr(px, py, pw, ph, 10, '#0d1029', '#5e2bff'); g.strokeStyle = 'rgba(255,255,255,0.12)'; g.lineWidth = 1;
@@ -8515,7 +8588,7 @@ function drawCapPlace(X, W){
     hit(px, py, pw, ph, drag, drag);
     y += ph + 10;
     slider(X, y, W, 'Distance from the lens', q[2], 0.3, 6, v => set([q[0], q[1], +v.toFixed(2)]), '#00c7be', q[2].toFixed(1)+' m'); y += 54;
-  } else { para(['Each line floats over whoever says it.', 'In the headset: grab one with the right grip', 'to leave it somewhere in the scene.'], X, y + 4, 14); y += 72; }
+  } else { para([{speaker:'Over the head of whoever says it.', below:'Under whoever says it.', left:'On their left, as the camera sees it.', right:'On their right, as the camera sees it.'}[md] || '', 'Right grip in the headset: grab a caption and', 'leave it anywhere in the scene (pins that line).'], X, y + 14, 14); y += 80; }
   slider(X, y, W, 'Size', shots.subSize ?? 1, 0.4, 3, v=>{ shots.subSize = +v.toFixed(2); sceneDirty = true; }, '#ffd400', (shots.subSize ?? 1).toFixed(1)+'×'); y += 56;
   if (!lines.length){ para(['No voice lines in this scene yet.'], X, y + 6, 14); return; }
   scrollList('capPl', X, y, W, UIH-16, 40, lines.length, (i, ry, RW) => { const a = lines[i], c = charById(a.cid), on = sel === a;
@@ -8601,7 +8674,7 @@ function drawRename(X,W){
   button(X+W-bw, y, bw, kh, '⌫', false, ()=>{ R0.text = R0.text.slice(0,-1); requestUI(); }, '#ff9500');
   const hw = (W-8)/2;
   button(X, y+kh+14, hw, 50, 'Cancel', false, ()=>{ state.page = R0.back; state.rename = null; requestUI(); }, '#ff3b30');
-  button(X+hw+8, y+kh+14, hw, 50, 'Done', true, ()=>{ if (R0.kind==='sub') setSub(R0.a, R0.text.trim()); else if (R0.text.trim()) applyName(R0.kind, R0.id, R0.text.trim()); state.page = R0.back; state.rename = null; requestUI(); }, '#34c759');
+  button(X+hw+8, y+kh+14, hw, 50, 'Done', true, ()=>{ if (R0.kind==='sub') setSub(R0.a, R0.text.trim(), R0.piece); else if (R0.text.trim()) applyName(R0.kind, R0.id, R0.text.trim()); state.page = R0.back; state.rename = null; requestUI(); }, '#34c759');
 }
 function pickToolTab(id){   // a tab in the CHARACTERS side panel, same as tapping it in the BUILD rail
   state.toolTab = id;
@@ -14484,24 +14557,51 @@ function drawEditor(X, Y, W, big){
     if (secHdr('edFoldC', 'Captions', (yy, h) => { let bx = X + W - 4; const bt = (w, lb, act, fn, col) => { bx -= w + 4; button(bx, yy+2, w, h-4, lb, act, fn, col); };
         bt(PHONE ? 110 : 96, CAP.busy ? '⏳ '+CAP.queue.length : '✨ Hear'+(need ? ' '+need : ''), !!CAP.busy, () => { if (CAP.busy){ CAP.queue.length = 0; return; } const L2 = []; for (const l of capLanes) if (capOnFor(+l.key.slice(1))) for (const b of l.blocks) if (b[2] && !b[2].sub && !L2.includes(b[2])) L2.push(b[2]); if (!L2.length){ toast('Every voice piece has words (pick one and 🎤 to hear it again)'); return; } capHear(L2); }, '#34c759');
         if (selA){ bt(44, selA.capOff ? '—' : '👁', !selA.capOff, () => { selA.capOff = !selA.capOff || undefined; sceneDirty = true; requestUI(); }, '#ff2d95');
-          bt(44, '🎤', CAP.queue.includes(selA), () => capHear([selA]), '#34c759'); bt(PHONE ? 80 : 70, '✎ Type', false, () => editSub(selA), '#1e6bff');
-          const tsel = selA.sub || '— no words —', mw = bx - (X + 150); if (mw > 60){ g.font = '700 13px system-ui,sans-serif'; g.fillStyle = '#ffd400'; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(tsel, bx - 8, yy + h/2, mw); } }
+          bt(44, '🎤', CAP.queue.includes(selA), () => capHear([selA]), '#34c759'); bt(PHONE ? 80 : 70, '✎ Type', false, () => editSub(selA, state.capPiece), '#1e6bff');
+          if (selA.sub && selA.cuts && selA.cuts.length > 1) bt(PHONE ? 70 : 60, '↺ Time', false, () => { const b = snapShow(); const n2 = replaceClip(selA, {cutsFor:null}); pushUndo({type:'show', snap:b}); capEnsure(n2); toast('Timing the captions to the voice again'); requestUI(); }, '#ff9500');
+          const tsel = (state.capPiece != null && selA.cuts && selA.cuts[state.capPiece] ? selA.cuts[state.capPiece][2] : selA.sub) || '— no words —', mw = bx - (X + 150); if (mw > 60){ g.font = '700 13px system-ui,sans-serif'; g.fillStyle = '#ffd400'; g.textAlign = 'right'; g.textBaseline = 'middle'; g.fillText(tsel, bx - 8, yy + h/2, mw); } }
         if (CAP.err){ txt(CAP.err.slice(0, 40), X + 150, yy + h/2, 11, '#ff6b6b', 'left', 700); } else if (CAP.busy && !CAP.ready && CAP.total) txt('downloading '+Math.round(100*CAP.loaded/CAP.total)+'%', X + 120, yy + h/2, 11, '#ffd400', 'left', 700); })){
       for (const ln of capLanes){ const cid = +ln.key.slice(1), c = charById(cid), on = capOnFor(cid);
         rr(X, y, lab-6, capRowH-4, 8, on ? ln.col : '#2a3060'); txt((on ? '💬 ' : '')+(c ? c.name : '?'), X+8, y+(capRowH-4)/2, PHONE ? 13 : 12, on ? '#111' : '#8f97c7', 'left', 800);
         hit(X, y, lab-6, capRowH-4, () => { const L2 = shots.capOffC || (shots.capOffC = []), k = L2.indexOf(cid); if (k < 0) L2.push(cid); else L2.splice(k, 1); sceneDirty = true; toast((c ? c.name : 'They')+(k < 0 ? ': no captions' : ': captions on')); requestUI(); });
         rr(TX, y, TW, capRowH-4, 6, '#0d1029'); g.save(); g.beginPath(); g.rect(TX, y, TW, capRowH); g.clip();
-        for (const [t0, t1, a] of ln.blocks){ if (!a) continue; const a0 = tx(t0), a1 = tx(t1); if (a1 < TX || a0 > TX+TW) continue; const sel = selA === a, dim = !on || a.capOff;
-          g.globalAlpha = dim ? 0.3 : a.sub ? 0.95 : 0.45; rr(a0+1, y+2, Math.max(3, a1-a0-2), capRowH-8, 6, ln.col, sel ? '#ffffff' : null); g.globalAlpha = 1;
-          const t = CAP.queue.includes(a) ? '🎤…' : a.sub || (a1 - a0 > 60 ? '+ words' : ''); if (a1 - a0 > 18 && t){ g.font = (a.sub ? '800 ' : '600 ')+(PHONE ? 14 : 13)+'px system-ui,sans-serif'; g.fillStyle = '#111'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(t, Math.max(a0+6, TX+4), y+(capRowH-4)/2, Math.max(10, Math.min(a1, TX+TW) - Math.max(a0+6, TX+4) - 4)); } }
+        const pieces = [];   // each line as its bits, each bit where it's said: drag one to move it, drag an end to stretch it
+        for (const blk of ln.blocks){ const [t0, t1, a, , cs0, csp] = blk; if (!a) continue; if (a.sub) capEnsure(a);
+          if (a.sub && a.cuts && a.cuts.length) a.cuts.forEach((c, i) => { const f0 = t0 + (c[0] - cs0)/csp, f1 = t0 + (c[1] - cs0)/csp; if (f1 > t0 && f0 < t1) pieces.push({a, i, f0:Math.max(t0, f0), f1:Math.min(t1, f1), text:c[2], csp, blk}); });
+          else pieces.push({a, i:null, f0:t0, f1:t1, text:null, csp, blk}); }
+        for (const P of pieces){ const {a} = P, a0 = tx(P.f0), a1 = tx(P.f1); if (a1 < TX || a0 > TX+TW) continue; const sel = selA === a && (P.i == null || state.capPiece === P.i), dim = !on || a.capOff;
+          if (P.i == null){ g.globalAlpha = dim ? 0.3 : a.sub ? 0.95 : 0.45; rr(a0+1, y+2, Math.max(3, a1-a0-2), capRowH-8, 6, ln.col, sel ? '#ffffff' : null); g.globalAlpha = 1;
+            const t = CAP.queue.includes(a) ? '🎤…' : a.sub || (a1 - a0 > 60 ? '+ words' : ''); if (a1 - a0 > 18 && t){ g.font = (a.sub ? '800 ' : '600 ')+(PHONE ? 14 : 13)+'px system-ui,sans-serif'; g.fillStyle = '#111'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(t, Math.max(a0+6, TX+4), y+(capRowH-4)/2, Math.max(10, a1 - Math.max(a0+6, TX+4) - 4)); }
+            continue; }
+          g.globalAlpha = dim ? 0.3 : 0.95; rr(a0+1, y+2, Math.max(4, a1-a0-2), capRowH-8, 7, ln.col, sel ? '#ffffff' : '#111'); g.globalAlpha = 1;
+          if (a1 - a0 > 16){ g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(a0+2, y+6, 3, capRowH-16); g.fillRect(a1-5, y+6, 3, capRowH-16); }   // grab handles
+          if (a1 - a0 > 22){ g.font = '800 '+(PHONE ? 13 : 12)+'px system-ui,sans-serif'; g.fillStyle = '#111'; g.textAlign = 'left'; g.textBaseline = 'middle'; g.fillText(fitStr(P.text, Math.max(10, a1 - Math.max(a0+8, TX+4) - 8)), Math.max(a0+8, TX+4), y+(capRowH-4)/2); } }
         g.restore();
-        for (const [t0, t1, a] of ln.blocks){ if (!a) continue; const a0 = Math.max(TX, tx(t0)), a1 = Math.min(TX+TW, tx(t1)); if (a1 <= a0) continue;
-          hit(a0, y, a1-a0, capRowH-4, () => { if (state.capSel === a.id){ editSub(a); return; } state.capSel = a.id; shots.playhead = t0 + 0.02; if (play) stopPlay(); requestUI(); }); }
+        for (const P of pieces){ const {a} = P, a0 = Math.max(TX, tx(P.f0)), a1 = Math.min(TX+TW, tx(P.f1)); if (a1 <= a0) continue;
+          if (P.i == null){ hit(a0, y, a1-a0, capRowH-4, () => { if (state.capSel === a.id){ editSub(a); return; } state.capSel = a.id; state.capPiece = null; shots.playhead = P.f0 + 0.02; if (play) stopPlay(); requestUI(); }); continue; }
+          const eg = Math.min(14, (a1 - a0)/3);
+          const down = mode => px => { capDrag = {a, i:P.i, mode, x0:px, c0:[...a.cuts[P.i]], csp:P.csp, moved:false, sel:state.capSel === a.id && state.capPiece === P.i, f0:P.f0}; };
+          const move = px => { const d = capDrag; if (!d) return; if (!d.moved && Math.abs(px - d.x0) < 5) return;
+            if (!d.moved){ d.moved = true; d.b = snapShow(); d.a = replaceClip(d.a, {cuts:d.a.cuts.map(c => [...c])}); }
+            const C = d.a.cuts, dt = (tOf(px) - tOf(d.x0))*d.csp, [lo] = capSpan(d.a), hi = d.a.dur || 1e9, pv = C[d.i-1], nx = C[d.i+1], c = C[d.i];
+            const minL = pv ? pv[1] : lo, maxR = nx ? nx[0] : hi;
+            if (d.mode === 'move'){ const len = d.c0[1] - d.c0[0], s = clamp(d.c0[0] + dt, minL, Math.max(minL, maxR - len)); c[0] = +s.toFixed(3); c[1] = +(s + len).toFixed(3); }
+            else if (d.mode === 'start') c[0] = +clamp(d.c0[0] + dt, minL, c[1] - 0.15).toFixed(3);
+            else c[1] = +clamp(d.c0[1] + dt, c[0] + 0.15, maxR).toFixed(3);
+            state.capSel = d.a.id; state.capPiece = d.i; requestUI(); };
+          const up = () => { const d = capDrag; capDrag = null; if (!d) return;
+            if (d.moved){ pushUndo({type:'show', snap:d.b}); sceneDirty = true; capRedraw(); toast('"'+d.a.cuts[d.i][2].slice(0, 24)+'" now '+fmtTime(d.a.cuts[d.i][0] + (d.a.at || 0))+'–'+fmtTime(d.a.cuts[d.i][1] + (d.a.at || 0))); }
+            else if (d.sel) editSub(d.a, d.i);   // tap a picked bit again: change its words
+            else { state.capSel = d.a.id; state.capPiece = d.i; shots.playhead = d.f0 + 0.02; if (play) stopPlay(); }
+            requestUI(); };
+          hit(a0 + eg, y, Math.max(2, a1 - a0 - 2*eg), capRowH-4, down('move'), move, up);
+          hit(a0 - 4, y, eg + 4, capRowH-4, down('start'), move, up); hit(a1 - eg, y, eg + 4, capRowH-4, down('end'), move, up); }
         y += capRowH; } } }
   // playhead
   { const px = tx(shots.playhead); if (px >= TX && px <= TX+TW){ g.fillStyle = '#ffd400'; g.fillRect(px-2, Y-2, 4, y-Y+2); } }
   return y;
 }
+let capDrag = null;   // EDIT › Captions: a caption bit being slid or stretched
 // EDIT: drag a sound sideways. A voice line (or a piece of one) slides in time; the music slides where its song starts
 let aDrag = null;
 function dragSound(px, tOf){

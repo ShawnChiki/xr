@@ -71,7 +71,7 @@ self.addEventListener('fetch', e => {
     return;
   }
   // the launcher scripts next door: online first, saved copy when offline
-  if (url.origin === location.origin && /\/(updated|turn-config)\.js$/.test(url.pathname)){
+  if (url.origin === location.origin && /\/(updated|turn-config|capworker)\.js$/.test(url.pathname)){
     e.respondWith(fetch(req).then(r => { if (r.ok) caches.open(CACHE).then(c => c.put(req, r.clone())); return r; }).catch(() => caches.match(req, {ignoreSearch:true, ignoreVary:true}).then(r => r || Response.error())));
     return;
   }
