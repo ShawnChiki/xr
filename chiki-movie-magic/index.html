@@ -196,7 +196,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '650';
+const VERSION = '651';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -4791,7 +4791,8 @@ function applyShowPose(t){
   if (!st) applyMounts(ctl);
   if (!st) for (const c of show.chars){ followHead(c, ctl); followBody(c, ctl); }
 }
-function faceTracks(c, ctl, t){ for (const k of ['e','m']){ const key = k+c.id, o = k==='e' ? c.look : c.mouthO; if (!ctl.has(key)){ o.userData.auto = !show.tracks[key]; poseFromTrack(o, key, t, ZERO_POSE); } else o.userData.auto = false; } }
+function faceTracks(c, ctl, t){ for (const k of ['e','m']){ const key = k+c.id, o = k==='e' ? c.look : c.mouthO; if (!ctl.has(key)){ o.userData.auto = !show.tracks[key]; poseFromTrack(o, key, t, ZERO_POSE);
+    if (k === 'm'){ const vm = voiceMouthAt(c, t); if (vm != null){ o.position.x = vm; o.userData.auto = false; } } } else o.userData.auto = false; } }   // a puppet with voice clips talks exactly when they do
 // legs always hang from wherever the body is (their swing is added just before drawing, never recorded)
 function followBody(c, ctl){
   const legs = partsOf(c).filter(L=>L.part==='leg' && !ctl.has(String(L.id))); if (!legs.length) return;
@@ -5023,10 +5024,25 @@ async function renderFilmAudio(total, only){
 let micStream = null;
 let micAn = null, micBuf = null, micLvl = 0;
 const _mP = V(), _mQ = new THREE.Quaternion();
+function voiceMouthAt(c, t){   // how open the mouth is at show time t, from the voice clips themselves (max of overlapping ones); null = no clips to go by
+  if (c.type === 'sock') return null; let any = false, got = false, v = 0;
+  for (const a of show.audio){ if (a.cid !== c.id) continue; any = true; if ((a.vol ?? 1) === 0) continue;
+    const at = a.at || 0, k0 = a.k0 ?? at, k1 = a.k1 ?? at + (a.dur || 0); if (t < k0 || t > k1) continue;
+    if ((a.mute || []).some(m => t >= m[0] && t <= m[1])) continue;   // words you cut out stay shut
+    const rel = t - at; let e = null;
+    if (a.mouth && a.mouth.length){ const M = a.mouth; let lo = 0, hi = M.length/2 - 1; while (lo < hi){ const mid = (lo + hi + 1) >> 1; if (M[mid*2] <= rel) lo = mid; else hi = mid - 1; } const n2 = lo*2 + 2; e = n2 < M.length && M[n2] > M[lo*2] ? M[lo*2+1] + (M[n2+1] - M[lo*2+1])*clamp((rel - M[lo*2])/(M[n2] - M[lo*2]), 0, 1) : M[lo*2 + 1]; }
+    else { const buf = audioBufs.get(a.id); if (buf){ const P = a._pk && a._pk.pk ? a._pk : (a._pk = peaksOf(buf)), i = clamp(Math.floor(rel*WAVE_RATE), 0, P.pk.length - 1); e = clamp((P.pk[i]/(P.max || 1)*1.3 - 0.12)/0.88, 0, 1); }
+      else if (a.b64 && !a._decoding) decodeClip(a).catch(()=>{}); }
+    if (e == null) continue; got = true; v = Math.max(v, e); }   // a clip still loading just doesn't count yet
+  return any && (got || !show.audio.some(a => a.cid === c.id && !a.mouth && a.b64 && !audioBufs.get(a.id))) ? v : null;
+}
 function liveMouth(c, dt){   // your voice opens the mouth (Mouth sensitivity scales it, room hiss stays shut); whatever it already said still shows, so moving it again never wipes its talking
   const v = clamp((micLevel()*(state.mouthGain ?? 1) - 0.06)/0.94, 0, 1); micLvl += (v - micLvl)*Math.min(1, dt*18);
   if (show.rec && show.rec.phase === 'rec') show.rec._livePk = Math.max(show.rec._livePk || 0, micLvl);
-  let said = 0; const tr = show.tracks['m'+c.id]; if (tr && tr.samples && tr.samples.length && (show.playing || show.rec)){ trackAt(tr, currentShowTime(), _mP, _mQ); said = _mP.x || 0; }
+  const r = show.rec, inside = !!(r && show.embodied && show.embodied.c === c);   // inside the puppet you're redoing its voice: the old words don't move the mouth
+  if (r && r.phase === 'rec' && (!r._envT || r.t - r._envT >= 1/40)){ r._envT = r.t; (r.env ||= []).push(+(r.t - (r.t0 || 0)).toFixed(3), +micLvl.toFixed(3)); }   // the new clip's own mouth
+  let said = 0; if (!inside && (show.playing || show.rec)){ const tN = currentShowTime(), vm = voiceMouthAt(c, tN);
+    if (vm != null) said = vm; else { const tr = show.tracks['m'+c.id]; if (tr && tr.samples && tr.samples.length){ trackAt(tr, tN, _mP, _mQ); said = _mP.x || 0; } } }
   c.mouthO.position.x = Math.max(micLvl, said);
 }
 function micLevel(){
@@ -5673,7 +5689,7 @@ function cutShowRec(cancel){
     show.tracks[key] = {samples: had ? punchSplice(old.samples, blendJoins(old.samples, samples, s0, s1, state.joinBlend ?? 0.25), s0, s1) : samples}; n++; } }
   let clip = null;
   if (r.mr){
-    clip = {id: show.audioSeq++, b64:null, mime:r.mr.mimeType, dur:r.t - (r.t0||0), at:r.t0||0}; voiceFromChar(clip, r.who);
+    clip = {id: show.audioSeq++, b64:null, mime:r.mr.mimeType, dur:r.t - (r.t0||0), at:r.t0||0}; voiceFromChar(clip, r.who); if (r.env && r.env.length) clip.mouth = r.env;
     if (r.inside != null && r.inside === clip.cid && !quiet.has(r.inside)) overwriteVoice(clip, tk.id);   // only re-recording from inside the puppet replaces its voice (and only if it said something)
     tk.clips.push(clip.id); if (clip.cid != null && !tk.who.includes(clip.cid)) tk.who.push(clip.cid);
     show.audio.push(clip);
@@ -7437,8 +7453,8 @@ function serialize(){
     chains,
     views,
     shots: {takes: shots.takes.map(copyTake), seq:shots.seq, sel:shots.sel, aspect:shots.aspect, res:shots.res, fps:shots.fps, small:!!shots.small, q:shots.q, fmt:shots.fmt, punch:!!shots.punch, blackRoom:shots.blackRoom, takeSeq:shots.takeSeq, spatial:shots.spatial ?? 1, lookHear:shots.lookHear ?? 1, subs:shots.subs !== false, subSize:shots.subSize ?? 1, cap:shots.cap||null, capOffC:shots.capOffC||[], cuts:(ensureCuts(), shots.cuts.map(c=>({id:c.id, name:c.name, sceneId:c.sceneId ?? null, seq:c.seq.slice(), mix:c.mix||{}, fin:c.fin||0, fout:c.fout ?? null}))), sceneCut:shots.sceneCut||{}, xfade:shots.xfade ?? 0.3, cut:shots.cut, clipSeq:shots.clipSeq||1},
-    scenes: (stashScene(), scenes.map(sc=>({id:sc.id, name:sc.name, places:sc.places||{}, music:sc.music||null, audio:(sc.audio||[]).filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep})), tracks:Object.fromEntries(Object.entries(sc.tracks||{}).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), takes:(sc.takes||[]).map(t=>({...t, before:Object.fromEntries(Object.entries(t.before||{}).map(([k,v])=>[k, v ? r5(v) : null]))}))}))), curScene, sceneSeq,
-    show: {music:show.music, tracks:Object.fromEntries(Object.entries(show.tracks).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), audio:show.audio.filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep})),
+    scenes: (stashScene(), scenes.map(sc=>({id:sc.id, name:sc.name, places:sc.places||{}, music:sc.music||null, audio:(sc.audio||[]).filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep, capPlace:a.capPlace||undefined, capCam:a.capCam||undefined, cuts:a.cuts||undefined, cutsFor:a.cutsFor||undefined, mouth:a.mouth||undefined})), tracks:Object.fromEntries(Object.entries(sc.tracks||{}).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), takes:(sc.takes||[]).map(t=>({...t, before:Object.fromEntries(Object.entries(t.before||{}).map(([k,v])=>[k, v ? r5(v) : null]))}))}))), curScene, sceneSeq,
+    show: {music:show.music, tracks:Object.fromEntries(Object.entries(show.tracks).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), audio:show.audio.filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep, capPlace:a.capPlace||undefined, capCam:a.capCam||undefined, cuts:a.cuts||undefined, cutsFor:a.cutsFor||undefined, mouth:a.mouth||undefined})),
            chars:show.chars.map(c=>({id:c.id, name:c.name, type:c.type, place:c.place, placed:c.placed, guide:c.guide||null, locked:!!c.locked, voiceFx:c.voiceFx||'none', voicePitch:c.voicePitch||0, voiceFxp:c.voiceFxp||null, arms:c.arms||null, shoulders:c.shoulders||null, lookOn:!!c.lookOn, lookRest:c.lookRest||null, sock:c.sock||null, outline:c.outline||null, light:c.light||null, bendArms:c.bendArms, bend:c.bend||null, pulls:c.pulls||null, pullSeq:c.pullSeq||0, mount:c.mount||null})), charSeq:show.charSeq, audioSeq:show.audioSeq},
     layers: layers.map(L => ({
       id:L.id, name:L.name, vs:L.vs, visible:L.visible, locked:L.locked, anim:!!L.anim, rest:L.rest, char:L.char, part:L.part, mat:L.matProps, pivot:L.pivot||null, fwd:L.fwd||null, light:!!L.light, rough:!!L.rough, film:!!L.filmOnly,
@@ -8548,18 +8564,22 @@ function drawCapTimeline(X, W, y){
   if (!cids.length){ para(['No voice lines in this scene yet.', 'Record voices in ACTION › Voices (or while', 'you perform), then cut them up here.'], X, y + 16, 14); return y + 80; }
   const off = state.ctlScroll = clamp(state.ctlScroll || 0, 0, Math.max(0, cids.length - maxL)), shown = cids.slice(off, off + maxL), y0 = y;
   for (const cid of shown){ const c = charById(cid), col = PALETTE[(cid*3) % PALETTE.length];
-    rr(X, y, lab - 6, lh - 6, 8, col); g.font = '800 12px system-ui,sans-serif'; g.fillStyle = lightCol(col) ? '#111' : '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(fitStr(c.name, lab - 12), X + (lab - 6)/2, y + (lh - 6)/2);
-    rr(TX, y, TW, lh - 6, 8, '#151935');
-    g.save(); g.beginPath(); g.rect(TX, y, TW, lh); g.clip();
-    for (const a of lines.filter(q => q.cid === cid)){ const at = a.at || 0, k0 = a.k0 ?? at, k1 = a.k1 ?? at + (a.dur || 0), x0 = tx(k0), x1 = tx(k1); if (x1 < TX || x0 > TX + TW) continue;
-      const sel = state.capSel === a.id, off2 = (a.vol ?? 1) === 0;
-      g.globalAlpha = off2 ? 0.35 : 1; rr(x0 + 1, y + 2, Math.max(4, x1 - x0 - 2), lh - 10, 7, off2 ? '#2a2a3a' : col, sel ? '#ffffff' : '#111'); g.globalAlpha = 1;
-      if (x1 - x0 > 14){ g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x0 + 3, y + 8, 3, lh - 22); g.fillRect(x1 - 6, y + 8, 3, lh - 22); }   // grab the ends to trim
+    const mine = lines.filter(q => q.cid === cid).sort((p, q) => (p.k0 ?? p.at ?? 0) - (q.k0 ?? q.at ?? 0)), ends = [], row = new Map();   // overlapping takes stack in rows so you can trim either one
+    for (const q of mine){ const q0 = q.k0 ?? q.at ?? 0, q1 = q.k1 ?? (q.at || 0) + (q.dur || 0); let r = ends.findIndex(e => e <= q0 + 0.01); if (r < 0){ r = ends.length; ends.push(0); } ends[r] = q1; row.set(q, Math.min(r, 2)); }
+    const nRow = Math.min(3, Math.max(1, ends.length)), rowH = nRow > 1 ? 28 : lh - 10, LH = nRow > 1 ? nRow*rowH + 10 : lh;
+    rr(X, y, lab - 6, LH - 6, 8, col); g.font = '800 12px system-ui,sans-serif'; g.fillStyle = lightCol(col) ? '#111' : '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(fitStr(c.name, lab - 12), X + (lab - 6)/2, y + (LH - 6)/2);
+    rr(TX, y, TW, LH - 6, 8, '#151935');
+    g.save(); g.beginPath(); g.rect(TX, y, TW, LH); g.clip();
+    for (const a of mine){ const at = a.at || 0, k0 = a.k0 ?? at, k1 = a.k1 ?? at + (a.dur || 0), x0 = tx(k0), x1 = tx(k1); if (x1 < TX || x0 > TX + TW) continue;
+      const sel = state.capSel === a.id, off2 = (a.vol ?? 1) === 0, ry = y + 2 + row.get(a)*rowH, rh = rowH - (nRow > 1 ? 2 : 0);
+      g.globalAlpha = off2 ? 0.35 : 1; rr(x0 + 1, ry, Math.max(4, x1 - x0 - 2), rh, 7, off2 ? '#2a2a3a' : col, sel ? '#ffffff' : '#111'); g.globalAlpha = 1;
+      if (x1 - x0 > 14){ g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x0 + 3, ry + 5, 3, rh - 10); g.fillRect(x1 - 6, ry + 5, 3, rh - 10); }   // grab the ends to trim
+      if ((a.mute || []).length){ g.fillStyle = 'rgba(0,0,0,0.55)'; for (const m of a.mute){ const m0 = tx(m[0]), m1 = tx(m[1]); if (m1 > x0 && m0 < x1) g.fillRect(Math.max(m0, x0), ry + rh - 6, Math.max(2, Math.min(m1, x1) - Math.max(m0, x0)), 5); } }   // the bits that are silenced (a later take, or words you cut)
       if (x1 - x0 > 24){ g.font = (a.sub ? '800 ' : '600 ')+'12px system-ui,sans-serif'; g.fillStyle = lightCol(col) && !off2 ? '#111' : '#fff'; g.textAlign = 'left'; g.textBaseline = 'middle';
-        g.fillText(fitStr(a.sub || '+ words', x1 - Math.max(x0, TX) - 14), Math.max(x0, TX) + 8, y + (lh - 6)/2); } }
+        g.fillText(fitStr(a.sub || '+ words', x1 - Math.max(x0, TX) - 14), Math.max(x0, TX) + 8, ry + rh/2); } }
     g.restore();
-    for (const a of lines.filter(q => q.cid === cid)){ const at = a.at || 0, k0 = a.k0 ?? at, k1 = a.k1 ?? at + (a.dur || 0), x0 = Math.max(TX, tx(k0)), x1 = Math.min(TX + TW, tx(k1)); if (x1 <= x0) continue;
-      const eg = Math.min(16, (x1 - x0)/3);
+    for (const a of mine){ const at = a.at || 0, k0 = a.k0 ?? at, k1 = a.k1 ?? at + (a.dur || 0), x0 = Math.max(TX, tx(k0)), x1 = Math.min(TX + TW, tx(k1)); if (x1 <= x0) continue;
+      const ry = y + 2 + row.get(a)*rowH, rh = rowH - (nRow > 1 ? 2 : 0), eg = Math.min(16, (x1 - x0)/3);
       const down = mode => px => { ctlDrag = {a, mode, x0:px, at, k0, k1, moved:false}; };
       const move = px => { const d = ctlDrag; if (!d) return; if (!d.moved && Math.abs(px - d.x0) < 5) return;
         if (!d.moved){ d.moved = true; d.b = snapShow(); d.a = replaceClip(d.a, {}); stopShow(); }
@@ -8572,9 +8592,9 @@ function drawCapTimeline(X, W, y){
         if (d.moved){ pushUndo({type:'show', snap:d.b}); sceneDirty = true; capRedraw(); toast(d.mode === 'move' ? 'Moved: it now starts at '+fmtTime(d.a.k0 ?? d.a.at) : 'Trimmed: '+fmtTime((d.a.k1 ?? 0) - (d.a.k0 ?? 0))+' long'); }
         else { if (state.capSel === d.a.id && Math.abs(tOf(px) - show.t) < span*0.02) editSub(d.a); else { state.capSel = d.a.id; stopShow(); ctlSeek(tOf(px)); } }   // tap: pick it and put the playhead right there; tap the same spot again: type its words
         requestUI(); };
-      hit(x0 + eg, y, Math.max(2, x1 - x0 - 2*eg), lh - 6, down('move'), move, up);
-      hit(x0 - 4, y, eg + 4, lh - 6, down('start'), move, up); hit(x1 - eg, y, eg + 4, lh - 6, down('end'), move, up); }
-    y += lh; }
+      hit(x0 + eg, ry, Math.max(2, x1 - x0 - 2*eg), rh, down('move'), move, up);
+      hit(x0 - 4, ry, eg + 4, rh, down('start'), move, up); hit(x1 - eg, ry, eg + 4, rh, down('end'), move, up); }
+    y += LH; }
   { const px = tx(t); if (px >= TX && px <= TX + TW){ g.fillStyle = '#ffd400'; g.fillRect(px - 1, y0 - 30, 3, y - y0 + 30); } }   // the playhead
   if (cids.length > maxL){ button(X, y, 60, 30, '▲', false, () => { state.ctlScroll = Math.max(0, off - 1); requestUI(); }, off > 0 ? '#ffd400' : '#2a3060');
     button(X + 66, y, 60, 30, '▼', false, () => { state.ctlScroll = off + 1; requestUI(); }, off < cids.length - maxL ? '#ffd400' : '#2a3060');
@@ -8588,7 +8608,8 @@ function drawCapTimeline(X, W, y){
   button(X, y, bw, 40, '✂ Split here', false, () => { const b = snapShow(), r2 = splitVoiceAt(a, curScene, [show.t]); if (!r2){ toast('Put the playhead inside this clip first'); return; } pushUndo({type:'show', snap:b}); sceneDirty = true; audioStop(); capRedraw(); state.capSel = r2[1].id; toast('Split: the words went with their half'); requestUI(); }, '#ff9500');
   button(X+bw+6, y, bw, 40, '✂ At pauses', false, () => splitAtPauses(a, curScene), '#ff9500');
   button(X+2*bw+12, y, bw, 40, '✎ Words', false, () => editSub(a), '#ff2d95'); y += 46;
-  const off3 = (a.vol ?? 1) === 0;
+  const off3 = (a.vol ?? 1) === 0, hushed = (a.mute || []).filter(m => m[2] == null);   // parts silenced because a later take talked over them
+  if (hushed.length){ button(X, y, W, 34, '↺ Bring back the '+hushed.length+' part'+(hushed.length > 1 ? 's' : '')+' a later take talked over', false, () => { const b = snapShow(); const n2 = replaceClip(a, {mute:(a.mute || []).filter(m => m[2] != null)}); pushUndo({type:'show', snap:b}); sceneDirty = true; state.capSel = n2.id; toast('Both takes play there now: trim one to keep the words you want'); requestUI(); }, '#00c7be'); y += 40; }
   button(X, y, bw, 40, off3 ? '🔇 Muted' : '🔈 Mute', off3, () => { const b = snapShow(); if (off3) a.vol = a._vol || 1; else { a._vol = a.vol ?? 1; a.vol = 0; } pushUndo({type:'show', snap:b}); sceneDirty = true; requestUI(); }, '#ff3b30');
   button(X+bw+6, y, bw, 40, '▶ Hear it', false, () => { stopShow(); ctlSeek(a.k0 ?? a.at ?? 0); playShow(); }, '#34c759');
   button(X+2*bw+12, y, bw, 40, a.capPos ? '📌 Unpin' : '✋ Grip to move', !!a.capPos, () => { if (a.capPos){ delete a.capPos; delete a.capK; sceneDirty = true; } else toast('In the headset: point at its caption and squeeze the right grip to carry it'); requestUI(); }, '#00c7be');
@@ -16586,7 +16607,7 @@ function desktopRender(){
   if (!loaded){ const L = makeLayer('Ground', 0.1); state.activeWorld = L.id; genIsland(L); setAspect('1:1'); }
   window.__envReady = true; for (const L of layers) if (layerShiny(L) && L.mat){ L.mat.envMap = skyTex; L.mat.needsUpdate = true; }
   requestUI(); checkUpdate(); setInterval(checkUpdate, 5*60*1000);
-  window.__cmm = {snapTurn, rig, drawSub, splitVoiceAt, facePuppet, drawCapTimeline, wsGet:()=>ws, chains, chainClick, updateChains, rebuildStroke, setLayerMat, activeLayer, stackMissingTakes, nextTakeNo, armsOf, hexRgb, drawKbWin, kbCanvas, smoothSamples, motionStats, trackWith, trRaw, smAmt, fixSkitters, setPartSmooth, mvRows, mvSegs, trOf, scenes:()=>scenes, curScene:()=>curScene, undo, wsU, musicPos, musicSpeedAt, buildStrokeMesh, turnUpq, DOODLES, state, shots, show, views, layers:()=>layers, applyOp, dirty, serialize, deserialize, rig, camera, scene, undo, redo, controls,
+  window.__cmm = {snapTurn, rig, drawSub, splitVoiceAt, facePuppet, drawCapTimeline, voiceMouthAt, overwriteVoice, wsGet:()=>ws, chains, chainClick, updateChains, rebuildStroke, setLayerMat, activeLayer, stackMissingTakes, nextTakeNo, armsOf, hexRgb, drawKbWin, kbCanvas, smoothSamples, motionStats, trackWith, trRaw, smAmt, fixSkitters, setPartSmooth, mvRows, mvSegs, trOf, scenes:()=>scenes, curScene:()=>curScene, undo, wsU, musicPos, musicSpeedAt, buildStrokeMesh, turnUpq, DOODLES, state, shots, show, views, layers:()=>layers, applyOp, dirty, serialize, deserialize, rig, camera, scene, undo, redo, controls,
     setPhase, openPage, startRecording, stopRecording, startPlay, stopPlay, exportMP4, filmLength, newScene, setAspect,
     newCharacter, placeChar, deleteChar, startShowRec, cutShowRec, playShow, stopShow, startCharGrab, moveCharGrab, endCharGrab, findCharAt,
     layerById, charById, addKeyAt, deleteKey, lensNudge, findBlockAt, startBlockGrab, moveBlockGrab, endBlockGrab, beginStroke, setTool, activeLayer,
