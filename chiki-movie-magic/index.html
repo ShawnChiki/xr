@@ -196,7 +196,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '649';
+const VERSION = '650';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -1523,8 +1523,16 @@ function applyStage(){
     const e = new THREE.Euler().setFromQuaternion(q.clone().invert(), 'XYZ'); scene.backgroundRotation.set(-e.x, -e.y, -e.z, 'XYZ'); if (st) scene.backgroundRotation.set(0,0,0); }
   if (st){ water.visible = false; scene.background = STUDIO_BG; scene.fog = null; sun.position.set(10, 26, 46); }   // the studio is lit from the front, where you stand
   else { water.visible = state.world.water; scene.background = skyTex; scene.fog = state.world.fog ? (renderer.xr.isPresenting ? xrFogObj() : fogObj()) : null; if (sun.userData.wp) sun.position.copy(sun.userData.wp); }
+  { const w = state.world, Sk = skyColors(), lm = st ? (state.pupLight || 'plain') : 'world';   // PUPPETS light: plain white, the scene's sun and sky, or their spot in the scene
+    if (lm === 'plain'){ hemi.intensity = 1.4; sun.intensity = 2.2; sun.color.set('#ffffff'); }
+    else { hemi.intensity = 1.4*Sk.light*(w.amb ?? 1); sun.intensity = 2.2*Sk.light*(w.sun ?? 1); sun.color.set(w.sunCol || '#ffffff'); }
+    const sp = state.pupSpot, sc = st && lm === 'spot' && sp ? charById(sp.cid) : null;
+    if (sc && sc.id === state.selChar){ sc.root.updateMatrixWorld(true); const M = sc.root.matrixWorld.clone().multiply(sp.inv);   // the scene's lights, moved with the puppet into the studio
+      lightGroup.matrixAutoUpdate = false; lightGroup.matrix.copy(M); lightGroup.matrixWorldNeedsUpdate = true; lightGroup.visible = true;
+      if (sun.userData.wp) sun.position.copy(sun.userData.wp).applyMatrix4(new THREE.Matrix4().extractRotation(M)); }
+    else if (!lightGroup.matrixAutoUpdate){ lightGroup.matrixAutoUpdate = true; lightGroup.matrix.identity(); lightGroup.updateMatrix(); } }
   for (const c of show.chars) c.root.visible = st ? c.id===state.selChar : c.placed && !viewHidden(c);
-  lightGroup.visible = !st; bulbs.visible = state.phase==='light';
+  lightGroup.visible = !st || (state.pupLight === 'spot' && !!state.pupSpot && state.pupSpot.cid === state.selChar); bulbs.visible = state.phase==='light';
   const gc = selChar(); guides.visible = st && state.showGuides && !!gc && gc.type==='puppet' && !!gc.guide;
   if (guides.visible){ guideHead.position.fromArray(gc.guide.head); guideHands[0].position.fromArray(gc.guide.lh); guideHands[1].position.fromArray(gc.guide.rh);
     guideHands[0].quaternion.copy(gc.guide.lhQ ? new THREE.Quaternion().fromArray(gc.guide.lhQ) : GUIDE_Q); guideHands[1].quaternion.copy(gc.guide.rhQ ? new THREE.Quaternion().fromArray(gc.guide.rhQ) : GUIDE_Q);
@@ -8495,6 +8503,108 @@ function capPieceAt(a, t){   // which bit is up at show time t (it stays a momen
   for (let i=0;i<C.length;i++){ const nx = C[i+1], end = Math.min(nx ? nx[0] : 1e9, C[i][1] + 0.5); if (rel >= C[i][0] - 0.04 && rel < end) return i; }
   return null;
 }
+// ---- ACTION › Captions › Timeline: this scene's voice clips by puppet, each clip one caption. Scrub, drag, trim, split.
+let ctlDrag = null;
+function capWordTimes(a){   // every word with a rough time (clip seconds): from the timed bits, spread by length inside each bit
+  if (!a.sub) return [];
+  const bits = a.cuts && a.cutsFor === a.sub && a.cuts.length ? a.cuts : capEven(a), out = [];
+  for (const [s, e, t] of bits){ const ws = t.split(/\s+/).filter(Boolean), tot = ws.reduce((n, w) => n + w.length + 1, 0) || 1; let u = s;
+    for (const w of ws){ const d = (e - s)*(w.length + 1)/tot; out.push([u + d/2, w]); u += d; } }
+  return out;
+}
+async function splitAtPauses(a, sid){   // one clip per phrase: cut the line wherever the voice pauses (and give each piece its own words)
+  try { const pcm = await capPCM(a); if (!pcm){ toast('Could not read that sound'); return; }
+    const [s0] = capSpan(a), at = a.at || 0; let cuts;
+    if (a.sub){ const bits = capFromVoice(a.sub, pcm, s0); if (bits.length < 2){ toast('Only one phrase in that line'); return; } a.cuts = bits; a.cutsFor = a.sub; cuts = bits.slice(1).map((b, i) => at + (bits[i][1] + b[0])/2); }
+    else { const fr = 320, n = Math.floor(pcm.length/fr), env = []; for (let i=0;i<n;i++){ let q = 0; for (let j=i*fr;j<(i+1)*fr;j++) q += pcm[j]*pcm[j]; env.push(Math.sqrt(q/fr)); }
+      const srt = [...env].sort((x, y) => x - y), thr = Math.max(0.008, srt[Math.floor(n*0.95)]*0.18); cuts = []; let g0 = -1, seen = false;
+      for (let i=0;i<n;i++){ const on = env[i] > thr; if (on){ if (g0 >= 0 && seen && i - g0 >= 15) cuts.push(at + s0 + (g0 + i)/2*fr/16000); g0 = -1; seen = true; } else if (g0 < 0) g0 = i; }
+      if (!cuts.length){ toast('No pauses found in that line'); return; } }
+    const b = snapShow(), ps = splitVoiceAt(a, sid, cuts); if (!ps){ toast('Could not split that line'); return; }
+    pushUndo({type:'show', snap:b}); sceneDirty = true; if (play) play.clipId = null; audioStop(); capRedraw();
+    state.capSel = ps[0].id; if (state.edAud) state.edAud = {...state.edAud, a:ps[0]}; toast('Split into '+ps.length+' clips: one caption each'); requestUI();
+  } catch(e){ console.warn(e); toast('Could not split that line'); }
+}
+function ctlSeek(t){ const L = Math.max(showLength(), 1); show.t = clamp(t, 0, L); applyShowPose(show.t); if (show.playing) audioPlayFrom(show.t); requestUI(); }
+function drawCapTimeline(X, W, y){
+  const L = Math.max(showLength(), 1), span = clamp(state.ctlSpan || 12, 2, Math.max(4, L + 1)), t = show.t || 0;
+  let st = state.ctlStart ?? 0; if (t < st || t > st + span*0.92) st = Math.max(0, t - span*0.2); st = clamp(st, 0, Math.max(0, L + 0.5 - span)); state.ctlStart = st;
+  // transport: back to start, play / stop, time, zoom
+  button(X, y, 44, 40, '⏮', false, () => { stopShow(); ctlSeek(0); }, '#2a3060');
+  button(X+50, y, 64, 40, show.playing ? '■' : '▶', !!show.playing, () => { show.playing ? stopShow() : playShow(); requestUI(); }, '#34c759');
+  txt(fmtTime(t)+' / '+fmtTime(L), X+124, y+20, 15, '#ffd400', 'left', 800);
+  button(X+W-90, y, 42, 40, '−', false, () => { state.ctlSpan = Math.min(span*1.6, Math.max(4, L + 1)); requestUI(); }, '#5e2bff');
+  button(X+W-42, y, 42, 40, '+', false, () => { state.ctlSpan = Math.max(2, span/1.6); requestUI(); }, '#5e2bff');
+  y += 48;
+  const lab = 64, TX = X + lab, TW = W - lab, tx = s => TX + (s - st)/span*TW, tOf = px => st + (px - TX)/TW*span;
+  // ruler: tap or drag to move the playhead
+  rr(TX, y, TW, 24, 6, '#0d1029'); g.save(); g.beginPath(); g.rect(TX, y, TW, 24); g.clip();
+  const step = span > 40 ? 10 : span > 16 ? 5 : span > 6 ? 2 : 1; g.fillStyle = '#8f97c7'; g.font = '700 11px system-ui,sans-serif'; g.textAlign = 'left'; g.textBaseline = 'middle';
+  for (let s = Math.ceil(st/step)*step; s <= st + span; s += step){ const x = tx(s); g.fillRect(x, y + 16, 1.5, 8); g.fillText(fmtTime(s), x + 3, y + 9); }
+  g.restore(); hit(TX, y, TW, 24, px => { stopShow(); ctlSeek(tOf(px)); }, px => ctlSeek(tOf(px)));
+  y += 28;
+  // lanes: one per puppet that talks in this scene
+  const lines = show.audio.filter(a => a.cid != null), cids = [...new Set(lines.map(a => a.cid))].filter(id => charById(id)), lh = 50, maxL = 5;
+  if (!cids.length){ para(['No voice lines in this scene yet.', 'Record voices in ACTION › Voices (or while', 'you perform), then cut them up here.'], X, y + 16, 14); return y + 80; }
+  const off = state.ctlScroll = clamp(state.ctlScroll || 0, 0, Math.max(0, cids.length - maxL)), shown = cids.slice(off, off + maxL), y0 = y;
+  for (const cid of shown){ const c = charById(cid), col = PALETTE[(cid*3) % PALETTE.length];
+    rr(X, y, lab - 6, lh - 6, 8, col); g.font = '800 12px system-ui,sans-serif'; g.fillStyle = lightCol(col) ? '#111' : '#fff'; g.textAlign = 'center'; g.textBaseline = 'middle'; g.fillText(fitStr(c.name, lab - 12), X + (lab - 6)/2, y + (lh - 6)/2);
+    rr(TX, y, TW, lh - 6, 8, '#151935');
+    g.save(); g.beginPath(); g.rect(TX, y, TW, lh); g.clip();
+    for (const a of lines.filter(q => q.cid === cid)){ const at = a.at || 0, k0 = a.k0 ?? at, k1 = a.k1 ?? at + (a.dur || 0), x0 = tx(k0), x1 = tx(k1); if (x1 < TX || x0 > TX + TW) continue;
+      const sel = state.capSel === a.id, off2 = (a.vol ?? 1) === 0;
+      g.globalAlpha = off2 ? 0.35 : 1; rr(x0 + 1, y + 2, Math.max(4, x1 - x0 - 2), lh - 10, 7, off2 ? '#2a2a3a' : col, sel ? '#ffffff' : '#111'); g.globalAlpha = 1;
+      if (x1 - x0 > 14){ g.fillStyle = 'rgba(0,0,0,0.35)'; g.fillRect(x0 + 3, y + 8, 3, lh - 22); g.fillRect(x1 - 6, y + 8, 3, lh - 22); }   // grab the ends to trim
+      if (x1 - x0 > 24){ g.font = (a.sub ? '800 ' : '600 ')+'12px system-ui,sans-serif'; g.fillStyle = lightCol(col) && !off2 ? '#111' : '#fff'; g.textAlign = 'left'; g.textBaseline = 'middle';
+        g.fillText(fitStr(a.sub || '+ words', x1 - Math.max(x0, TX) - 14), Math.max(x0, TX) + 8, y + (lh - 6)/2); } }
+    g.restore();
+    for (const a of lines.filter(q => q.cid === cid)){ const at = a.at || 0, k0 = a.k0 ?? at, k1 = a.k1 ?? at + (a.dur || 0), x0 = Math.max(TX, tx(k0)), x1 = Math.min(TX + TW, tx(k1)); if (x1 <= x0) continue;
+      const eg = Math.min(16, (x1 - x0)/3);
+      const down = mode => px => { ctlDrag = {a, mode, x0:px, at, k0, k1, moved:false}; };
+      const move = px => { const d = ctlDrag; if (!d) return; if (!d.moved && Math.abs(px - d.x0) < 5) return;
+        if (!d.moved){ d.moved = true; d.b = snapShow(); d.a = replaceClip(d.a, {}); stopShow(); }
+        const dt = tOf(px) - tOf(d.x0), a2 = d.a, lo = d.at, hi = d.at + (a2.dur || 0);
+        if (d.mode === 'move'){ const sh = Math.max(-d.k0, dt); a2.at = +(d.at + sh).toFixed(3); a2.k0 = +(d.k0 + sh).toFixed(3); a2.k1 = +(d.k1 + sh).toFixed(3); }
+        else if (d.mode === 'start') a2.k0 = +clamp(d.k0 + dt, lo, d.k1 - 0.1).toFixed(3);
+        else a2.k1 = +clamp(d.k1 + dt, d.k0 + 0.1, hi).toFixed(3);
+        state.capSel = a2.id; requestUI(); };
+      const up = px => { const d = ctlDrag; ctlDrag = null; if (!d) return;
+        if (d.moved){ pushUndo({type:'show', snap:d.b}); sceneDirty = true; capRedraw(); toast(d.mode === 'move' ? 'Moved: it now starts at '+fmtTime(d.a.k0 ?? d.a.at) : 'Trimmed: '+fmtTime((d.a.k1 ?? 0) - (d.a.k0 ?? 0))+' long'); }
+        else { if (state.capSel === d.a.id && Math.abs(tOf(px) - show.t) < span*0.02) editSub(d.a); else { state.capSel = d.a.id; stopShow(); ctlSeek(tOf(px)); } }   // tap: pick it and put the playhead right there; tap the same spot again: type its words
+        requestUI(); };
+      hit(x0 + eg, y, Math.max(2, x1 - x0 - 2*eg), lh - 6, down('move'), move, up);
+      hit(x0 - 4, y, eg + 4, lh - 6, down('start'), move, up); hit(x1 - eg, y, eg + 4, lh - 6, down('end'), move, up); }
+    y += lh; }
+  { const px = tx(t); if (px >= TX && px <= TX + TW){ g.fillStyle = '#ffd400'; g.fillRect(px - 1, y0 - 30, 3, y - y0 + 30); } }   // the playhead
+  if (cids.length > maxL){ button(X, y, 60, 30, '▲', false, () => { state.ctlScroll = Math.max(0, off - 1); requestUI(); }, off > 0 ? '#ffd400' : '#2a3060');
+    button(X + 66, y, 60, 30, '▼', false, () => { state.ctlScroll = off + 1; requestUI(); }, off < cids.length - maxL ? '#ffd400' : '#2a3060');
+    txt((off + 1)+'–'+(off + shown.length)+' of '+cids.length, X + 134, y + 15, 12, '#ffd400', 'left', 800); y += 36; }
+  // the picked clip
+  const a = show.audio.find(q => q.id === state.capSel), c = a && charById(a.cid);
+  if (a && a.sub) capEnsure(a);
+  if (!a){ para(['Tap a clip to pick it. Drag it to move it,', 'drag its ends to trim. Each clip is one caption.'], X, y + 14, 13, '#8f97c7'); return y + 50; }
+  txt((c ? c.name+': ' : '')+(a.sub ? '“'+a.sub+'”' : 'no words yet'), X, y + 14, 13, '#ffd400', 'left', 800); y += 28;
+  const bw = (W - 12)/3;
+  button(X, y, bw, 40, '✂ Split here', false, () => { const b = snapShow(), r2 = splitVoiceAt(a, curScene, [show.t]); if (!r2){ toast('Put the playhead inside this clip first'); return; } pushUndo({type:'show', snap:b}); sceneDirty = true; audioStop(); capRedraw(); state.capSel = r2[1].id; toast('Split: the words went with their half'); requestUI(); }, '#ff9500');
+  button(X+bw+6, y, bw, 40, '✂ At pauses', false, () => splitAtPauses(a, curScene), '#ff9500');
+  button(X+2*bw+12, y, bw, 40, '✎ Words', false, () => editSub(a), '#ff2d95'); y += 46;
+  const off3 = (a.vol ?? 1) === 0;
+  button(X, y, bw, 40, off3 ? '🔇 Muted' : '🔈 Mute', off3, () => { const b = snapShow(); if (off3) a.vol = a._vol || 1; else { a._vol = a.vol ?? 1; a.vol = 0; } pushUndo({type:'show', snap:b}); sceneDirty = true; requestUI(); }, '#ff3b30');
+  button(X+bw+6, y, bw, 40, '▶ Hear it', false, () => { stopShow(); ctlSeek(a.k0 ?? a.at ?? 0); playShow(); }, '#34c759');
+  button(X+2*bw+12, y, bw, 40, a.capPos ? '📌 Unpin' : '✋ Grip to move', !!a.capPos, () => { if (a.capPos){ delete a.capPos; delete a.capK; sceneDirty = true; } else toast('In the headset: point at its caption and squeeze the right grip to carry it'); requestUI(); }, '#00c7be');
+  return y + 46;
+}
+function facePuppet(){   // PUPPETS in the headset: stand 1:1 in front of the puppet, eye to eye with its face
+  if (!renderer.xr.isPresenting) return; const c = selChar(); if (!c || !c.root) return;
+  c.root.updateMatrixWorld(true); let H;
+  if (c.guide && c.guide.head) H = c.root.localToWorld(new THREE.Vector3(...c.guide.head));
+  else { const b = new THREE.Box3().setFromObject(c.root); if (b.isEmpty()) return; H = b.getCenter(V()); H.y = b.max.y - (b.max.y - b.min.y)*0.12; }
+  const F = new THREE.Vector3(0, 0, 1).applyQuaternion(c.root.getWorldQuaternion(new THREE.Quaternion())); F.y = 0; if (F.lengthSq() < 1e-6) F.set(0, 0, 1); F.normalize();
+  const k = c.root.getWorldScale(V()).x, P = H.clone().addScaledVector(F, clamp(0.7*k, 0.5, 3));
+  const lf = new THREE.Vector3(0, 0, -1).applyQuaternion(camera.quaternion), headYaw = Math.atan2(-lf.x, -lf.z), want = Math.atan2(F.x, F.z);
+  rig.scale.setScalar(1); rig.quaternion.setFromAxisAngle(_y, want - headYaw);
+  rig.position.copy(P).sub(camera.position.clone().applyQuaternion(rig.quaternion)); rig.updateMatrixWorld(true);
+}
 function setSub(a, v, piece){
   if (piece != null && a.cuts && a.cuts[piece]){ if (v) a.cuts[piece][2] = v; else a.cuts.splice(piece, 1); a.sub = a.cuts.map(c => c[2]).join(' ') || undefined; if (!a.sub) delete a.sub; a.cutsFor = a.sub; capRedraw(); sceneDirty = true; requestUI(); return; }
   if (v) a.sub = v; else { delete a.sub; delete a.cuts; } if (v) capEnsure(a); sceneDirty = true; if (v && a.cid == null) toast('Pick whose voice it is, so the words float over them'); requestUI(); }
@@ -8539,6 +8649,7 @@ function updateSubs(t){
   const on = shots.subs !== false && !inStudio() && (exporting || ['perform','shoot','edit'].includes(state.phase)), want = new Map();
   if (on) for (const a of show.audio){ if (!a.sub || a.capOff || a.cid == null || (a.vol ?? 1) === 0 || !capOnFor(a.cid)) continue;
     const at = a.at || 0, s0 = Math.max(at, a.k0 ?? at), s1 = Math.min(at + (a.dur || 0), a.k1 ?? 1e9); if (!(t >= s0 - 0.05 && t < s1 + 0.6)) continue;
+    if (!capCfg().auto){ if (t < s1 + 0.3) want.set(a.cid, [a, a.sub]); continue; }   // one clip, one caption (cut the clip to change when words change)
     capEnsure(a); const i = capPieceAt(a, t); if (i != null && t < s1 + 0.3) want.set(a.cid, [a, a.cuts[i][2]]); else if (i == null && !(a.cuts && a.cuts.length) && t < s1 + 0.3) want.set(a.cid, [a, a.sub]); }
   if (capGrab && !want.has(capGrab.a.cid)) want.set(capGrab.a.cid, [capGrab.a, capGrab.a.cuts && capGrab.a.cuts[0] ? capGrab.a.cuts[0][2] : capGrab.a.sub]);   // held: it stays up while you place it
   for (const [cid, sp] of subPool) if (!want.has(cid)) sp.visible = false;
@@ -8548,18 +8659,22 @@ function updateSubs(t){
     if (sp.userData.text !== text+ck+tail) drawSub(sp, text, text+ck+tail, tail);
     c.root.updateMatrixWorld(true); const u = sp.userData, now = performance.now();
     const k = c.root.getWorldScale(V()).x; u.k = k;
-    if (md === 'camera'){ capCamPlace(sp, a); sp.visible = true; continue; }   // in the camera's view
+    if (md === 'camera'){ sp.material.depthTest = false; capCamPlace(sp, a); sp.visible = true; continue; }   // in the camera's view
     if (a.capPos){ const sz = 0.62*(a.capK ?? k)*(shots.subSize ?? 1); sp.position.fromArray(a.capPos); sp.scale.set(sz, sz*u.ar, 1); sp.visible = true; continue; }   // put somewhere in ACTION: it stays there
     if (!u.top || now - u.topT > 1000){   // the top of the puppet as it really is (its clay), kept in its own space so the bubble rides along smoothly
       const box = new THREE.Box3(); for (const P of partsOf(c)) if (P.group.visible !== false) box.expandByObject(P.group);
       if (box.isEmpty()) box.setFromObject(c.root);
       if (box.isEmpty()){ const h = c.guide && c.guide.head ? c.guide.head : [0, 1.5, 0]; u.top = new THREE.Vector3(h[0], h[1] + 0.15, h[2]); u.bot = new THREE.Vector3(h[0], 0, h[2]); u.half = 0.35; u.topT = now - 800; }   // not built yet: its head guide for now
       else { const ctr = box.getCenter(V()), sz3 = box.getSize(V()); u.top = c.root.worldToLocal(new THREE.Vector3(ctr.x, box.max.y, ctr.z)); u.bot = c.root.worldToLocal(new THREE.Vector3(ctr.x, box.min.y, ctr.z)); u.half = Math.max(sz3.x, sz3.z)*0.5/Math.max(1e-6, k); u.topT = now; } }
-    const sz = 0.62*k*(shots.subSize ?? 1), top = c.root.localToWorld(u.top.clone()), bot = c.root.localToWorld((u.bot || u.top).clone()), hh = sz*u.ar*0.5;
+    const headL = c.guide && c.guide.head ? new THREE.Vector3(c.guide.head[0], c.guide.head[1] + 0.22, c.guide.head[2]) : null;   // aim at the head (not the top of raised arms)
+    const top = c.root.localToWorld((md === 'speaker' && headL ? headL : u.top).clone()), bot = c.root.localToWorld((u.bot || u.top).clone());
+    const viewC = exporting || state.phase === 'edit' ? (capCamRef || shotCam) : camera, eyeW = viewC.getWorldPosition(V()), dist = Math.max(0.3, eyeW.distanceTo(top));
+    const sz = clamp(0.62*k*(shots.subSize ?? 1), 0.07*dist*(shots.subSize ?? 1), 0.3*dist*(shots.subSize ?? 1)), hh = sz*u.ar*0.5;   // never fills your view, never too small to read
+    sp.material.depthTest = true; sp.material.depthWrite = false;
     if (md === 'below'){ sp.position.copy(bot); sp.position.y -= 0.08*k + hh; }   // under their feet
     else if (md === 'left' || md === 'right'){   // beside them, as the camera sees it
       const C = exporting || state.phase === 'edit' ? (capCamRef || shotCam) : camera, rt = V().setFromMatrixColumn(C.matrixWorld, 0); rt.y = 0; if (rt.lengthSq() < 1e-6) rt.set(1, 0, 0); rt.normalize();
-      sp.position.lerpVectors(bot, top, 0.72).addScaledVector(rt, (md === 'right' ? 1 : -1)*((u.half ?? 0.35)*k + 0.08*k + sz*0.5)); }
+      sp.position.copy(headL ? c.root.localToWorld(headL.clone().setY(c.guide.head[1])) : V().lerpVectors(bot, top, 0.72)).addScaledVector(rt, (md === 'right' ? 1 : -1)*((u.half ?? 0.35)*k + 0.08*k + sz*0.5)); }
     else { sp.position.copy(top); sp.position.y += 0.2*k + hh; }   // over their head
     sp.scale.set(sz, sz*u.ar, 1); sp.visible = true; }
 }
@@ -8678,8 +8793,11 @@ function capCamFromWorld(p){ const C = capCamRef || shotCam; C.updateMatrixWorld
   return [+clamp(l.x/(d*th*asp), -1.2, 1.2).toFixed(3), +clamp(l.y/(d*th), -1.2, 1.2).toFixed(3), +d.toFixed(3)]; }
 // ACTION › Captions: where they sit
 function drawCapPlace(X, W){
-  txt('Captions', X, 100, 26);
-  toggle(X+W-120, 78, 120, 36, 'Show', shots.subs !== false, ()=>{ shots.subs = shots.subs === false; sceneDirty = true; requestUI(); }, '#ff2d95');
+  const tab = state.capTab || 'tl', tw3 = (W - 90 - 18)/3;   // three tabs: the clip timeline, where captions sit, how they look
+  [['tl','🎞 Timeline'],['place','📍 Place'],['look','🎨 Look']].forEach(([id, l], i) => button(X + i*(tw3 + 6), 76, tw3, 38, l, tab === id, () => { state.capTab = id; requestUI(); }, '#5e2bff'));
+  button(X+W-84, 76, 84, 38, shots.subs !== false ? '💬 On' : '💬 Off', shots.subs !== false, ()=>{ shots.subs = shots.subs === false; sceneDirty = true; requestUI(); }, '#ff2d95');
+  if (tab === 'tl'){ drawCapTimeline(X, W, 124); return; }
+  if (tab === 'look'){ drawCaptions(X, W, true); return; }
   const C = capCfg(), hw = (W-8)/2, lines = capLines(), sel = lines.find(a => a.id === state.capSel) || null, one = !!(sel && state.capOne);
   button(X, 120, hw, 34, 'All lines', !one, ()=>{ state.capOne = false; requestUI(); }, '#1e6bff');   // set it for every line, or just the one picked below
   button(X+hw+8, 120, hw, 34, sel ? 'Just: '+(sel.sub ? sel.sub.slice(0, 12)+(sel.sub.length > 12 ? '…' : '') : 'this line') : 'Pick a line below', one, ()=>{ if (sel) state.capOne = true; requestUI(); }, '#1e6bff');
@@ -8713,10 +8831,11 @@ const capLines = () => show.audio.filter(a => a.cid != null && a.b64).sort((x, y
 function filmTimeOfShow(t){ for (const sg of filmClips()) if (t >= sg.inT - 1e-3 && t < sg.outT) return sg._start + (t - sg.inT)/spd(sg); return null; }
 function capJump(a){ state.capSel = a.id; const ft = filmTimeOfShow((a.k0 ?? a.at ?? 0) + 0.05);
   if (ft != null){ stopPlay(); shots.playhead = ft; } else toast('That line is not in the film yet'); requestUI(); }
-function drawCaptions(X,W){
-  if (state.phase === 'perform'){ drawCapPlace(X, W); return; }
-  txt('Captions', X, 100, 26);
-  toggle(X+W-120, 78, 120, 36, 'Show', shots.subs !== false, ()=>{ shots.subs = shots.subs === false; sceneDirty = true; requestUI(); }, '#ff2d95');
+function drawCaptions(X,W,look){
+  look = look === true;
+  if (state.phase === 'perform' && !look){ drawCapPlace(X, W); return; }
+  if (!look){ txt('Captions', X, 100, 26);
+  toggle(X+W-120, 78, 120, 36, 'Show', shots.subs !== false, ()=>{ shots.subs = shots.subs === false; sceneDirty = true; requestUI(); }, '#ff2d95'); }
   const pups = show.chars.filter(c => c.type === 'puppet' || c.type === 'sock'), cw = (W-16)/3;
   txt('Who gets captions', X, 128, 14, '#cfd6ff', 'left', 700);
   pups.slice(0, 6).forEach((c, i) => { const on = capOnFor(c.id); button(X+(i%3)*(cw+8), 140+Math.floor(i/3)*40, cw, 34, (on ? '💬 ' : '')+c.name, on, ()=>{ const L = shots.capOffC || (shots.capOffC = []), k = L.indexOf(c.id); if (k < 0) L.push(c.id); else L.splice(k, 1); sceneDirty = true; requestUI(); }, '#ff2d95'); });
@@ -9613,11 +9732,16 @@ function updateOutlines(){
     if (!on){ c._olMat.dispose(); c._olMat = null; for (const bm of BM.values()) bm.dispose(); BM.clear(); }
   }
 }
+function studioLightRow(x, y, w){   // how the studio is lit: plain white · the scene's sun and sky · exactly their spot in the scene
+  const bw = (w - 12)/3, cur = state.pupLight || 'plain', sp = state.pupSpot && state.pupSpot.cid === state.selChar;
+  [['plain','☀ Plain'],['scene','🌙 Scene'],['spot','🎯 Their spot']].forEach(([id, l], i) => button(x + i*(bw + 6), y, bw, 36, l, cur === id, () => {
+    state.pupLight = id; if (id === 'spot' && !sp) toast('Their spot: the light where they stand in the scene, at the moment you came into PUPPETS. Go to ACTION, put the playhead where you want, then come back');
+    else toast({plain:'Plain white light, easy to see', scene:"The scene's sun and sky (no lamps)", spot:'The light they get in the scene at '+fmtTime(state.pupSpot?.t || 0)+', colored lamps and all'}[id]); requestUI(); }, '#ffd400')); }
 function drawCLook(X,W){
   txt('Look', X, 100, 26);
   let c = selChar();
   if (!c){ para(['Make a puppet first.'], X, 140, 16); return; }
-  txt(c.name, X+W, 100, 17, '#ffd400','right');
+  studioLightRow(X+80, 80, W-80);
   const O = c.outline || (c.outline = {on:false, col:'#ffffff', w:0.006, glow:false}), upd = () => { sceneDirty = true; requestUI(); };
   txt('Outline', X, 134, 16, '#cfd6ff','left',700);
   const t3 = (W-16)/3;
@@ -9645,7 +9769,7 @@ function drawCLook(X,W){
   button(X+hw+8, y+222, hw, 40, 'Same look on all puppets', false, ()=>{ for (const o of show.chars) if (o !== c && o.type !== 'prop'){ o.outline = {...O}; o.light = {...(c.light || L)}; } toast('Every puppet has '+c.name+"'s outline and light now"); upd(); }, '#5e2bff');
 }
 function drawChars(X,W){
-  txt('Puppets', X, 100, 26);
+  txt('Puppets', X, 100, 26); studioLightRow(X+130, 80, W-130);
   const hw=(W-8)/2, tw4=(W-24)/4, t3=(W-16)/3;
   button(X,122,tw4,46,'+ Puppet',false,()=>newCharacter('puppet'),'#34c759');
   button(X+tw4+8,122,tw4,46,'+ Sock 🧦',false,()=>newCharacter('sock'),'#ff2d95');
@@ -9985,7 +10109,11 @@ function splitVoiceAt(a, sid, cuts){   // cuts: show times inside the piece; ret
   const at = a.at || 0, lo = a.k0 ?? at, hi = a.k1 ?? at + (a.dur || 0), pts = [lo, ...cuts.filter(t => t > lo + 0.08 && t < hi - 0.08).sort((x,y)=>x-y), hi];
   if (pts.length < 3) return null;
   const list = voiceList(sid), i = list.indexOf(a); if (i < 0) return null;
-  const pieces = []; for (let q=0; q<pts.length-1; q++) pieces.push({...a, id: q===0 ? a.id : show.audioSeq++, k0:+pts[q].toFixed(3), k1:+pts[q+1].toFixed(3), _peaks:null});
+  const W = capWordTimes(a), pieces = [];
+  for (let q=0; q<pts.length-1; q++){ const p = {...a, id: q===0 ? a.id : show.audioSeq++, k0:+pts[q].toFixed(3), k1:+pts[q+1].toFixed(3), _peaks:null};
+    if (a.sub){ const ws = W.filter(([wt], j) => at + wt >= (q === 0 ? -1e9 : pts[q]) && at + wt < (q === pts.length - 2 ? 1e9 : pts[q+1])).map(w => w[1]);   // each piece keeps the words said in it
+      delete p.cuts; delete p.cutsFor; delete p.capPos; delete p.capK; if (ws.length) p.sub = ws.join(' '); else delete p.sub; }
+    pieces.push(p); }
   list.splice(i, 1, ...pieces); return pieces;
 }
 function splitVoiceHere(a, sid){
@@ -10194,6 +10322,7 @@ function setPhase(id){
   if (id==='app' && state.phase!=='app') state.appStage = stageName(state.phase);   // APP keeps whatever stage you were on
   const from = stageName(state.phase), to = stageName(id);
   if (from !== to){ captureView(from); }
+  if (to === 'studio' && from !== 'studio'){ const c = selChar(); if (c && c.placed && c.root){ c.root.updateMatrixWorld(true); state.pupSpot = {cid:c.id, inv:c.root.matrixWorld.clone().invert(), t:show.t}; } else state.pupSpot = null; }
   state.phase=id; state.dialOpen=false; state.page = FIRST_PAGE[id] || 'soon'; state.confirm=null; state.rename=null;
   if (id === 'edit') autoStackTakes();   // every take you filmed shows up on the timeline
   if (NET.guest) state.page = FIRST_PAGE[id] || 'together';
@@ -10201,7 +10330,7 @@ function setPhase(id){
   if (renderer.xr.isPresenting){   // the studio and the editor stand level; your turned view of the world is kept for when you go back
     const tilted = new THREE.Vector3(0,1,0).applyQuaternion(rig.quaternion).y < 0.9995;
     if (id==='edit'){ if (tilted){ state._preEdit = {p:rig.position.toArray(), q:rig.quaternion.toArray(), s:rig.scale.x}; levelMe(); } }
-    else if (id==='characters'){ if (tilted) levelMe(); }
+    else if (id==='characters'){ if (tilted) levelMe(); if (from !== to) setTimeout(facePuppet, 60); }   // stand in front of the puppet, eye to eye
     else if (id!=='app' && state._preEdit){ const v = state._preEdit; state._preEdit = null; if (state.freeTurn){ rig.position.fromArray(v.p); rig.quaternion.fromArray(v.q); rig.scale.setScalar(v.s); rig.updateMatrixWorld(true); } } }
   pathDirty = true; if (id==='edit'){ if (window.__edReady){ applyGridSize(false); } placeBigScreen(); if (window.__edReady){ state.edHidden = false; placeEditor(); } }
   if (id==='perform' && state.mirrorOn) placeMirror();
@@ -11055,7 +11184,7 @@ function xrUpdate(dt){
   // the keyboard is up: the left hand gets its own laser and trigger, so you can type with both hands
   let kbL = false;
   if (L && pl && kbWin.mesh.visible && winVisible(kbWin)){
-    L.ray.updateMatrixWorld(true); const o = V().setFromMatrixPosition(L.ray.matrixWorld), d = V(0,0,-1).transformDirection(L.ray.matrixWorld);
+    L.ray.updateMatrixWorld(true); const o = V().setFromMatrixPosition(L.ray.matrixWorld), d = new THREE.Vector3(0,0,-1).transformDirection(L.ray.matrixWorld);
     ray.set(o, d); ray.far = 3*rig.scale.x; const h = ray.intersectObject(kbWin.mesh, false)[0];
     if (h){ kbL = true; pointerL.visible = true; pointerL.scale.z = h.distance/rig.scale.x; pointerDotL.visible = true; pointerDotL.position.copy(h.point); pointerDotL.scale.setScalar(rig.scale.x);
       if (edge(L,pl,'trigP')){ const x = h.uv.x*kbWin.cw, y = (1-h.uv.y)*kbWin.ch, hs = kbWin.hits;
@@ -14631,7 +14760,7 @@ function drawEditor(X, Y, W, big){
   if (secHdr('edFoldA', 'Sound · '+allLanes.length+' lane'+(allLanes.length === 1 ? '' : 's'), sizeBtns('edRowA'))){
   const ah = big ? [34, 46, 70][state.edRowA ?? 1] : 24, cut = ensureCuts(); cut.mix = cut.mix || {};
   let lanesShown = allLanes, laneMore = null;
-  if (big && !PHONE){ const room = Math.max(2, Math.floor(((wsTLH ?? (editorWin.ch - (state.edAud ? 172 : 70))) - y - capNeed)/ah));   // more lanes than fit: scroll them (the sound options always get their room)
+  if (big && !PHONE){ const room = Math.max(2, Math.floor(((wsTLH ?? (renderer.xr.isPresenting && !PHONE ? editorWin.ch - edExtraVR() - 70 : editorWin.ch - (state.edAud ? 172 : 70))) - y - capNeed)/ah));   // more lanes than fit: scroll them (the sound options always get their room)
     if (allLanes.length > room){ const n2 = room; state.audScroll = clamp(state.audScroll||0, 0, allLanes.length - n2); lanesShown = allLanes.slice(state.audScroll, state.audScroll + n2); laneMore = {n2, total: allLanes.length}; } else state.audScroll = 0; }
   const aY = y;
   for (const ln of lanesShown){
@@ -14666,7 +14795,7 @@ function drawEditor(X, Y, W, big){
       const p0 = (a.at || 0) + (cs0 || 0), p1 = p0 + (t1 - t0)*(csp || 1), ea0 = state.edAud;
       const selA = ea0 && (ea0.lane === ln.key || (ea0.a === a && (ln.key === 'music' ? (ea0.seg ?? null) === (sg ?? null) : (!ea0.part || Math.abs(ea0.part[0] - p0) < 0.02)))); if (selA) rr(a0, y+1, a1-a0, ah-6, 6, null, '#ffffff');
       hit(a0, y, a1-a0, ah-4, px=>{ state.edAud = {a, key:ln.key, name:ln.name, sid, seg: ln.key==='music' ? (sg ?? null) : undefined, part: ln.key==='music' ? null : [+p0.toFixed(3), +p1.toFixed(3)]}; aDrag = {a, key:ln.key, seg:sg ?? null, x0:px, t0, csp:ln.key==='music' ? csp/(a.speed||1) : (csp || 1), moved:false}; requestUI(); },
-        px=>dragSound(px, tOf), ()=>{ const d = aDrag; aDrag = null; if (!d) return; if (d.moved){ pushUndo({type:'show', snap:d.b}); sceneDirty = true; if (play) play.clipId = null; toast(d.key==='music' && d.g0 ? 'Music piece moved' : d.key==='music' ? 'Music now starts at '+fmtTime(Math.max(0, d.a.at || 0))+(d.a.at < 0 ? ' (from '+fmtTime(-d.a.at)+' into the song)' : '') : 'Moved: drag again to nudge, X to undo'); } else { shots.playhead = clamp(d.t0, 0, filmLength()); } requestUI(); }); hits[hits.length-1].pick = true; }
+        px=>dragSound(px, tOf), ()=>{ const d = aDrag; aDrag = null; if (!d) return; if (d.moved){ pushUndo({type:'show', snap:d.b}); sceneDirty = true; if (play) play.clipId = null; toast(d.key==='music' && d.g0 ? 'Music piece moved' : d.key==='music' ? 'Music now starts at '+fmtTime(Math.max(0, d.a.at || 0))+(d.a.at < 0 ? ' (from '+fmtTime(-d.a.at)+' into the song)' : '') : 'Moved: drag again to nudge, X to undo'); } else { shots.playhead = clamp(tOf(d.x0), 0, filmLength()); } requestUI(); }); hits[hits.length-1].pick = true; }
     y += ah;
   }
   if (laneMore){ const s0 = state.audScroll, n2 = laneMore.n2, tot = laneMore.total, mx = tot - n2, ahh = n2*ah, vr = renderer.xr.isPresenting, sbw = vr ? 16 : 8, bx = X + W - sbw - 1, th = Math.max(24, ahh*n2/tot), ty0 = aY + (ahh - th)*s0/Math.max(1, mx);   // the sound lanes' own scrollbar, like Premiere
@@ -14697,8 +14826,8 @@ function drawEditor(X, Y, W, big){
         hit(X, y, lab-6, capRowH-4, () => { const L2 = shots.capOffC || (shots.capOffC = []), k = L2.indexOf(cid); if (k < 0) L2.push(cid); else L2.splice(k, 1); sceneDirty = true; toast((c ? c.name : 'They')+(k < 0 ? ': no captions' : ': captions on')); requestUI(); });
         rr(TX, y, TW, capRowH-4, 6, '#0d1029'); g.save(); g.beginPath(); g.rect(TX, y, TW, capRowH); g.clip();
         const pieces = [];   // each line as its bits, each bit where it's said: drag one to move it, drag an end to stretch it
-        for (const blk of ln.blocks){ const [t0, t1, a, , cs0, csp] = blk; if (!a) continue; if (a.sub) capEnsure(a);
-          if (a.sub && a.cuts && a.cuts.length) a.cuts.forEach((c, i) => { const f0 = t0 + (c[0] - cs0)/csp, f1 = t0 + (c[1] - cs0)/csp; if (f1 > t0 && f0 < t1) pieces.push({a, i, f0:Math.max(t0, f0), f1:Math.min(t1, f1), text:c[2], csp, blk}); });
+        for (const blk of ln.blocks){ const [t0, t1, a, , cs0, csp] = blk; if (!a) continue; const autoB = !!capCfg().auto; if (a.sub && autoB) capEnsure(a);
+          if (autoB && a.sub && a.cuts && a.cuts.length) a.cuts.forEach((c, i) => { const f0 = t0 + (c[0] - cs0)/csp, f1 = t0 + (c[1] - cs0)/csp; if (f1 > t0 && f0 < t1) pieces.push({a, i, f0:Math.max(t0, f0), f1:Math.min(t1, f1), text:c[2], csp, blk}); });
           else pieces.push({a, i:null, f0:t0, f1:t1, text:null, csp, blk}); }
         for (const P of pieces){ const {a} = P, a0 = tx(P.f0), a1 = tx(P.f1); if (a1 < TX || a0 > TX+TW) continue; const sel = selA === a && (P.i == null || state.capPiece === P.i), dim = !on || a.capOff;
           if (P.i == null){ g.globalAlpha = dim ? 0.3 : a.sub ? 0.95 : 0.45; rr(a0+1, y+2, Math.max(3, a1-a0-2), capRowH-8, 6, ln.col, sel ? '#ffffff' : null); g.globalAlpha = 1;
@@ -14861,8 +14990,8 @@ if (PHONE){ editorCanvas.width = ED_PH*2; editorCanvas.height = 1600; editorWin.
 function setEditorTall(n){
   state.edTall = n; if (PHONE){ requestUI(); return; }   // on a phone it grows to fit everything anyway
   if (!renderer.xr.isPresenting){ state.edSplit = [0.42, 0.58, 0.72][n] ?? 0.48; _edl = ''; requestUI(); return; }   // on a computer: the same as dragging the divider
-  const h = [760, 1040, 1320][n] || 760; if (editorCanvas.height === h) return;
-  editorCanvas.height = h; editorWin.ch = h; editorWin.mesh.geometry.dispose(); editorWin.mesh.geometry = new THREE.PlaneGeometry(1.15, 1.15*h/editorCanvas.width);
+  editorWin._geoH = null; edExtraVR(); if (true){ requestUI(); return; }
+  const h = 0;
   editorWin.tex.dispose(); editorWin.tex.needsUpdate = true; if (PHONE) phoneLayout(); requestUI();
 }
 function placeEditor(){
@@ -14911,9 +15040,9 @@ function musicStartBtns(m, x, y, w){
 function drawSoundPanel(X, y, W){
   const ea = state.edAud, close = () => { state.edAud = null; audioStop(); requestUI(); }, N = W < 1180, hw = (W-40)/2;
   // where everything goes: one wide band, or stacked rows on a phone
-  const P = N ? {tt:[X+12, y+22], cl:[X+W-92, y+6, 84, 34], v:[X+12, y+44, hw], pi:[X+20+hw, y+44, hw], he:[X+12, y+104, hw, 40], who:[X+12, y+160, W-24], sp:[X+12, y+206, hw, 40], mu:[X+20+hw, y+206, hw, 40],
+  const P = N ? {tt:[X+12, y+22], cl:[X+W-92, y+6, 84, 34], v:[X+12, y+44, hw], pi:[X+20+hw, y+44, hw], he:[X+12, y+104, hw, 40], who:[X+12, y+160, W-24], sp:[X+12, y+206, (hw-6)/2, 40], pz:[X+12+(hw-6)/2+6, y+206, (hw-6)/2, 40], mu:[X+20+hw, y+206, hw, 40],
       wv:[X+12, y+272, W-24-118, 44], fx:[X+12, y+330], end:y+330+170, sb:[X+20+hw, y+104, hw, 40], lv:[X+12, y+44, W-24], lp:[X+12, y+104, W-24], lh:[X+12, y+160, W-24, 40], lfx:[X+12, y+214], lend:y+214+170}
-    : {tt:[X+16, y+30], cl:[X+W-130, y+10, 120, 40], v:[X+300, y+6, 260], pi:[X+580, y+6, 340], he:[X+940, y+10, 150, 40], who:[X+1104, y+18, W-1110-16], sp:[X+16, y+62, 250, 40], mu:[X+16+258, y+62, 220, 40],
+    : {tt:[X+16, y+30], cl:[X+W-130, y+10, 120, 40], v:[X+300, y+6, 260], pi:[X+580, y+6, 340], he:[X+940, y+10, 150, 40], who:[X+1104, y+18, W-1110-16], sp:[X+16, y+62, 132, 40], pz:[X+16+138, y+62, 112, 40], mu:[X+16+258, y+62, 220, 40],
       wv:[X+690, y+62, W-16-690-118, 40], fx:[X+16, y+112], end:y+150, sb:[X+502, y+62, 180, 40], lv:[X+300, y+6, 260], lp:[X+580, y+6, 340], lh:[X+940, y+10, 150, 40], lfx:[X+16, y+70], lend:y+150};
   const fxRow = (x0, y0, f, cb) => N ? drawFxNarrow(x0, y0, W-24, f, cb) : drawFxWide(x0, y0, W-32, f, cb);
   rr(X, y, W, (N ? (ea.lane ? P.lend : ea.key==='music' ? y+452 : P.end) : ea.key==='music' ? y+200 : y+150) - y, 14, '#0d1029');
@@ -14935,7 +15064,7 @@ function drawSoundPanel(X, y, W){
     fxRow(...P.lfx, f, spread);
     return P.lend;
   }
-  const a = ea.a;
+  const a = ea.a; if (a.sub) capEnsure(a);
   txt('♪ '+ea.name+' · this line', ...P.tt, N ? 16 : 18, '#ffd400','left',800);
   { const cs = show.chars.filter(c=>c.type==='puppet'), cw = Math.min(150, (P.who[2] - (N ? 90 : 0))/Math.max(1, cs.length+(N ? 0 : 1)) - 6);
     if (cs.length && cw > 40){ txt('Whose voice?', P.who[0], P.who[1] + (N ? 14 : 0), 12, '#cfd6ff','left',800);
@@ -14945,7 +15074,8 @@ function drawSoundPanel(X, y, W){
   button(...P.he, '▶ Hear it', false, ()=>{ activateScene(ea.sid); audioPlayFrom(a.k0 ?? a.at ?? 0, 1, a); }, '#34c759');
   button(...P.sb, a.sub ? '💬 '+(a.sub.length > 13 ? a.sub.slice(0,12)+'…' : a.sub) : '💬 Add subtitle', !!a.sub, ()=>editSub(a), '#ff2d95');
   { const off = (a.vol ?? 1) === 0;
-    button(...P.sp, '✂ Split at the playhead', false, ()=>splitVoiceHere(a, ea.sid), '#ff9500');
+    button(...P.sp, '✂ Split here', false, ()=>splitVoiceHere(a, ea.sid), '#ff9500');
+    button(...P.pz, '✂ At pauses', false, ()=>{ activateScene(ea.sid); splitAtPauses(a, ea.sid); }, '#ff9500');
     const pt = ea.part && (ea.part[1] - ea.part[0]) < (a.dur || 0) - 0.08 ? ea.part : null;   // you tapped the stretch between two cuts: mute only that
     const ptOff = pt && (a.mute || []).some(m => m[2] === 'u' && m[0] <= pt[0] + 0.03 && m[1] >= pt[1] - 0.03);
     if (pt && !off) button(...P.mu, ptOff ? '🔇 Part muted · tap to hear' : '🔈 Mute between cuts', ptOff, ()=>{ const b = snapShow();
@@ -14965,13 +15095,13 @@ function drawSoundPanel(X, y, W){
     else if (a.b64 && !a._decoding) decodeClip(a).then(requestUI).catch(()=>{});
     for (const m of (a.mute || [])) if (m[2] === 'u'){ g.fillStyle = a.bleep ? 'rgba(255,212,0,0.6)' : 'rgba(255,59,48,0.6)'; g.fillRect(tx2(m[0]), wy, Math.max(2, tx2(m[1]) - tx2(m[0])), wh); }
     const sp = state._spot; if (sp && sp.id === a.id){ g.fillStyle = 'rgba(255,255,255,0.35)'; const p0 = Math.min(sp.a, sp.b), p1 = Math.max(sp.a, sp.b); g.fillRect(tx2(p0), wy, Math.max(2, tx2(p1) - tx2(p0)), wh); }
-    txt(N ? 'Drag over a word: mute it · tap red: back' : 'Drag across a word to mute it · tap a red bit to bring it back', wx+4, wy-8, 11, '#8f97c7','left',700);
+    txt(N ? 'Drag over a word: mute it · tap red: back' : 'Drag across a word to cut it out · tap red to bring it back', wx+4, wy-8, 11, '#8f97c7','left',700);
     hit(wx, wy, ww, wh, px => { state._spot = {id:a.id, a:tOf2(px), b:tOf2(px)}; requestUI(); }, px => { if (state._spot) state._spot.b = tOf2(px); requestUI(); }, () => {
       const sq = state._spot; state._spot = null; if (!sq) return; const p0 = Math.min(sq.a, sq.b), p1 = Math.max(sq.a, sq.b), bs = snapShow();
       if (p1 - p0 < 0.06){ const ms = (a.mute || []).filter(m => !(m[2] === 'u' && p0 >= m[0] - 0.03 && p0 <= m[1] + 0.03)); if (ms.length === (a.mute || []).length){ requestUI(); return; } replaceClip(a, {mute:ms}); toast('Brought that bit back'); }
       else { replaceClip(a, {mute:[...(a.mute || []), [+p0.toFixed(3), +p1.toFixed(3), 'u']]}); toast(a.bleep ? 'Bleeped' : 'Muted that bit · tap it to bring it back'); }
       pushUndo({type:'show', snap:bs}); sceneDirty = true; if (play) play.clipId = null; requestUI(); });
-    button(wx+ww+8, wy, 110, wh, a.bleep ? '🎺 Bleep' : '🔇 Silence', !!a.bleep, () => { replaceClip(a, {bleep:!a.bleep}); sceneDirty = true; if (play) play.clipId = null; requestUI(); }, '#ffd400'); }
+    button(wx+ww+8, wy, 110, wh, a.bleep ? 'Cut words: 🎺 bleep' : 'Cut words: 🔇 quiet', !!a.bleep, () => { replaceClip(a, {bleep:!a.bleep}); sceneDirty = true; if (play) play.clipId = null; requestUI(); }, '#ffd400'); }
   fxRow(...P.fx, fxOf(a), ()=>{ sceneDirty = true; });
   return P.end;
 }
@@ -15003,8 +15133,15 @@ function drawEditorWin(){   // if something in a scene trips the editor, say wha
     txt('Tell Claude this line. Other scenes still edit fine; the menu’s ◀ ▶ switch scenes.', 24, 150, 14, '#cfd6ff','left',700);
     win.hits = hits; win.tex.needsUpdate = true; g = menuCtx; }
 }
+function edExtraVR(){   // in the headset, a picked sound's panel hangs below the timeline: the window stretches down for it
+  if (PHONE || !renderer.xr.isPresenting) return 0;
+  const base = [760, 1040, 1320][state.edTall||0] || 760, extra = state.edAud ? (state.edAud.key === 'music' ? 216 : state.edAud.lane ? 166 : 170) : 0, h = base + extra, Wc = editorCanvas.width;
+  if (editorWin._geoH !== h){ editorCanvas.height = h; editorWin.ch = h; editorWin._geoH = h; editorWin.mesh.geometry.dispose();
+    const geo = new THREE.PlaneGeometry(1.15, 1.15*h/Wc); geo.translate(0, -1.15*extra/Wc/2, 0); editorWin.mesh.geometry = geo; editorWin.tex.dispose(); editorWin.tex.needsUpdate = true; }
+  return extra;
+}
 function drawEditorWinInner(){
-  const win = editorWin, W = win.cw; g = win.ctx; hits = [];
+  const win = editorWin, W = win.cw; g = win.ctx; hits = []; const edX = edExtraVR();
   if (PHONE) g.setTransform(2,0,0,2,0,0); else g.setTransform(1,0,0,1,0,0);
   g.clearRect(0,0,W,win.ch); panelBg(0,0,W,win.ch,22);
   const fit = yEnd => { if (!PHONE) return; const need = Math.max(400, Math.ceil(yEnd + 20)); if (Math.abs(need - win.ch) > 8){ win.ch = need; editorCanvas.height = need*2; requestUI(); } };
@@ -15015,7 +15152,7 @@ function drawEditorWinInner(){
   else {
     let y = editorButtons(16, 60, W-32, true);
     y = drawEditor(16, y+4, W-32, true) + 10;
-    if (state.edAud){ const ye = drawSoundPanel(16, PHONE || W < 1212 ? y : Math.min(y, win.ch - (state.edAud.key === 'music' ? 206 : 156)), W-32); fit(ye); win.hits = hits; win.tex.needsUpdate = true; g = menuCtx; return; }
+    if (state.edAud){ const ye = drawSoundPanel(16, edX ? win.ch - edX + 4 : PHONE || W < 1212 ? y : Math.min(y, win.ch - (state.edAud.key === 'music' ? 206 : 156)), W-32); fit(ye); win.hits = hits; win.tex.needsUpdate = true; g = menuCtx; return; }
     const c = clipById(shots.clipSel), narrow = W < 1000, lw = narrow ? W-32 : (W-32)*0.55;
     if (c && (PHONE || y < win.ch-70)){ clipTrim(16, y, lw); }
     if (!c && (PHONE || y < win.ch-60) && shots.seq.length){ const armed = state.confirm==='emptytl';   // start the edit over, keep everything recorded
@@ -16449,7 +16586,7 @@ function desktopRender(){
   if (!loaded){ const L = makeLayer('Ground', 0.1); state.activeWorld = L.id; genIsland(L); setAspect('1:1'); }
   window.__envReady = true; for (const L of layers) if (layerShiny(L) && L.mat){ L.mat.envMap = skyTex; L.mat.needsUpdate = true; }
   requestUI(); checkUpdate(); setInterval(checkUpdate, 5*60*1000);
-  window.__cmm = {snapTurn, rig, drawSub, wsGet:()=>ws, chains, chainClick, updateChains, rebuildStroke, setLayerMat, activeLayer, stackMissingTakes, nextTakeNo, armsOf, hexRgb, drawKbWin, kbCanvas, smoothSamples, motionStats, trackWith, trRaw, smAmt, fixSkitters, setPartSmooth, mvRows, mvSegs, trOf, scenes:()=>scenes, curScene:()=>curScene, undo, wsU, musicPos, musicSpeedAt, buildStrokeMesh, turnUpq, DOODLES, state, shots, show, views, layers:()=>layers, applyOp, dirty, serialize, deserialize, rig, camera, scene, undo, redo, controls,
+  window.__cmm = {snapTurn, rig, drawSub, splitVoiceAt, facePuppet, drawCapTimeline, wsGet:()=>ws, chains, chainClick, updateChains, rebuildStroke, setLayerMat, activeLayer, stackMissingTakes, nextTakeNo, armsOf, hexRgb, drawKbWin, kbCanvas, smoothSamples, motionStats, trackWith, trRaw, smAmt, fixSkitters, setPartSmooth, mvRows, mvSegs, trOf, scenes:()=>scenes, curScene:()=>curScene, undo, wsU, musicPos, musicSpeedAt, buildStrokeMesh, turnUpq, DOODLES, state, shots, show, views, layers:()=>layers, applyOp, dirty, serialize, deserialize, rig, camera, scene, undo, redo, controls,
     setPhase, openPage, startRecording, stopRecording, startPlay, stopPlay, exportMP4, filmLength, newScene, setAspect,
     newCharacter, placeChar, deleteChar, startShowRec, cutShowRec, playShow, stopShow, startCharGrab, moveCharGrab, endCharGrab, findCharAt,
     layerById, charById, addKeyAt, deleteKey, lensNudge, findBlockAt, startBlockGrab, moveBlockGrab, endBlockGrab, beginStroke, setTool, activeLayer,
