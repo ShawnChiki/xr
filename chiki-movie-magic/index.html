@@ -196,7 +196,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '655';
+const VERSION = '656';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -433,6 +433,7 @@ async function bxFinish(X){
   if (X.extra && X.extra.views) o.views = X.extra.views;
   const keepEx = {res:shots.res, fps:shots.fps, small:shots.small, q:shots.q, fmt:shots.fmt, punch:shots.punch, exportGrid:shots.exportGrid};
   netMute++; try { if (show.embodied) show.embodied = null; deserialize(o); } finally { netMute--; }
+  { const bad = sceneCheck(X.extra && X.extra.scn); if (bad){ toast('⚠ '+bad+'. Screenshot this for Claude, then send again.'); state.toastT = 20; } }
   const first = !NET.synced;
   NET.synced = true; netPose.clear(); netHash.clear();
   if (X.extra && X.extra.then === 'keep'){ netStatus(''); const nm = await keepWorldHere(o); state.worldId = NET.keptId;
@@ -465,9 +466,14 @@ async function keepWorldHere(o){
 }
 const missingVoices = () => show.audio.filter(a => !a.b64).length + scenes.reduce((n, sc) => n + (sc.id === curScene ? 0 : (sc.audio||[]).filter(a => !a.b64).length), 0);
 const DEVICE = () => PHONE ? 'phone' : TOUCH() ? 'tablet' : 'computer';
+function sceneSummary(){ stashScene(); return scenes.map(sc => [sc.id, sc.name, shots.takes.filter(t => (t.sceneId ?? 1) === sc.id).length, (sc.audio || []).length]); }
+function sceneCheck(want){   // after a world arrives: every scene the headset has should be here too
+  if (!want) return ''; const miss = want.filter(([id, nm, tk]) => { const sc = sceneById(id); return !sc || shots.takes.filter(t => (t.sceneId ?? 1) === id).length < tk; });
+  if (!miss.length) return ''; const msg = 'Missing after sending: '+miss.map(([id, nm, tk, au]) => nm+' (#'+id+', '+tk+' takes, '+au+' voices)').join(', ');
+  console.warn(msg, JSON.stringify(want), JSON.stringify(scenes.map(sc => [sc.id, sc.name]))); NET.lastMiss = msg; return msg; }
 function sendAllToPhone(to){
   netTick(true); const W = worldForPlayer();
-  for (const id of (to ? [to] : Object.keys(NET.conns))) bxOffer(id, 'snap', W.json, {views:W.views, then:'keep'});
+  for (const id of (to ? [to] : Object.keys(NET.conns))) bxOffer(id, 'snap', W.json, {views:W.views, then:'keep', scn:sceneSummary()});
   toast('Sending everything. Keep the headset on until it says it got everything.'); requestUI();
 }
 function guestExport(kind){
@@ -481,7 +487,7 @@ function hostWelcome(c){
   NET.conns[c.peer] = c; NET.peers.set(c.peer, {id:c.peer, n, av:null});
   const W = worldForPlayer();
   netSend({t:'welcome', n, code:NET.code}, c.peer);
-  bxOffer(c.peer, 'snap', W.json, {views:W.views});
+  bxOffer(c.peer, 'snap', W.json, {views:W.views, scn:sceneSummary()});
   netMetaSig = ''; netLastPose.clear();
   toast(playerName(n)+' joined'); requestUI();
 }
@@ -7691,7 +7697,14 @@ function deserialize(o){
   else { shots.takes=[]; shots.seq=[]; shots.sel=null; }
   show.tracks = sh.tracks||{}; show.audio = sh.audio||[]; show.music = sh.music || {song:-1, speed:1, vol:0.5}; show.charSeq = Math.max(show.charSeq, sh.charSeq||1); show.audioSeq = sh.audioSeq||1;
   for (const a of show.audio){ delete a._decoding; delete a._peaks; }
-  if (o.scenes && o.scenes.length){ scenes = o.scenes.map(x=>({...x})); for (const x of scenes) for (const a of (x.audio||[])){ delete a._decoding; delete a._peaks; } sceneSeq = o.sceneSeq || (Math.max(...scenes.map(x=>x.id))+1); curScene = -1; loadScene(o.curScene ?? scenes[0].id); }
+  if (o.scenes && o.scenes.length){ scenes = o.scenes.map(x=>({...x}));
+    { const seen = new Set(); let mx = Math.max(0, ...scenes.map(x => typeof x.id === 'number' && isFinite(x.id) ? x.id : 0));   // every scene gets its own number, so the ◀ ▶ arrows reach it
+      const tIds = [...new Set((shots.takes || []).map(t => t.sceneId ?? 1))], used = id => scenes.some(y => y.id === id) || seen.has(id);
+      scenes.forEach((x, i) => { if (typeof x.id !== 'number' || !isFinite(x.id) || seen.has(x.id)){ const was = x.id, free = tIds.filter(id => !used(id)).sort((a, b) => Math.abs(a - i - 1) - Math.abs(b - i - 1));   // a number its camera takes still point at, if one is free
+        x.id = free.length ? free[0] : i === 0 && !used(1) ? 1 : ++mx; mx = Math.max(mx, x.id); console.warn('scene id fixed', was, '→', x.id); if (o.curScene === was) o.curScene = x.id; } seen.add(x.id); });
+      const ids = new Set(scenes.map(x => x.id)), lost = [...new Set((shots.takes || []).map(t => t.sceneId ?? 1))].filter(id => !ids.has(id));
+      for (const id of lost){ scenes.splice(id === 1 ? 0 : scenes.length, 0, {id, name:'Scene '+id+' (found)', tracks:{}, audio:[], places:{}}); console.warn('scene rebuilt from its camera takes', id); }
+      if (o.sceneSeq != null && o.sceneSeq <= Math.max(...scenes.map(x => x.id))) o.sceneSeq = Math.max(...scenes.map(x => x.id)) + 1; } for (const x of scenes) for (const a of (x.audio||[])){ delete a._decoding; delete a._peaks; } sceneSeq = o.sceneSeq || (Math.max(...scenes.map(x=>x.id))+1); curScene = -1; loadScene(o.curScene ?? scenes[0].id); }
   else { scenes = [{id:1, name:'Scene 1', tracks:show.tracks, audio:show.audio, places:null}]; curScene = 1; sceneSeq = 2; }
   // v0.3 saves: puppets made of world layers, and moving world layers, become characters
   if (!sh.chars && (o.v||0) < 5){
