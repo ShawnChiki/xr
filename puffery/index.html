@@ -182,7 +182,7 @@ function applyFonts() {
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);   // sentences and lists: a plain font, easiest to read (Shawn's fonts are for headers, buttons, names and links)
 // the panels are drawn on canvases, which don't wait for fonts: once Shawn's fonts are in, draw everything again
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); refreshButtons(); PM.dispKey = ''; } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Puffery', short: 'puffery', site: 'shawnchiki.github.io/xr/puffery', version: 'v0.2', key: 'puffery', peerPrefix: 'puffery-' };
+const APP = { name: 'Puffery', short: 'puffery', site: 'shawnchiki.github.io/xr/puffery', version: 'v0.3', key: 'puffery', peerPrefix: 'puffery-' };
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -1526,6 +1526,30 @@ function cutOpen(M, seg, p) {
   }
   T.cut = cut; return T;
 }
+// ---- no overlaps: where a 2D outline crosses itself (segments in a grid so long outlines stay quick)
+function segHit(a, b, c, d) {   // where segments ab and cd cross (not just touch at an end), or null
+  const rx = b[0] - a[0], ry = b[1] - a[1], sx = d[0] - c[0], sy = d[1] - c[1], den = rx * sy - ry * sx; if (Math.abs(den) < 1e-18) return null;
+  const qx = c[0] - a[0], qy = c[1] - a[1], t = (qx * sy - qy * sx) / den, u = (qx * ry - qy * rx) / den; return t > 1e-9 && t < 1 - 1e-9 && u > 1e-9 && u < 1 - 1e-9 ? [a[0] + rx * t, a[1] + ry * t] : null;
+}
+function loopCrossings(P, first) {   // pairs [i, j, point] where edge i (P[i]→P[i+1]) crosses edge j; with first, stops at one
+  const n = P.length, out = []; if (n < 4) return out; let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity, L = 0;
+  for (let i = 0; i < n; i++) { const q = P[i], r = P[(i + 1) % n]; x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); L += Math.hypot(r[0] - q[0], r[1] - q[1]); }
+  const cs = Math.max((L / n) * 2, (Math.max(x1 - x0, y1 - y0) || 1) / 256), gw = Math.floor((x1 - x0) / cs) + 1, grid = new Map(), seen = new Set();
+  for (let i = 0; i < n; i++) { const q = P[i], r = P[(i + 1) % n], ax = Math.floor((Math.min(q[0], r[0]) - x0) / cs), bx = Math.floor((Math.max(q[0], r[0]) - x0) / cs), ay = Math.floor((Math.min(q[1], r[1]) - y0) / cs), by = Math.floor((Math.max(q[1], r[1]) - y0) / cs);
+    for (let gy = ay; gy <= by; gy++) for (let gx = ax; gx <= bx; gx++) { const k = gy * gw + gx; let cell = grid.get(k); if (!cell) grid.set(k, (cell = []));
+      for (const j of cell) { if (Math.abs(i - j) < 2 || Math.abs(i - j) === n - 1) continue; const key = j * n + i; if (seen.has(key)) continue; seen.add(key);
+        const h = segHit(P[j], P[(j + 1) % n], q, r); if (h) { out.push([j, i, h]); if (first) return out; } }
+      cell.push(i); } }
+  return out;
+}
+// tidy an outline that loops over itself in small places (a seam allowance grown round a tight inside corner): cut each small loop off
+function untangle(P) {
+  let Q = P.map((q) => q.slice());
+  for (let guard = 0; guard < 200; guard++) { const n = Q.length, X = loopCrossings(Q, false); if (!X.length || n < 4) break;
+    let best = null, bl = Infinity; for (const [i, j, h] of X) { const inner = j - i, outer = n - inner; const l = Math.min(inner, outer); if (l < bl) { bl = l; best = [i, j, h, inner <= outer]; } }
+    const [i, j, h, cutInner] = best; Q = cutInner ? Q.slice(0, i + 1).concat([h], Q.slice(j + 1)) : [h].concat(Q.slice(i + 1, j + 1)); }
+  return Q;
+}
 function* flattenPanel(M, seg, p) {
   const T = cutOpen(M, seg, p), n = T.nv, X = T.X;
   if (!T.loops.length) return { p, ok: false, why: 'closed', T };
@@ -1545,7 +1569,7 @@ function* flattenPanel(M, seg, p) {
   if (inn.length) { const ent = new Map(), bx = new Float64Array(inn.length), by = new Float64Array(inn.length);
     inn.forEach((v, r) => { ent.set(r + ',' + r, nb[v].size); for (const w of nb[v]) { if (isB[w]) { bx[r] += U[w * 2]; by[r] += U[w * 2 + 1]; } else ent.set(r + ',' + ix[w], -1); } });
     const A = csr(inn.length, ent), sx = new Float64Array(inn.length), sy = new Float64Array(inn.length);
-    cg(inn.length, A.rowStart, A.cols, A.vals, bx, sx, 400, 1e-7); yield 0.2; cg(inn.length, A.rowStart, A.cols, A.vals, by, sy, 400, 1e-7);
+    cg(inn.length, A.rowStart, A.cols, A.vals, bx, sx, 1500, 1e-10); yield 0.2; cg(inn.length, A.rowStart, A.cols, A.vals, by, sy, 1500, 1e-10);
     inn.forEach((v, r) => { U[v * 2] = sx[r]; U[v * 2 + 1] = sy[r]; }); }
   yield 0.3;
   // as-rigid-as-possible: turn each triangle's true shape to best match, then solve for the corners
@@ -1554,8 +1578,15 @@ function* flattenPanel(M, seg, p) {
   for (let v = 0; v < n; v++) add(v, v, 1e-7);
   const L = csr(n, ent), ux = new Float64Array(n), uy = new Float64Array(n), bx = new Float64Array(n), by = new Float64Array(n), Rt = new Float64Array(T.nt * 2);
   for (let v = 0; v < n; v++) { ux[v] = U[v * 2]; uy[v] = U[v * 2 + 1]; }
-  const iters = n > 6000 ? 6 : 10;
+  // every step keeps the cut outline from crossing over itself (a piece of fabric can't overlap itself):
+  // a step that would is shortened until it doesn't. Tutte's start (on a circle) never crosses.
+  const loopsV = T.loops, crossN = (X2, Y2) => loopsV.reduce((a, lp) => a + loopCrossings(lp.map((v) => [X2[v], Y2[v]]), false).length, 0);
+  let nX = crossN(ux, uy);
+  const clean = (X2, Y2) => (nX ? crossN(X2, Y2) <= nX : !loopsV.some((lp) => loopCrossings(lp.map((v) => [X2[v], Y2[v]]), true).length));
+  let blocked = false; const px = new Float64Array(n), py = new Float64Array(n);
+  const iters = n > 6000 ? 8 : 14;
   for (let it = 0; it < iters; it++) {
+    px.set(ux); py.set(uy);
     for (let i = 0; i < T.nt; i++) { let s00 = 0, s01 = 0, s10 = 0, s11 = 0;
       for (let k = 0; k < 3; k++) { const w = cot[i * 3 + k], ka = (k + 1) % 3, kb = (k + 2) % 3, a = T.F[i * 3 + ka], b = T.F[i * 3 + kb];
         const du = ux[a] - ux[b], dv = uy[a] - uy[b], dx = loc[i * 6 + ka * 2] - loc[i * 6 + kb * 2], dy = loc[i * 6 + ka * 2 + 1] - loc[i * 6 + kb * 2 + 1];
@@ -1567,8 +1598,13 @@ function* flattenPanel(M, seg, p) {
         const dx = loc[i * 6 + ka * 2] - loc[i * 6 + kb * 2], dy = loc[i * 6 + ka * 2 + 1] - loc[i * 6 + kb * 2 + 1], rx = c * dx - s * dy, ry = s * dx + c * dy;
         bx[a] += w * rx; by[a] += w * ry; bx[b] -= w * rx; by[b] -= w * ry; } }
     cg(n, L.rowStart, L.cols, L.vals, bx, ux, 150, 1e-6); cg(n, L.rowStart, L.cols, L.vals, by, uy, 150, 1e-6);
+    if (!clean(ux, uy)) { let ok = false; const nx = ux.slice(), ny = uy.slice();
+      for (let t = 0.5; t > 0.01 && !ok; t *= 0.5) { for (let v = 0; v < n; v++) { ux[v] = px[v] + (nx[v] - px[v]) * t; uy[v] = py[v] + (ny[v] - py[v]) * t; } ok = clean(ux, uy); }
+      if (!ok) { ux.set(px); uy.set(py); blocked = true; yield 0.3 + (0.7 * (it + 1)) / iters; break; } blocked = true; }
+    if (nX) nX = crossN(ux, uy);
     yield 0.3 + (0.7 * (it + 1)) / iters;
   }
+  const overlap = crossN(ux, uy) > 0;
   // right side up (seen from outside), centred
   let sa = 0; for (let i = 0; i < T.nt; i++) { const a = T.F[i * 3], b = T.F[i * 3 + 1], c = T.F[i * 3 + 2]; sa += (ux[b] - ux[a]) * (uy[c] - uy[a]) - (uy[b] - uy[a]) * (ux[c] - ux[a]); }
   let mx = 0, my = 0; for (let v = 0; v < n; v++) { mx += ux[v] / n; my += uy[v] / n; }
@@ -1584,7 +1620,7 @@ function* flattenPanel(M, seg, p) {
   {   // the stretch nearly all of the panel stays under (90% of its area), so a few sliver triangles don't count
     const ord = Array.from(str.keys()).sort((p1, p2) => str[p1] - str[p2]); let acc = 0;
     for (const i of ord) { const a = T.F[i * 3], b = T.F[i * 3 + 1], c = T.F[i * 3 + 2]; acc += v3.len(v3.cross(v3.sub(X[b], X[a]), v3.sub(X[c], X[a]))) / 2; worst = str[i]; if (acc >= a3 * 0.9) break; } }
-  return { p, ok: true, T, U, loop, stretch: worst, mean: sum / (a3 || 1), str, sgn, area: a3, area2: a2, genus: T.euler !== 1 };
+  return { p, ok: true, T, U, loop, stretch: worst, mean: sum / (a3 || 1), str, sgn, area: a3, area2: a2, genus: T.euler !== 1, blocked, overlap };
 }
 function* flattenAll(M, seg) { const out = []; for (let p = 0; p < seg.n; p++) { const g = flattenPanel(M, seg, p); let r = g.next(); while (!r.done) { yield (p + r.value) / seg.n; r = g.next(); } out.push(r.value); } return out; }
 // long jobs run a little each frame, so the headset stays smooth; PM.prog shows how far along
@@ -1629,12 +1665,14 @@ function patLayout() {
     runs.forEach((r, ri) => { r.name = f.p + 1 + LET(ri); for (const i of r.idx) if (he[i].he >= 0) owner.set(he[i].he, [f.p, ri]); });
     // turn the panel so it is as narrow as it can be across the roll
     // the cut edge follows the mesh, so it zigzags a little: smooth it, keeping the corners where edges meet
-    const U = f.U, fixed = new Set(runs.map((r) => r.idx[0])); let pts = loop.map((v) => [U[v * 2], U[v * 2 + 1]]);
-    for (let k = 0; k < 8; k++) pts = pts.map((q, i) => (fixed.has(i) ? q : [q[0] * 0.5 + (pts[(i - 1 + n) % n][0] + pts[(i + 1) % n][0]) * 0.25, q[1] * 0.5 + (pts[(i - 1 + n) % n][1] + pts[(i + 1) % n][1]) * 0.25]));
+    const U = f.U, fixed = new Set(runs.map((r) => r.idx[0])), raw = loop.map((v) => [U[v * 2], U[v * 2 + 1]]); let pts = raw;
+    for (const passes of [8, 4, 2, 0]) {   // as smooth as it can be without the outline touching itself (narrow darts)
+      pts = raw; for (let k = 0; k < passes; k++) pts = pts.map((q, i) => (fixed.has(i) ? q : [q[0] * 0.5 + (pts[(i - 1 + n) % n][0] + pts[(i + 1) % n][0]) * 0.25, q[1] * 0.5 + (pts[(i - 1 + n) % n][1] + pts[(i + 1) % n][1]) * 0.25]));
+      if (!loopCrossings(pts, true).length) break; }
     let best = 0, bh = Infinity;
     for (let a = 0; a < 180; a += 3) { const c = Math.cos((a * Math.PI) / 180), s = Math.sin((a * Math.PI) / 180); let lo = Infinity, hi = -Infinity; for (const q of pts) { const y = q[0] * s + q[1] * c; lo = Math.min(lo, y); hi = Math.max(hi, y); } if (hi - lo < bh - 1e-9) { bh = hi - lo; best = a; } }
     const c = Math.cos((best * Math.PI) / 180), s = Math.sin((best * Math.PI) / 180), rot = (q) => [q[0] * c - q[1] * s, q[0] * s + q[1] * c];
-    const out = pts.map(rot), cut = offsetPoly(out, S.allow / 100), rotA = (best * Math.PI) / 180;
+    const out = pts.map(rot), cut = untangle(offsetPoly(out, S.allow / 100)), rotA = (best * Math.PI) / 180;
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity; for (const q of cut) { x0 = Math.min(x0, q[0]); y0 = Math.min(y0, q[1]); x1 = Math.max(x1, q[0]); y1 = Math.max(y1, q[1]); }
     // edge names in the middle of each edge (just inside), and notches at the same spots on both panels of a seam
     const X = T.X, notches = [], names = [], step = S.notch / 100;
@@ -1647,7 +1685,7 @@ function patLayout() {
         for (let d = step; d < tot - step * 0.3; d += step) notches.push(at(fwd ? d : tot - d)); }
       r.len = tot;
     }
-    return { p: f.p, ok: true, f, he, runs, names, out, cut, notches, rot: rotA, col: cols[f.p], box: [x0, y0, x1, y1], w: x1 - x0, h: y1 - y0, stretch: f.stretch, genus: f.genus, area: f.area };
+    return { p: f.p, ok: true, f, he, runs, names, out, cut, notches, rot: rotA, col: cols[f.p], box: [x0, y0, x1, y1], w: x1 - x0, h: y1 - y0, stretch: f.stretch, genus: f.genus, area: f.area, tight: f.blocked || f.overlap };
   });
   for (const P of parts) if (P.ok) for (const r of P.runs) { const h0 = P.he[r.idx[0]].he; if (h0 < 0) continue; const t = (h0 / 3) | 0, u = M.nb[h0]; if (u < 0) continue;
     let opp = -1; for (let jj = 0; jj < 3; jj++) if (M.nb[u * 3 + jj] === t) opp = u * 3 + jj; const o = owner.get(opp); if (o && parts[o[0]].ok) r.mate = parts[o[0]].runs[o[1]].name; }
@@ -1662,6 +1700,7 @@ function patLayout() {
     if (!P.ok) warn.push(P.why === 'closed' ? `${nm} is closed all round with no seam: draw a seam on it so it can open out flat.` : `${nm} couldn’t be laid flat.`);
     else { if (P.over) warn.push(`${nm} is wider than the ${LEN(W * 100)} roll: split it with a seam.`);
       if (P.genus) warn.push(`${nm} wraps around a hole: draw a seam across it.`);
+      if (P.tight && P.stretch > 0.15) warn.push(`${nm} curls round so far that laid flat it would overlap itself, so it’s held open and squashed: split it with a seam across the curl.`);
     } }
   { const st = parts.filter((P) => P.ok && P.stretch > 0.06).sort((a, b) => b.stretch - a.stretch);
     if (st.length) warn.push(`${st.length === 1 ? 'Panel ' + (st[0].p + 1) + ' has' : st.length + ' panels have'} to stretch more than 6% to lie flat (the most: panel ${st[0].p + 1}, ${Math.round(st[0].stretch * 100)}%). Rounder parts need more, smaller panels: add seams or darts across them, or more panels in Auto seams.`); }
@@ -4115,6 +4154,7 @@ const PAGES = {
       if (!fl) L.text(busyText() || 'Working out the stretch…', { size: 22, weight: 800 });
       else { const bad = fl.filter((f) => f.stretch > 0.06).sort((a, b) => b.stretch - a.stretch);
         L.text(bad.length ? `Most stretch: ${bad.slice(0, 4).map((f) => `panel ${f.p + 1} ${Math.round(f.stretch * 100)}%`).join(', ')}. Split those with a seam or a dart through the red.` : 'Every panel fits within 6%: good to sew.', { size: 22, col: bad.length ? C.red : '#0E7A30', weight: 800 });
+        const curl = fl.filter((f) => (f.blocked || f.overlap) && f.stretch > 0.15); if (curl.length) L.text(`Panel${curl.length > 1 ? 's' : ''} ${curl.map((f) => f.p + 1).join(', ')} curl${curl.length > 1 ? '' : 's'} round so far that flat ${curl.length > 1 ? 'they' : 'it'} would overlap: add a seam across the curl.`, { size: 22, col: C.red });
         const nf = PM.flat.filter((f) => f && !f.ok).length; if (nf) L.text(`${nf} panel${nf > 1 ? 's' : ''} can’t lie flat at all (closed all round): add a seam that cuts ${nf > 1 ? 'them' : 'it'} open.`, { size: 22, col: C.red }); } }
     L.help(inXR ? 'Trigger draws with the tip of your controller touching the clay, or with the laser from further away. A swaps Draw and Erase, B picks the Colour tool; hold B for every tool.' : 'Drag on the sculpt to draw a seam. End it on another seam (or close it into a loop) to cut off a panel; a seam that stops inside a panel makes a dart.');
     L.group('Auto seams'); L.settings('seams', 'Auto seams');
@@ -4320,7 +4360,7 @@ const ABOUT = [
     how: ['Add and Carve press the brush shape into the clay or cut it out. Inflate and Deflate grow or shrink the surface where you brush; Smooth evens it out; Pull drags clay with your hand.', 'Mirror copies every stroke across the middle.', 'Undo keeps the last 40 to 80 changes.'],
     based: [['Voxels and volume sculpting (Adobe Medium, SculptrVR)', WIKI('Voxel')], ['Surface nets: Sarah Gibson, “Constrained elastic surface nets” (1998)', WIKI('Isosurface')], ['Signed distance fields for brush shapes', WIKI('Signed_distance_function')]] },
   { cat: 'Seams, panels and patterns', built: ['Plain geometry in this page.'],
-    how: ['Seams are points on the surface. Wherever a seam runs between two triangles, they belong to different panels; a seam that stops inside a panel is a dart.', 'Each panel is laid flat: a Tutte layout first (it never folds over), then as-rigid-as-possible steps that keep every length as true as they can. Panels with two edges (bands) are cut open along their shortest line.', 'Auto seams grows panels that each face one way, and stops them at inward creases.', 'Rolls: each colour is its own fabric roll; panels are turned to be as narrow as they can across it.'],
+    how: ['Seams are points on the surface. Wherever a seam runs between two triangles, they belong to different panels; a seam that stops inside a panel is a dart.', 'Each panel is laid flat: a Tutte layout first (it never folds over), then as-rigid-as-possible steps that keep every length as true as they can. Any step that would make the outline cross itself is shortened, so a cut piece never overlaps itself; the seam allowance trims its own little loops at tight inside corners. Panels with two edges (bands) are cut open along their shortest line.', 'Auto seams grows panels that each face one way, and stops them at inward creases.', 'Rolls: each colour is its own fabric roll; panels are turned to be as narrow as they can across it.'],
     based: [['Tutte embedding (W. T. Tutte, 1963)', WIKI('Tutte_embedding')], ['As-rigid-as-possible parameterisation (Liu, Zhang, Xu, Gotsman & Gortler, 2008)', WIKI('As-rigid-as-possible')], ['Variational shape approximation (Cohen-Steiner, Alliez & Desbrun, 2004)', WIKI('Mesh_segmentation')], ['Smoothing panel borders: the Potts model, where borders shorten like soap films and meet near 120°', WIKI('Potts_model')], ['Conjugate gradients (Hestenes & Stiefel, 1952)', WIKI('Conjugate_gradient_method')], ['Notches and seam allowance in pattern making', WIKI('Pattern_(sewing)')], ['Developable surfaces: what lies flat without stretching', WIKI('Developable_surface')]] },
   { cat: 'The inflation test', built: ['A small physics engine in this page, running in a Web Worker so the headset stays smooth.'],
     how: ['The fabric is a mesh whose lengths are the cut panels’ lengths, so it inflates the way the sewn-up patterns would, not the way your sculpt looks.', 'Air: airtight (sealed at a pressure) or a blower against leaks through seams, cloth and holes. The pressure follows the volume (Boyle’s law). Helium pushes up harder higher up, which is what makes it float.', 'Fabric stretches as stiff as the real cloth, goes slack when squashed, and weighs what it weighs. Ropes, floor, ceiling and wall hold it.', 'Tension comes from Laplace’s law (pressure = 2 × tension × curvature), against the fabric’s strength.', 'Fabric numbers are typical values for each kind, not test results: check with your fabric supplier.'],
