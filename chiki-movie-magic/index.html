@@ -196,7 +196,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '660';
+const VERSION = '661';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -1234,7 +1234,7 @@ function pitchBuf(c, buf){
 
 const state = {
   phase:'build', page:'tools', dialOpen:false,
-  tool:'clay', lastTool:'smooth', lastSculpt:'clay', carve:false,
+  tool:'clay', lastTool:'smooth', lastSculpt:'clay', carve:false, deflate:false,
   size:0.08, strength:0.6, color:'#ff9500',
   doodle:'tube', doodleSize:0.012,
   blockMode:'stamp', blockShape:'cube', blockSize:0.1, blockSnap:true, blockMix:false,
@@ -1783,6 +1783,7 @@ function applyOp(op, undoMap){
   if (!netQuiet() && layerById(op.L)) netOps.push(op);
   netInOp++; try { applyOp0(op, undoMap); } finally { netInOp--; }
 }
+const NB6 = [[1,0,0],[-1,0,0],[0,1,0],[0,-1,0],[0,0,1],[0,0,-1]];
 function applyOp0(op, undoMap){
   const L = layerById(op.L); if (!L) return;
   const VS = L.vs;
@@ -1793,12 +1794,13 @@ function applyOp0(op, undoMap){
   const g1 = [Math.ceil (px/VS + rv + pad), Math.ceil (py/VS + rv + pad), Math.ceil (pz/VS + rv + pad)];
   const c0 = g0.map(v=>Math.floor(v/CN)), c1 = g1.map(v=>Math.floor(v/CN));
   const col = op.col, s = op.s, mt = op.mt || null, fin = op.fin;   // fin: the brush's texture (undefined = leave textures alone)   // mt: the brush's metal & shine, laid down like its colour
-  const writes = [];
+  const writes = [], infl = [];
   let changed = false;
   for (let cz=c0[2]; cz<=c1[2]; cz++) for (let cy=c0[1]; cy<=c1[1]; cy++) for (let cx=c0[0]; cx<=c1[0]; cx++){
-    let ch = getChunk(L, cx,cy,cz, op.t==='clay');
+    const grow = op.t==='clay' || op.t==='inflate';
+    let ch = getChunk(L, cx,cy,cz, grow);
     if (!ch) continue;
-    if (!ch.d && op.t!=='clay') continue;
+    if (!ch.d && !grow) continue;
     const bx=cx*CN, by=cy*CN, bz=cz*CN;
     const lx0=Math.max(0,g0[0]-bx), lx1=Math.min(CN-1,g1[0]-bx);
     const ly0=Math.max(0,g0[1]-by), ly1=Math.min(CN-1,g1[1]-by);
@@ -1836,6 +1838,16 @@ function applyOp0(op, undoMap){
             if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null, f:ch.f ? ch.f.slice() : null});
             ch.d[i] = old + (target-old)*s;
             changed = true;
+          } else if (op.t==='inflate' || op.t==='deflate'){   // the surface swells out (or sinks in) along itself, keeping its shape and colours
+            if (field <= 0) continue;
+            const gx=bx+lx, gy=by+ly, gz=bz+lz, inf = op.t==='inflate';
+            let nb = inf ? -DMAX : DMAX;
+            for (const v of [sampleD(L,gx+1,gy,gz), sampleD(L,gx-1,gy,gz), sampleD(L,gx,gy+1,gz), sampleD(L,gx,gy-1,gz), sampleD(L,gx,gy,gz+1), sampleD(L,gx,gy,gz-1)]) nb = inf ? Math.max(nb, v) : Math.min(nb, v);
+            const q = inf ? Math.max(old, nb-1) : Math.min(old, nb+1);
+            if (inf ? q <= -DMAX+0.2 : q >= DMAX-0.2) continue;   // only where there's clay to grow from (or a surface to sink)
+            const w = clamp(field/Math.max(1,rv*0.5),0,1)*s, nv = clamp(q + (inf ? 0.3 : -0.3)*w, -DMAX, DMAX);
+            if (Math.abs(nv-old) < 1e-3) continue;
+            infl.push(ch, i, nv, gx, gy, gz, old);
           } else if (op.t==='smooth'){
             if (field <= 0) continue;
             const gx=bx+lx, gy=by+ly, gz=bz+lz;
@@ -1874,6 +1886,20 @@ function applyOp0(op, undoMap){
     const ch=writes[w];
     if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null, f:ch.f ? ch.f.slice() : null});
     ch.d[writes[w+1]] = writes[w+2]; changed = true;
+  }
+  for (let w=0; w<infl.length; w+=7){
+    const ch = infl[w], i = infl[w+1], nv = infl[w+2], old = infl[w+6];
+    if (undoMap && !undoMap.has(ch.k)) undoMap.set(ch.k, ch.d ? {d:ch.d.slice(), c:ch.c.slice(), m:ch.m ? ch.m.slice() : null, f:ch.f ? ch.f.slice() : null} : null);
+    alloc(ch);
+    if (old < 0 && nv > -0.6){   // newly near the surface: take the colour of the clay it grew from
+      const gx = infl[w+3], gy = infl[w+4], gz = infl[w+5]; let bd = -Infinity, bc = null, bi = 0;
+      for (const [dx,dy,dz] of NB6){ const X = gx+dx, Y = gy+dy, Z = gz+dz, ccx = Math.floor(X/CN), ccy = Math.floor(Y/CN), ccz = Math.floor(Z/CN), nc = L.chunks.get(ckey(ccx,ccy,ccz));
+        if (!nc || !nc.d) continue; const j = (X-ccx*CN) + CN*((Y-ccy*CN) + CN*(Z-ccz*CN)); if (nc.d[j] > bd){ bd = nc.d[j]; bc = nc; bi = j; } }
+      if (bc && bd > old){ ch.c[i*3] = bc.c[bi*3]; ch.c[i*3+1] = bc.c[bi*3+1]; ch.c[i*3+2] = bc.c[bi*3+2];
+        if (bc.m){ if (!ch.m) ch.m = new Uint8Array(CN3*3); ch.m[i*3] = bc.m[bi*3]; ch.m[i*3+1] = bc.m[bi*3+1]; ch.m[i*3+2] = bc.m[bi*3+2]; }
+        if (bc.f && bc.f[bi]){ if (!ch.f) ch.f = new Uint8Array(CN3); ch.f[i] = bc.f[bi]; } }
+    }
+    ch.d[i] = nv; changed = true;
   }
   if (changed && mt && mt[0]) markShiny(L);
   if (changed){
@@ -4282,7 +4308,7 @@ function magicTo(pW, rWorld){   // the magic eraser: carve clay and clear doodle
   stroke.last = pW.clone();
 }
 function stamp(p, r, pressure){
-  const t = state.tool==='clay' ? (state.carve ? 'carve' : 'clay') : state.tool;
+  const t = state.tool==='clay' ? (state.carve ? 'carve' : 'clay') : state.tool==='inflate' ? (state.deflate ? 'deflate' : 'inflate') : state.tool;
   applyOp({t, L:stroke.L.id, p:[p.x,p.y,p.z], r: t==='spray' ? r*1.4 : r, s:clamp(0.35+0.65*pressure,0.02,1), col:(t==='paint' || t==='spray') && state.paintNoCol ? null : hexRgb(state.color), mt:brushMt(), fin:brushFin(), seed: t==='spray' ? Math.random()*1000 : 0}, stroke.map);
   if (t==='carve' && eraseInside(stroke.L, p, r)) stroke.strokesChanged = true;
   if ((t==='paint' || t==='spray') && recolorAt(stroke.L, p, r)) stroke.strokesChanged = true;
@@ -4607,15 +4633,16 @@ function redo(){
 function setTool(t){
   if (stroke) endStroke(true);
   if (t!==state.tool){ state.lastTool=state.tool; state.tool=t; }
-  if (['clay','smooth','paint','spray'].includes(t)) state.lastSculpt = t;
+  if (['clay','inflate','smooth','paint','spray'].includes(t)) state.lastSculpt = t;
   requestUI();
 }
-function toolFamily(){ if (state.tool==='erase') return state.eraseFor || 'doodle'; if (state.tool==='magic') return 'sculpt'; if (['clay','smooth','paint','spray'].includes(state.tool)) return 'sculpt'; return state.tool; }
+function toolFamily(){ if (state.tool==='erase') return state.eraseFor || 'doodle'; if (state.tool==='magic') return 'sculpt'; if (['clay','inflate','smooth','paint','spray'].includes(state.tool)) return 'sculpt'; return state.tool; }
 function pageFamily(){ return {tools:'sculpt', doodle:'doodle', blocks:'blocks'}[state.phase==='characters' ? state.toolTab : state.page] || toolFamily(); }
 // A flips inside the tab you're on: Sculpt add<->carve, Doodle draw<->erase, Blocks build<->erase
 function flipCarve(){
   const f = pageFamily();
   if (f==='doodle' || f==='blocks'){ state.eraseFor = f; setTool(state.tool==='erase' ? f : 'erase'); toast(state.tool==='erase' ? 'Eraser' : (f==='doodle'?'Doodle':'Blocks')); }
+  else if (state.tool==='inflate') state.deflate = !state.deflate;
   else if (state.tool!=='clay') setTool('clay'); else state.carve=!state.carve;
   requestUI();
 }
@@ -9264,7 +9291,7 @@ function drawRename(X,W){
 function pickToolTab(id){   // a tab in the CHARACTERS side panel, same as tapping it in the BUILD rail
   state.toolTab = id;
   if (id==='blocks' || id==='doodle'){ if (state.tool==='erase') state.eraseFor = id; else if (state.tool!==id) setTool(id); }
-  else if (id==='tools' && !['clay','smooth','paint','spray'].includes(state.tool)) setTool(state.lastSculpt||'clay');
+  else if (id==='tools' && !['clay','inflate','smooth','paint','spray'].includes(state.tool)) setTool(state.lastSculpt||'clay');
   requestUI();
 }
 const CAM_PAGES = ['takes','path','keys','lens'], ACTION_PAGES = ['perform','cast','tracks','audio','music'];
@@ -9279,15 +9306,15 @@ function openPage(id){
   state.page=id; state.confirm=null;
   if (SCULPT_PHASES.includes(state.phase)){
     if (id==='blocks' || id==='doodle'){ if (state.tool==='erase') state.eraseFor = id; else if (state.tool!==id) setTool(id); }
-    else if (id==='tools' && !['clay','smooth','paint','spray'].includes(state.tool)) setTool(state.lastSculpt||'clay');
+    else if (id==='tools' && !['clay','inflate','smooth','paint','spray'].includes(state.tool)) setTool(state.lastSculpt||'clay');
   }
   requestUI();
 }
 function drawChip(){
   let t='', tc='#fff';
   if (SCULPT_PHASES.includes(state.phase)){
-    t = state.tool==='clay' ? (state.carve?'CARVE':'ADD') : state.tool==='blocks' ? ({stamp:'STAMP',box:'BOX',angle:'4-POINT',fill:'FILL'}[state.blockMode]) : state.tool.toUpperCase();
-    tc = state.tool==='clay' ? (state.carve?'#ff3b30':'#34c759') : state.tool==='smooth' ? '#1e6bff' : (state.tool==='erase' || state.tool==='magic') ? '#ff3b30' : state.color;
+    t = state.tool==='clay' ? (state.carve?'CARVE':'ADD') : state.tool==='inflate' ? (state.deflate?'DEFLATE':'INFLATE') : state.tool==='blocks' ? ({stamp:'STAMP',box:'BOX',angle:'4-POINT',fill:'FILL'}[state.blockMode]) : state.tool.toUpperCase();
+    tc = state.tool==='clay' ? (state.carve?'#ff3b30':'#34c759') : state.tool==='inflate' ? (state.deflate?'#5e2bff':'#ffd400') : state.tool==='smooth' ? '#1e6bff' : (state.tool==='erase' || state.tool==='magic') ? '#ff3b30' : state.color;
   } else if (state.phase==='shoot'){
     t = rec ? (rec.phase==='rec' ? 'REC '+fmtTime(rec.t) : 'READY…') : play ? 'PLAYING' : (selTake()?.name || 'NO TAKES').toUpperCase();
     tc = rec ? '#ff3b30' : '#1e6bff';
@@ -9309,9 +9336,11 @@ function drawTools(X,W){
   [['clay','Clay'],['smooth','Smooth'],['paint','Paint'],['spray','Spray']].forEach(([id,l],i)=>
     button(X+i*(bw+8),124,bw,56,l,state.tool===id,()=>setTool(id), id==='paint'||id==='spray'?'#ff2d95':id==='smooth'?'#1e6bff':'#ff9500'));
   txt('Clay mode  (A flips)', X, 206, 17, '#cfd6ff','left',700);
-  const hw=(W-8)/2;
-  button(X,222,hw,52,'+ ADD', state.tool==='clay'&&!state.carve, ()=>{setTool('clay'); state.carve=false;}, '#34c759');
-  button(X+hw+8,222,hw,52,'− CARVE', state.tool==='clay'&&state.carve, ()=>{setTool('clay'); state.carve=true;}, '#ff3b30');
+  const qw=(W-24)/4;
+  button(X,222,qw,52,'+ ADD', state.tool==='clay'&&!state.carve, ()=>{setTool('clay'); state.carve=false;}, '#34c759');
+  button(X+qw+8,222,qw,52,'− CARVE', state.tool==='clay'&&state.carve, ()=>{setTool('clay'); state.carve=true;}, '#ff3b30');
+  button(X+2*(qw+8),222,qw,52,'⇡ INFLATE', state.tool==='inflate'&&!state.deflate, ()=>{setTool('inflate'); state.deflate=false;}, '#ffd400');
+  button(X+3*(qw+8),222,qw,52,'⇣ DEFLATE', state.tool==='inflate'&&state.deflate, ()=>{setTool('inflate'); state.deflate=true;}, '#5e2bff');
   { const [mn, mx] = sculptSizeRange(), sz = clamp(state.size, mn, mx);
     slider(X,300,W,'Size  (right stick ↕)', Math.log(sz), Math.log(mn), Math.log(mx), v=>{ state.size = Math.exp(v); }, '#ffd400', fmtLen(sz*sizeScale()*2)+' across'); }
   para(['Right stick ← →: Sculpt · Doodle · Blocks'], X, 364, 14, '#8f97c7');
@@ -10862,7 +10891,7 @@ function legendLines(hand){
     if (hand==='L') return SCULPT_PHASES.includes(state.phase) ? [['T','open / close menu'],['X','undo'],['Y','redo']] : [['T','open / close menu']];
     if (!SCULPT_PHASES.includes(state.phase)) return show.embodied ? [['S','where its eyes look'],['T','menu clicks']] : [['T','menu clicks'],['G','move a window']];
   }
-  const ph = state.phase, toolName = {clay: state.carve?'carve':'add clay', smooth:'smooth', paint:'paint', spray:'spray paint', doodle:'doodle', blocks:'blocks', erase:'erase', magic:'magic erase (all layers)'}[state.tool];
+  const ph = state.phase, toolName = {clay: state.carve?'carve':'add clay', inflate: state.deflate?'deflate':'inflate', smooth:'smooth', paint:'paint', spray:'spray paint', doodle:'doodle', blocks:'blocks', erase:'erase', magic:'magic erase (all layers)'}[state.tool];
   if (hand==='L') return [['T', menuWin.dock!=='hand' ? 'menu back to hand' : 'open / close menu'],['X','undo'],['Y','redo'],['S', camAdj ? 'move camera screen' : show.embodied ? 'fly · click: blink' : 'fly'],['G', show.embodied ? 'grip a wall: climb' : show.grabL ? 'holding · T: re-grip' : ['perform','shoot'].includes(state.phase) ? 'grab a puppet · else move world' : 'move / scale world']];
   const fam = pageFamily();
   const aLbl = fam==='sculpt' ? (state.tool==='clay' ? (state.carve?'switch to add':'switch to carve') : 'clay add / carve') : state.tool==='erase' ? 'back to '+fam : 'eraser';
@@ -10908,7 +10937,7 @@ const ghost = new THREE.Mesh(boxGeo, new THREE.MeshBasicMaterial({color:'#ffffff
 const ghostEdges = new THREE.LineSegments(new THREE.EdgesGeometry(boxGeo), new THREE.LineBasicMaterial({color:'#ffffff'}));
 ghost.add(ghostEdges); ghost.visible=false; scene.add(ghost);
 function styleCursor(){
-  const col = state.tool==='clay' ? (state.carve ? '#ff3b30' : state.color) : state.tool==='smooth' ? '#1e6bff' : (state.tool==='erase' || state.tool==='magic') ? '#ff3b30' : state.color;
+  const col = state.tool==='clay' ? (state.carve ? '#ff3b30' : state.color) : state.tool==='inflate' ? (state.deflate ? '#5e2bff' : '#ffd400') : state.tool==='smooth' ? '#1e6bff' : (state.tool==='erase' || state.tool==='magic') ? '#ff3b30' : state.color;
   cursor.material.color.set(col); cursorRing.material.color.set(state.tool==='clay' && !state.carve ? '#ffffff' : col);
   cursor.material.opacity = state.tool==='erase' ? 0.18 : 0.42;
 }
@@ -11172,7 +11201,7 @@ function desktopUpdate(dt){
   if (SCULPT_PHASES.includes(state.phase) && lastHover && !deskGrab){
     const p = desktopPoint(lastHover);
     if (state.tool==='blocks'){ if (!stroke) showBlockGhost(p); }
-    else { const L = activeLayer(); const vox = ['clay','smooth','paint','spray'].includes(state.tool);
+    else { const L = activeLayer(); const vox = ['clay','inflate','smooth','paint','spray'].includes(state.tool);
       cursor.visible = true; cursor.position.copy(p);
       cursor.scale.setScalar(vox && L ? clamp(rToL(L,desktopRadius()), L.vs*0.7, L.vs*MAXVOX)*L.group.getWorldScale(V()).x : desktopRadius()); styleCursor(); }
   }
@@ -11804,7 +11833,7 @@ function xrUpdate(dt){
     _up.set(0,1,0).transformDirection(R.grip.matrixWorld);
     R.grip.getWorldQuaternion(_tq);
     const L2 = activeLayer();
-    const isVox = ['clay','smooth','paint','spray'].includes(state.tool);
+    const isVox = ['clay','inflate','smooth','paint','spray'].includes(state.tool);
     const base = (state.tool==='doodle' ? state.doodleSize : state.size) * rig.scale.x;
     const rShown = isVox && L2 ? clamp(rToL(L2,base), L2.vs*0.7/16, L2.vs*MAXVOX)*L2.group.getWorldScale(V()).x : base;   // the cursor shows the size you'll really get
     brushRW = state.tool==='blocks' ? Math.max(0.03*rig.scale.x, blockSizeWorld()*0.5) : Math.max(0.02*rig.scale.x, rShown);
