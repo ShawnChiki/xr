@@ -196,7 +196,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '658';
+const VERSION = '659';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -8360,7 +8360,7 @@ function icon(name,cx,cy,col){
 }
 const KEYS_DESK = {
   build:'Left-drag: use tool · Alt-click: gumball (T: turn) · Shift-drag a block or doodle: move it · WASD: fly · Q / E: down / up · Right-drag: orbit · Wheel: zoom<br>Space: add↔carve · B: last tool · X: undo · Y: redo · [ ]: size · 1–6: tools · Tab: menu',
-  characters:'The character studio — sculpt here, it doesn’t touch the world · Left-drag: tool · Alt-click a part: gumball · WASD: fly · Right-drag: orbit<br>Space: add↔carve · B: last tool · X: undo · Y: redo · [ ]: size · Tab: menu',
+  characters:'The character studio — sculpt here, it doesn’t touch the world · Left-drag: tool (off the puppet you draw on the blue sheet through the part you’re on) · Alt-click a part: gumball · WASD: fly · Right-drag: orbit<br>Space: add↔carve · B: last tool · X: undo · Y: redo · [ ]: size · Tab: menu',
   perform:'Left-drag a character: move it · Alt-click: gumball (T: turn) · - / =: its size · R: record (3-2-1) / cut · Space: play the show<br>WASD: fly · Q / E: down / up · Right-drag: orbit · X: undo · Y: redo · Tab: menu',
   shoot:'R: record your view (3-2-1) · WASD: fly the camera · Q / E: down / up · Space: play take · B: next take · Shift + mouse ↕: smooth zoom · - / =: zoom (records while playing)<br>Right-drag: orbit · Middle-drag: pan · Wheel: zoom · X: undo · Y: redo · Tab: menu',
   edit: 'Space / L: play · K: stop · Home / End: start / end · 1–9: cut to that take · G: grid · ~ or F: full screen · drag / wheel on the picture: pan & zoom the clip (Shift: its end) · B: record shot changes · X: undo · Y: redo · Tab: menu',
@@ -10917,6 +10917,48 @@ const ray = new THREE.Raycaster(); ray.layers.enableAll();
 const mouse = new THREE.Vector2();
 let mouseDown = false, lastHover = null, deskGrab = null;
 function castMouse(e){ ray.far = Infinity; mouse.set(e.clientX/innerWidth*2-1, -(e.clientY/innerHeight)*2+1); ray.setFromCamera(mouse, camera); }
+// PUPPETS on a computer: where the cursor misses the puppet you draw on a see-through sheet through the part you're working on
+// (head, face, hands…), facing you, and snapped to the puppet's own front / side / top when you look at it nearly square on.
+const sheetViz = (() => {
+  const g = new THREE.Group(); g.visible = false; g.renderOrder = 5;
+  const fill = new THREE.Mesh(new THREE.PlaneGeometry(1,1), new THREE.MeshBasicMaterial({color:0x14b8c4, transparent:true, opacity:0.08, side:THREE.DoubleSide, depthWrite:false}));
+  const pts = []; const N = 8; for (let i=0;i<=N;i++){ const t = i/N-0.5; pts.push(t,-0.5,0, t,0.5,0, -0.5,t,0, 0.5,t,0); }
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(pts,3));
+  const lines = new THREE.LineSegments(lg, new THREE.LineBasicMaterial({color:0x14b8c4, transparent:true, opacity:0.35, depthWrite:false}));
+  const dot = new THREE.Mesh(new THREE.RingGeometry(0.018,0.03,24), new THREE.MeshBasicMaterial({color:0xff2d8a, side:THREE.DoubleSide, depthWrite:false, transparent:true, opacity:0.9}));
+  g.add(fill, lines, dot); g.userData.mats = [fill.material, lines.material]; return g; })();
+scene.add(sheetViz);
+const _anc = new Map();
+function partAnchor(L){   // the middle of the part you're drawing into; an empty part sits where the puppet's head / hands would be
+  const now = performance.now(), k = _anc.get(L.id); if (k && now - k.t < 400) return k.p.clone();
+  let p = null; const c = charById(L.char);
+  const has = layerHasClayCached(L) || L.strokes.some(st => st._mesh);
+  if (has){ const b = new THREE.Box3().setFromObject(L.group); if (!b.isEmpty()) p = b.getCenter(V()); }
+  if (!p && c && c.root){
+    const g = c.guide, hd = g ? g.head : [0,1.5,0];
+    const at = L.part==='lh' && g ? g.lh : L.part==='rh' && g ? g.rh : (L.part==='body' ? [0, hd[1]*0.6, 0] : L.part==='leg' ? [0, hd[1]*0.25, 0] : hd);
+    if (L.part==='mshape'){ const M = partLayer(c,'mouth'); if (M && M!==L) p = partAnchor(M); }
+    if (!p){ c.root.updateMatrixWorld(true); p = c.root.localToWorld(new THREE.Vector3(...at)); }
+  }
+  if (!p) p = L.group.getWorldPosition(V());
+  _anc.set(L.id, {p:p.clone(), t:now}); return p;
+}
+function drawSheet(){
+  if (!inStudio()) return null; const L = activeLayer(); if (!L) return null;
+  const anchor = partAnchor(L), c = charById(L.char);
+  let n = camera.getWorldDirection(V()).negate(), axis = 'you';
+  if (c && c.root){ const q = c.root.getWorldQuaternion(new THREE.Quaternion()); let best = 0.9;   // within ~25° of square on
+    for (const [nm, a] of [['side',[1,0,0]],['top',[0,1,0]],['front',[0,0,1]]]){ const v = new THREE.Vector3(...a).applyQuaternion(q), d = v.dot(n);
+      if (Math.abs(d) > best){ best = Math.abs(d); n = v.multiplyScalar(Math.sign(d)); axis = nm; } } }
+  return {plane:new THREE.Plane().setFromNormalAndCoplanarPoint(n, anchor), anchor, n, axis};
+}
+function showSheet(sh){
+  if (!sh){ sheetViz.visible = false; return; }
+  const d = camera.getWorldPosition(V()).distanceTo(sh.anchor), s = clamp(d*0.4, 0.12, 4);
+  sheetViz.position.copy(sh.anchor); sheetViz.quaternion.setFromUnitVectors(new THREE.Vector3(0,0,1), sh.n); sheetViz.scale.setScalar(s);
+  const sq = sh.axis !== 'you'; sheetViz.userData.mats[0].opacity = sq ? 0.11 : 0.07; sheetViz.userData.mats[1].opacity = sq ? 0.5 : 0.3;
+  sheetViz.visible = true;
+}
 function pickSurface(e){
   castMouse(e);
   const targets = [];
@@ -10927,6 +10969,8 @@ function pickSurface(e){
   if (hitsR.length){ const h=hitsR[0]; let n = V().set(0,1,0);
     if (h.face){ n = h.face.normal.clone(); if (h.object.isInstancedMesh && h.instanceId!=null){ const m=new THREE.Matrix4(); h.object.getMatrixAt(h.instanceId,m); n.transformDirection(m); } n.transformDirection(h.object.matrixWorld); }
     return {p:h.point.clone(), n, obj:h.object, inst:h.instanceId}; }
+  if (state.phase==='characters'){ const sh = drawSheet(); const sp = sh ? ray.ray.intersectPlane(sh.plane, V()) : null;
+    if (sp) return {p:sp, n:sh.n.clone(), planar:true, sheet:sh}; }
   const wp = ray.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0,1,0), 0), V());
   return wp ? {p:wp, n:new THREE.Vector3(0,1,0)} : null;
 }
@@ -11001,9 +11045,10 @@ renderer.domElement.addEventListener('pointerdown', e => {
   mouseDown = true; renderer.domElement.setPointerCapture(e.pointerId);
   const p0 = desktopPoint(h);
   if (state.tool==='clay' || state.tool==='blocks'){
-    const n = state.tool==='blocks' ? (Math.abs(h.n.y) > 0.7 ? new THREE.Vector3(0,1,0) : camera.getWorldDirection(V()).negate()) : camera.getWorldDirection(V()).negate();
+    const n = h.sheet ? h.sheet.n.clone() : state.tool==='blocks' ? (Math.abs(h.n.y) > 0.7 ? new THREE.Vector3(0,1,0) : camera.getWorldDirection(V()).negate()) : camera.getWorldDirection(V()).negate();
     if (!(state.tool==='blocks' && state.blockMode==='stamp')) stroke.plane = new THREE.Plane().setFromNormalAndCoplanarPoint(n, p0);
-  }
+  } else if (state.tool==='doodle' && h.sheet) stroke.plane = h.sheet.plane.clone();   // started in the air: the whole line stays on that sheet
+  if (h.sheet){ stroke._sheet = h.sheet; } else if (state.tool==='doodle') stroke._lastSurf = p0.clone();
   if (stroke.kind==='angle'){ stroke.A = p0.clone(); angleUpdate(p0, true); return; }
   strokeTo(p0, desktopRadius(), 0.8, h.n, 0.016);
 });
@@ -11024,7 +11069,14 @@ renderer.domElement.addEventListener('pointermove', e => {
   if (mouseDown && stroke && stroke.plane){
     const p = ray.ray.intersectPlane(stroke.plane, V());
     if (p){ strokeTo(p, desktopRadius(), 0.8, stroke.plane.normal, 0.016); lastHover = {p, n:stroke.plane.normal, planar:true}; }
-  } else if (mouseDown && lastHover) strokeTo(desktopPoint(lastHover), desktopRadius(), 0.8, lastHover.n, 0.016);
+  } else if (mouseDown && lastHover && stroke){
+    if (lastHover.sheet && stroke._lastSurf){   // a line drawn on the puppet that runs off its edge carries on in the air at the depth it left
+      if (!stroke._off) stroke._off = new THREE.Plane().setFromNormalAndCoplanarPoint(camera.getWorldDirection(V()).negate(), stroke._lastSurf);
+      castMouse(e); const p = ray.ray.intersectPlane(stroke._off, V());
+      if (p){ strokeTo(p, desktopRadius(), 0.8, stroke._off.normal, 0.016); lastHover = {p, n:stroke._off.normal, planar:true}; }
+    } else { const p = desktopPoint(lastHover); if (stroke._lastSurf && !lastHover.sheet){ stroke._lastSurf = p.clone(); stroke._off = null; }
+      strokeTo(p, desktopRadius(), 0.8, lastHover.n, 0.016); }
+  }
 });
 renderer.domElement.addEventListener('pointerup', e => {
   if (deskGrab){ ({char:endCharGrab, block:endBlockGrab, doodle:endDoodleGrab, light:endLightGrab, layer:endLayerGrab, pull:endPull, eye:endEyeX, kf:endKf})[deskGrab.kind](); deskGrab = null; return; }
@@ -11088,6 +11140,7 @@ function desktopUpdate(dt){
   controls.update(); }
   if (gum.tgt){ if (!gumAlive()) gumHide(); else if (!gum.drag) gumSync(); }
   cursor.visible = false; ghost.visible = false;
+  showSheet(state.phase==='characters' && !deskGrab ? (mouseDown && stroke && stroke._sheet && stroke.plane ? stroke._sheet : (!mouseDown && lastHover && lastHover.sheet ? lastHover.sheet : null)) : null);
   if (SCULPT_PHASES.includes(state.phase) && lastHover && !deskGrab){
     const p = desktopPoint(lastHover);
     if (state.tool==='blocks'){ if (!stroke) showBlockGhost(p); }
@@ -16840,7 +16893,7 @@ renderer.setAnimationLoop(() => {
   const tdt = Math.min(raw, 0.25);
   if (state.toastT > 0){ state.toastT -= tdt; if (state.toastT <= 0) requestUI(); }
   const xr = renderer.xr.isPresenting;
-  if (xr){ netFollowHost(); xrCameraUpdate(); xrUpdate(dt); btnColorT += raw; if (btnColorT > 0.5){ btnColorT = 0; for (const h of ['left','right']) if (ctrl[h]) colorButtons(ctrl[h].grip); } } else desktopUpdate(dt);
+  if (xr){ sheetViz.visible = false; netFollowHost(); xrCameraUpdate(); xrUpdate(dt); btnColorT += raw; if (btnColorT > 0.5){ btnColorT = 0; for (const h of ['left','right']) if (ctrl[h]) colorButtons(ctrl[h].grip); } } else desktopUpdate(dt);
   updateRecording(tdt); updatePlay(tdt); audioPendingTick(); tickPulls(tdt);
   if (show.music && show.music.song >= 0 && !songBufs.has(show.music.song)) songBuf(show.music.song);   // have it ready before you press play
   if (state.warmSongs && !songBusy.size && !show.rec && !rec && !exporting && !show.playing && !play){ const j = SONGS.findIndex((S, k) => S.compose && !songKept.has(k) && !songBufs.has(k)); if (j >= 0) songBuf(j, true); else state.warmSongs = false; }   // after you open Music: compose the rest quietly, once
