@@ -1,0 +1,87 @@
+# ChikiMovieMagic: map of the code
+
+Read this before changing the app. It says where things live and which traps have already cost time.
+Keep it up to date: when you add a feature, a data field or hit a new trap, add a line here in the same commit.
+
+The whole app is one file, `index.html` (~17,700 lines): a `<script type="module">` with three.js 0.170 from jsdelivr.
+Other files here: `sw.js` (offline cache), `capworker.js` (caption speech-to-text worker), `changes.json` (the in-app Updates list), `dev/` (tests and helpers, see below).
+
+**Find a section:** `python3 dev/map.py` prints every section heading with its current line number
+(`python3 dev/map.py caption` filters). Line numbers drift, so this map names sections and functions, never lines.
+
+## Phases and menus
+
+| Dial name | phase id | What it is | Main menu pages (RAILS) |
+|---|---|---|---|
+| BUILD | `build`, `light` | sculpt the world, sky, sun, lights | tools, doodle, blocks, color, materials, lights, sun, world, layers |
+| PUPPETS | `characters` | the studio: sculpt puppets part by part | chars, charlist, clook, cvoice, cface, layers (Parts), cpanel (Tools) |
+| ACTION | `perform`, `shoot` | perform takes (show time), film camera takes | perform, cast, tracks, audio, captions, music, takes, lens |
+| EDIT | `edit` | cut the film, captions, face cam, export | timeline, captions, facecam, music, export |
+| APP | `app` | files, together (multiplayer), settings, fonts | files, together, settings, fonts, updates |
+
+`setPhase(id)` switches phase. `SCULPT_PHASES` = build, characters. `inStudio()` = in PUPPETS.
+
+## Where things are (section headings in index.html)
+
+- **Fonts, UI colours**: `UI` (the menu palette: yellow, pink, green, blue, teal, orange, red, violet, off, well, label, hint), then "Shawn's own fonts".
+- **Multiplayer (PeerJS)**: "the crown", "big transfers", "what gets sent", "what arrives", "seeing each other", "the Together page". `NET`, `netSend`, `bxOffer`/`bxFinish`.
+- **Scene, helpers, sky**: "renderer / scene", "helpers", "sky / world", "sky patterns".
+- **Clay**: "layers & chunks" (voxel density chunks), "sculpt ops" (`applyOp0`: clay, carve, inflate, deflate, smooth, paint, spray), "surface-nets mesher".
+- **Doodle brushes**: "doodle + block strokes" and the brush families after it (90s, 123, Shop, CGI, Sim, Weird, Dream, Graph, Fish, Money, Music staff, Desktop icons...). Brush list: `DOODLES`, families: `DOODLE_CATS`.
+- **Strokes, tools, undo**: "tool strokes + undo" (`beginStroke`, `strokeTo`, `setTool`, `pushUndo`). Clay tools list: `SCULPT_TOOLS`.
+- **Mouths**: "MOUTH SHAPES" (stop-motion mouths picked from the voice: `lipFeat`, `lipClass`, `lipRuns`, `liveLip`, `LIP_FALL`).
+- **Voice, mic, talking**: "talking in the room", "voice effects", "hearing yourself live".
+- **Show (ACTION)**: `playShow`, `stopShow`, `toggleShowPlay`, `startShowRec`, `cutShowRec`, `updateShow`, `applyShowPose`, `showLength`; "PERFORM: redo just part", "takes".
+- **Camera takes and film**: `takeFromSamples`, `startPlay`/`stopPlay`/`updatePlay`, "the film: a row of clips", `filmClips`, `filmAt`, `filmRange`, `ensureCuts`.
+- **Face cam, focus blur, MP4 export**: "face cam", "focus blur", "the film's sound for the MP4", `exportMP4`, `exportBlender`, `renderFilmAudio`.
+- **Lights, motion paths, keyframes, seams, smoothing**: their own headings.
+- **Save / load**: "save / load" (`serialize`, `deserialize`).
+- **Menus**: `drawUI` (main menu), `drawCharsWin` (Tools window), `drawLayersWin` (Parts window), `PAGE_DRAW` (page id → draw function), "LOOKS" (Bubbly look).
+- **Captions**: "ACTION › Captions › Timeline", "CAPTIONS" (3D bubbles), "FILM CAPTIONS" (flat, `fcDraw`, `fcAlign`), "CAPTION BENCH on a computer" (`#cbench` DOM screen).
+- **Puppet body**: "pose first", "character outline", "bendy sculpted arms", "arms that join the hands", "FACE PULLS", "body diagram", "copy a hand", "where an eye turns around".
+- **STICK TO, chains & ropes, grabbing as a puppet**: their own headings.
+- **Phone**: "phone layout", "VCam".
+- **Desktop**: "brush cursor + block ghost", "desktop input" (pointer, keys, the drawing sheet `drawSheet`/`partAnchor`/`setSheetGum`, arrow-key `turnView`, gumball `gum*`), "EDIT on a computer" (Premiere-style workspace `ws*`).
+- **VR**: "controller button labels", "VR", "sock puppets".
+- **Music**: "background songs", "the little orchestra", "upbeat songs", "chill wonky jazz-funk", "SHARED MUSIC".
+- **Main loop and start**: "main loop", "start" (`window.__cmm` test exports are at the very end).
+
+## The data
+
+- `state`: everything about what you're doing (phase, tool, page, selections, settings). Not saved with the world.
+- `show`: the current scene's performance: `chars` (puppets), `tracks` (recorded moves: `samples` = flat `[t, px,py,pz, qx,qy,qz,qw, s, ...]`, 9 numbers per sample),
+  `audio` (voice clips: `{id, at, dur, cid, lips, wts...}`), `takes`, `t` (the show playhead, seconds), `playing`, `rec`.
+- `scenes` / `curScene`: each scene stashes its own tracks, audio, places, music, takes, fcap. `activateScene`, `goScene`, `stashScene`.
+- `shots`: camera takes (`takes`), cuts (`cuts: {id, sceneId, seq}`), the current cut's clips (`seq`), `playhead` (film time), export settings.
+- Layers (`L`): a sculpted thing. `L.part` for puppet parts (head, eye, mouth, mshape, lh, rh, body, leg, hair, extra), `L.chunks` (clay), `L.strokes` (doodles), `L.group` (three.js).
+  `addPart`, `partLayer`, `partsOf`, `activeLayer`, `setActive`.
+- Two clocks: **show time** (`show.t`, ACTION and BUILD) and **film time** (`shots.playhead`, EDIT). A camera take's `inT`/`outT` are in show time.
+
+## Traps (each one has bitten before)
+
+- `V()` ignores its arguments and gives a scratch vector: use `new THREE.Vector3(x,y,z)` when you need values or a vector that lives on.
+- Menus are canvases drawn immediately: call `requestUI()` after changing anything shown. `hit(x,y,w,h,fn)`: the **last** hit registered at a spot wins.
+- On a computer the menu windows are those same canvases shown as page elements; in VR they're textures. Never change a menu canvas's width/height (the VR panel would stretch). Pages drawn in the Tools window are shifted down 26 px (their hits are shifted for you).
+- Pages that can run long use `pageScroll(key, X, top, W, bottom, W => { ...; return y; })` so nothing falls off the bottom.
+- Clay density: surface at 0, clamped to ±`DMAX` (1.5 voxels). Ops travel to other players by their `t` name: older versions just ignore new op names.
+- After loading a world, `shots._seqCut` must match `shots.cut` (v657: a stale one copied the wrong cut over Scene 1).
+- Exports must call `lipsFlushAll()` first (mouth shapes still being worked out).
+- `stopShow()` resets the show clock; set `show.playing = false` only through it.
+- Brush, sky and material colours stay as hex where they are; only menu colours go through `UI`.
+- The repo copy must keep `<script src="../turn-config.js">` in `<head>` and `<script src="../updated.js">` before `</body>`.
+- Commit first line: `ChikiMovieMagic vNNN: <what changed, in plain words>` (shown on the launcher). Bump `VERSION` too.
+
+## Testing
+
+`dev/kit.py` opens the real app headless (three.js served locally, nothing goes to the network) with `app.ev("any code")`
+running **inside** the app's module, so every function and variable is reachable. `python3 dev/smoke.py` must print OK before every push:
+it loads the app, draws a doodle off a puppet, adds/inflates/deflates clay, plays a show from the playhead, saves and loads, and visits each phase.
+Add a check to `smoke.py` whenever you fix a bug, so it stays fixed.
+
+## Shipping a version
+
+1. Bump `const VERSION` in index.html.
+2. `python3 dev/smoke.py` → OK.
+3. `python3 dev/changes.py "ChikiMovieMagic vNNN: <first line>" "- <note>" "- <note>"` adds the version to the in-app Updates list
+   (with no arguments it fills in any committed versions it's missing).
+4. Commit index.html + changes.json with that same message, then push.

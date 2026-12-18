@@ -1,0 +1,42 @@
+"""Quick check after every change: the app loads with no errors and the main paths still work. Prints OK or what broke."""
+import asyncio, sys
+from kit import App
+
+async def main():
+    bad = []
+    def check(ok, what):
+        if not ok: bad.append(what)
+    async with App() as app:
+        v = await app.ev('VERSION'); print('version', v)
+        await app.ev("newCharacter('puppet'); setPhase('characters'); state.tool = 'doodle'")
+        await app.wait(600)
+        # draw a doodle off the puppet: it should land on the sheet through the part, not on the ground
+        x, y = await app.screen_of('partAnchor(activeLayer())')
+        await app.page.mouse.move(x-60, y-30); await app.page.mouse.down()
+        for i in range(10): await app.page.mouse.move(x-60+i*12, y-30+i*3); await app.wait(25)
+        await app.page.mouse.up(); await app.wait(300)
+        ys = await app.ev("(() => { const L = activeLayer(), st = L.strokes[L.strokes.length-1]; if (!st) return []; const p = st.pts, v = new THREE.Vector3(), out = []; for (let i=0;i<p.length;i+=3){ v.set(p[i],p[i+1],p[i+2]); L.group.localToWorld(v); out.push(v.y); } return out; })()")
+        check(len(ys) > 3 and min(ys) > 0.3, f'doodle off the puppet fell to the ground {ys[:3]}')
+        # clay: add, inflate, deflate
+        n = await app.ev("""(() => { const L = activeLayer(), vs = L.vs, cnt = () => { let n = 0; for (const ch of L.chunks.values()) if (ch.d) for (const d of ch.d) if (d > 0) n++; return n; };
+            applyOp({t:'clay', L:L.id, p:[0,1.5,0], r:vs*6, s:1, col:[230,40,40]}); const a = cnt();
+            for (let k=0;k<6;k++) applyOp({t:'inflate', L:L.id, p:[0,1.5,0], r:vs*8, s:1}); const b = cnt();
+            for (let k=0;k<12;k++) applyOp({t:'deflate', L:L.id, p:[0,1.5,0], r:vs*8, s:1}); return [a, b, cnt()]; })()""")
+        check(n[0] > 0 and n[1] > n[0] and n[2] < n[1], f'clay add/inflate/deflate counts {n}')
+        # a show that plays from the playhead
+        r = await app.ev("""new Promise(res => { const c = show.chars[0]; c.placed = true; const S = []; for (let t=0;t<=30;t+=0.5) S.push(t,0,0,0,0,0,0,1,1);
+            show.tracks['r'+c.id] = {samples:S}; setPhase('perform'); show.t = 12; playShow(); setTimeout(() => { const t = show.t; stopShow(); res(t); }, 600); })""")
+        check(11.9 < r < 14, f'show play from 12s ended at {r}')
+        # a camera take plays from the playhead when it's inside the take (v663)
+        r = await app.ev("""new Promise(res => { const CS = []; for (let t=0;t<=30;t+=0.5) CS.push(t,0,1.6,3,0,0,0,1); takeFromSamples(CS, [0,50], 0, 1);
+            show.t = 15; startPlay('take'); setTimeout(() => { const t = play && play.t; stopPlay(); res(t); }, 400); })""")
+        check(r is not None and 14.9 < r < 17, f'take play from 15s was at {r}')
+        # save / load round trip
+        ok = await app.ev("(() => { const j = serialize(); deserialize(j); return show.chars.length === 1; })()")
+        check(ok, 'serialize/deserialize lost the puppet')
+        for p in ['build', 'characters', 'perform', 'edit']:
+            await app.ev(f"setPhase('{p}')"); await app.wait(250)
+        check(not app.errors, 'page errors: ' + ' | '.join(app.errors[:3]))
+    print('OK' if not bad else 'FAILED:\n  ' + '\n  '.join(bad)); sys.exit(1 if bad else 0)
+
+asyncio.run(main())
