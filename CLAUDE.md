@@ -29,6 +29,21 @@ The launcher (`index.html`) is how he sees what's new from the headset, so every
    and drops the dead Open Relay servers. Don't hand-roll TURN logins inside apps; edit `turn-config.js` instead
    (the `games` repo has a matching copy, keep both the same).
 
+## Apps built from source files
+
+Some apps keep their code in small files under `<app>/src/` (plus shared pieces in `shared/`, such as Shawn's fonts in
+`shared/fonts.css`), so a session reads only the part it's changing. For those apps:
+
+- **Read `<app>/MAP.md` first**, then open only the file you need.
+- **Never edit `<app>/index.html` by hand.** Edit the files in `src/` or `shared/`, then run
+  `python3 tools/build_app.py <app>` from the repo root and push the rebuilt `index.html` with your source changes.
+- Moving code between files without changing it must rebuild to a byte-identical `index.html`; check with `cmp`.
+- If someone else pushed to the same app meanwhile, merge their `src/` changes, then rebuild.
+- A push that changes nothing a visitor sees has no version in its first line (`<App name>: <what changed>`), so it
+  doesn't appear as an update.
+
+Apps built this way: `chiki-kit-alpha`.
+
 ## Launcher look
 
 Memphis / postmodern: cream paper, thick black outlines, hard offset "slab" shadows, bright pink / yellow / teal / cobalt / violet,
