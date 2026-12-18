@@ -19,10 +19,12 @@ const PAGES = {
     L.settings('design', 'How you model');
     if (sculptOn()) {
       L.section('Clay'); L.settings('design', 'Sculpt');
-      L.buttons([{ label: 'Make facets', icon: 'cube', kind: 'primary', on: makeFacets, disabled: () => clayEmpty() }, { label: 'New clay ball', icon: 'ball', on: () => { beginEdit(); CL.d.fill(0); claySeed(); changed(); } }], 64, 10, 105);
+      L.buttons([{ label: 'New clay ball', icon: 'ball', on: () => { beginEdit(); clayClear(); claySeed(); changed(); } }], 64, 10, 105);
       L.section('Facets'); L.settings('design', 'Facets');
-      L.help(inXR ? 'Hold the trigger and sculpt at the tip of your right controller (the white ball is the brush). Make facets turns the clay into flat faces, then Prefab unfolds them.'
-        : 'Drag on the clay to sculpt (Add also works off the clay); drag off it to turn the view. Make facets turns the clay into flat faces and switches to Planes, so Prefab can unfold them. Choose Sculpt again to keep sculpting.');
+      { const n = facetCount(); L.text(n ? n + ' flat faces' : S.cview === 'clay' ? 'Show Both or Facets to preview them' : 'Working out the facets…', { size: 26, col: C.ink, after: 6 }); }
+      L.buttons([{ label: 'Make facets', icon: 'cube', kind: 'primary', on: makeFacets, disabled: () => clayEmpty() }], 70, 10, 105);
+      L.help(inXR ? 'Trigger: sculpt at your right controller tip (press harder for more). A swaps Add and Carve, B steps through the clay tools, the right stick sizes the brush. Make facets turns the clay into flat faces, then Prefab unfolds them.'
+        : 'Drag on the clay to sculpt; drag off it to turn the view. The facets preview shows what Make facets will give you; Make facets switches to Planes, so Prefab can unfold them. Choose Sculpt again to keep sculpting.');
     } else { L.section('Tool'); L.settings('design', 'Tool'); }
     if (S.tool === 'seam') L.buttons([{ label: `Clear all marks (${scn.seams.length})`, icon: 'x', on: () => { if (!scn.seams.length) return; beginEdit(); scn.seams = []; changed(); }, disabled: () => !scn.seams.length }], 60, 12, 200);
     L.settings('design', 'Model');   // (Solids: cut flat at the ground)

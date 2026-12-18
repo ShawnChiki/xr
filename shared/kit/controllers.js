@@ -64,13 +64,13 @@ function goldEnv() {
   x.fillStyle = '#ffffff'; for (const [cx, w, y, h] of [[30, 26, 16, 26], [96, 60, 30, 10], [170, 18, 10, 40], [230, 34, 40, 12], [128, 256, 70, 3]]) x.fillRect(cx - w / 2, y, w, h);
   goldEnvTex = new THREE.CanvasTexture(cv); goldEnvTex.mapping = THREE.EquirectangularReflectionMapping; goldEnvTex.colorSpace = THREE.SRGBColorSpace; return goldEnvTex;
 }
-function applyCtrlCol() {
-  const gold = S.ctrlCol === 'gold';
+function applyCtrlCol() {   // every colour is the whole shell in full colour, glossy like the gold (no dark printed top)
+  const gold = S.ctrlCol === 'gold', col = gold ? '#FFC93C' : S.ctrlCol || '#FFD400';
   for (const m of [...Object.values(models), ...Object.values(typeof proxies === 'undefined' ? {} : proxies)]) for (const mt of m.userData.bodyMats || []) {
-    mt.color.set(gold ? '#FFC93C' : S.ctrlCol); if (mt.map && !gold) mt.color.lerp(new THREE.Color('#ffffff'), 0.25);
-    if ('metalness' in mt) { const U = mt.userData; if (!U.orig) U.orig = { map: mt.map, mm: mt.metalnessMap, rm: mt.roughnessMap };   // gold drops the printed texture so the metal shows
-      const env = gold ? goldEnv() : null; mt.map = gold ? null : U.orig.map; mt.metalnessMap = gold ? null : U.orig.mm; mt.roughnessMap = gold ? null : U.orig.rm; mt.envMap = env; mt.needsUpdate = true;
-      mt.metalness = gold ? 1 : 0; mt.roughness = gold ? 0.14 : 0.6; mt.envMapIntensity = gold ? 2.2 : 1; }
+    mt.color.set(col);
+    if ('metalness' in mt) { const U = mt.userData; if (!U.orig) U.orig = { map: mt.map, mm: mt.metalnessMap, rm: mt.roughnessMap };
+      mt.map = null; mt.metalnessMap = null; mt.roughnessMap = null; mt.envMap = goldEnv(); mt.needsUpdate = true;
+      mt.metalness = gold ? 1 : 0; mt.roughness = gold ? 0.14 : 0.28; mt.envMapIntensity = gold ? 2.2 : 0.7; }
   }
 }
 const proxies = { left: buildController('left'), right: buildController('right') };   // the headset's controllers, as a phone sees them
@@ -112,6 +112,8 @@ function adoptGLB(model, hand, glb) {
 function buttonLook(hand, st) {
   if (hand === 'left') return { trigger: [C.red, 'MENU', '#fff'], lower: [C.blue, 'undo', '#fff'], upper: [C.blue, 'redo', '#fff'], grip: [C.blue2], stick: [C.blue] };
   const info = TOOLINFO[st.tool] || TOOLINFO.place, nxt = TOOLINFO[st.last] || TOOLINFO.move, shp = SHAPES[(SHAPES.indexOf(st.shape) + 1) % SHAPES.length];
+  if (st.clay && !st.ask) { const [cc, ci] = CLAY_LOOK[st.clay] || CLAY_LOOK.add, sw = CLAY_LOOK[st.clay === 'add' ? 'carve' : 'add'], nx = CLAY_LOOK[CLAY_TOOLS[(CLAY_TOOLS.indexOf(st.clay) + 1) % CLAY_TOOLS.length]];
+    return { trigger: [cc, ci, '#fff'], lower: [sw[0], sw[1], '#fff'], upper: [nx[0], nx[1], '#fff'], grip: [C.blue2], stick: [cc] }; }   // Sculpt: trigger = the clay tool, A = Add/Carve, B = the next tool
   if (st.ask) return { trigger: [info.col, info.icon, info.ink], lower: [C.green, 'check', '#fff'], upper: [C.red, 'x', '#fff'], grip: [C.blue2], stick: ['#202020'] };
   if (st.whole) return { trigger: [C.blue, 'copy', '#fff'], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // carrying a whole shape: the trigger takes a copy
   if (st.del) return { trigger: [info.col, info.icon, info.ink], lower: [C.red, 'x', '#fff'], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // holding a piece: A deletes it
@@ -132,7 +134,7 @@ function pressButtons(model, bits) {
   [['trigger', 1], ['grip', 2], ['lower', 4], ['upper', 8], ['stick', 16]].forEach(([k, b]) => { for (const m of partMeshes(model, k)) if (m.material && m.material.color && m.userData.base) { m.material.color.copy(m.userData.base); if (bits & b) m.material.color.lerp(WHITE3, 0.55); } });
 }
 const holdingSk = () => ['right', 'left'].some((h) => xs.use[h] && xs.use[h].type === 'skgrab') || !!xs.trigSk;
-const myLook = () => ({ tool: S.tool, last: xs.lastTool, shape: S.shape, placing: !!xs.place, ask: !!askIn, del: holdingSk(), whole: !!(xs.use.right && xs.use.right.whole), paint: paintMode() ? S.ptool + ' ' + S.color : '', lk: planes() ? (xs.lkHover ? 'unlock' : 'lock') : '' });
+const myLook = () => ({ clay: typeof CLAY_PAGES !== 'undefined' && CLAY_PAGES && sculptOn() && CLAY_PAGES.includes(phaseNow()) ? S.ctool : '', tool: S.tool, last: xs.lastTool, shape: S.shape, placing: !!xs.place, ask: !!askIn, del: holdingSk(), whole: !!(xs.use.right && xs.use.right.whole), paint: paintMode() ? S.ptool + ' ' + S.color : '', lk: planes() ? (xs.lkHover ? 'unlock' : 'lock') : '' });
 function refreshButtons() {
   paintButtons(models.left, myLook()); paintButtons(models.right, myLook());
   tip.material.color.set(S.tool === 'place' ? S.color : TOOLINFO[S.tool].col);
@@ -152,6 +154,20 @@ function applyPanelDepth() { for (const w of wins) if (w.mesh) { w.mesh.material
 onSet.panelsOnTop = applyPanelDepth;
 menuWin.mesh = new THREE.Mesh(new THREE.PlaneGeometry(PANEL_W, PANEL_H), panelMat(menuWin)); menuWin.mesh.renderOrder = 20;
 menuWin.mesh.position.set(0, 0.17, -0.04); menuWin.mesh.rotation.x = -0.6; menuWin.mesh.userData.win = menuWin; models.left.add(menuWin.mesh);
+// the menu panel grows from its bottom edge: grab the yellow handle on its top edge with the laser and pull it up or down
+const panelBase = new THREE.Vector3(0, -PANEL_H / 2, 0).applyEuler(menuWin.mesh.rotation).add(menuWin.mesh.position); menuWin.mesh.position.copy(panelBase);
+const panelGrip = new THREE.Group(); menuWin.mesh.add(panelGrip);
+{ const pill = (w, h, r, col) => { const sh = new THREE.Shape(); sh.moveTo(-w / 2 + r, -h / 2); sh.lineTo(w / 2 - r, -h / 2); sh.absarc(w / 2 - r, 0, r, -Math.PI / 2, Math.PI / 2); sh.lineTo(-w / 2 + r, h / 2); sh.absarc(-w / 2 + r, 0, r, Math.PI / 2, Math.PI * 1.5); return new THREE.Mesh(new THREE.ShapeGeometry(sh, 12), new THREE.MeshBasicMaterial({ color: col, side: THREE.DoubleSide, toneMapped: false })); };
+  const o = pill(0.07, 0.02, 0.01, 0x0b0b0b), i = pill(0.062, 0.013, 0.0065, 0xFFD400); i.position.z = 0.0004; panelGrip.add(o, i); panelGrip.userData.fill = i;
+  for (const x of [-0.012, 0, 0.012]) { const d = new THREE.Mesh(new THREE.CircleGeometry(0.0022, 10), new THREE.MeshBasicMaterial({ color: 0x0b0b0b })); d.position.set(x, 0, 0.0008); panelGrip.add(d); }
+  panelGrip.traverse((m) => { m.renderOrder = 21; }); }
+function sizePanel(uh) {   // the menu panel's height, in menu units (its width stays)
+  uh = clamp(Math.round(uh), 600, 1500); if (menuWin.uh === uh && menuWin.mesh.geometry.userData.uh === uh) return;
+  sizeWin(menuWin, UIW, uh, 1); const H = (PANEL_W * uh) / UIW, g = new THREE.PlaneGeometry(PANEL_W, H); g.translate(0, H / 2, 0); g.userData.uh = uh;
+  menuWin.mesh.geometry.dispose(); menuWin.mesh.geometry = g; panelGrip.position.set(0, H + 0.014, 0.001);
+}
+sizePanel(S.vrPanelH || 880);
+onSet.vrPanelH = (v) => sizePanel(v);
 // the pointer: a solid beam (a 1-pixel line vanishes in the headset) drawn over everything, and a landing mark you can't miss
 const cursorDot = new THREE.Group(); cursorDot.renderOrder = 32; cursorDot.visible = false; scene.add(cursorDot);
 for (const [r0, r1, col, z] of [[0.0075, 0.0125, 0x0b0b0b, 0], [0.0085, 0.0115, 0xFFD400, 0.0002], [0, 0.0035, 0xE8212B, 0.0004]]) { const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 28), new THREE.MeshBasicMaterial({ color: col, depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide })); m.position.z = z; m.renderOrder = 32; cursorDot.add(m); }

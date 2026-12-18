@@ -80,7 +80,6 @@ function makeL(w, c, x, width) {
       if (it.kind === 'danger') { fill = C.red; ink = '#fff'; } else if (it.kind === 'primary') { fill = C.blue; ink = '#fff'; } else if (it.kind === 'dark') { fill = C.ink; ink = '#fff'; } else if (it.fill) { fill = it.fill; ink = it.ink || '#fff'; }
       if (act) { fill = C.blue; ink = '#fff'; }
       if (hot(k) && !dis && fill === C.white) fill = C.hover;
-      if (BUB() && (fill === C.white || fill === C.hover)) { fill = fill === C.hover ? '#9583f5' : BUB_BTN; ink = '#fff'; }
       c.globalAlpha = dis ? 0.35 : it.dim ? 0.55 : 1;
       let dy = 0;
       if (joined) {   // segments: square inside, rounded at the two ends
@@ -104,7 +103,7 @@ function makeL(w, c, x, width) {
           const fs = textFit(c, label, room, h > 64 ? 27 : 23, fw, fam), tw = c.measureText(label).width, tx = bx + (bw - tw - lead) / 2;
           if (it.icon) icon(c, it.icon, tx + 17, cy, 34, ink);
           c.fillStyle = ink; c.textAlign = 'left'; c.textBaseline = 'middle'; c.font = `${fw} ${fs}px ${fam}`;
-          if (BUB() && ink === '#fff') { c.save(); c.shadowColor = 'rgba(30,8,90,0.9)'; c.shadowOffsetY = 2; c.shadowBlur = 2; c.fillText(label, tx + lead, cy + 1); c.restore(); } else c.fillText(label, tx + lead, cy + 1);
+          if (BUB() && ink === '#fff') { c.save(); c.shadowColor = 'rgba(0,0,0,0.55)'; c.shadowOffsetY = 2; c.shadowBlur = 2; c.fillText(label, tx + lead, cy + 1); c.restore(); } else c.fillText(label, tx + lead, cy + 1);
         }
       }
       c.globalAlpha = 1;
@@ -119,10 +118,10 @@ function makeL(w, c, x, width) {
     const ty = L.y + 26;
     const held = w.drag && w.drag.k === k;
     if (BUB()) {   // a glass tube with a marble in it
-      rr(c, tx - 14, ty - 13, tw + 28, 26, 13); const tg = c.createLinearGradient(0, ty - 13, 0, ty + 13); tg.addColorStop(0, '#24107a'); tg.addColorStop(1, '#5a48d0'); c.fillStyle = tg; c.fill(); c.lineWidth = 2.5; c.strokeStyle = '#1a0a60'; c.stroke();
+      rr(c, tx - 14, ty - 13, tw + 28, 26, 13); const tg = c.createLinearGradient(0, ty - 13, 0, ty + 13); tg.addColorStop(0, '#9a9a9a'); tg.addColorStop(1, '#e8e8e8'); c.fillStyle = tg; c.fill(); c.lineWidth = 2.5; c.strokeStyle = C.ink; c.stroke();
       bubble(c, tx - 12, ty - 11, Math.max(22, tw * t + 24), 22, 11, C.blue, null);
-      const kx = tx + tw * t, rg = c.createRadialGradient(kx - 5, ty - 6, 2, kx, ty, held ? 21 : 18); rg.addColorStop(0, '#ffffff'); rg.addColorStop(0.6, '#e6e0ff'); rg.addColorStop(1, '#8f84e8');
-      c.beginPath(); c.arc(kx, ty, held ? 21 : 18, 0, Math.PI * 2); c.fillStyle = rg; c.fill(); c.lineWidth = hot(k) || held ? 4 : 2.5; c.strokeStyle = '#2d1a8c'; c.stroke();
+      const kx = tx + tw * t, rg = c.createRadialGradient(kx - 5, ty - 6, 2, kx, ty, held ? 21 : 18); rg.addColorStop(0, '#ffffff'); rg.addColorStop(0.6, '#e6e6e6'); rg.addColorStop(1, '#9a9a9a');
+      c.beginPath(); c.arc(kx, ty, held ? 21 : 18, 0, Math.PI * 2); c.fillStyle = rg; c.fill(); c.lineWidth = hot(k) || held ? 4 : 2.5; c.strokeStyle = C.ink; c.stroke();
     } else {
       rr(c, tx - 8, ty - 7, tw + 16, 14, 7); c.fillStyle = C.track; c.fill(); c.lineWidth = 2; c.strokeStyle = '#B8B8B8'; c.stroke();
       rr(c, tx - 8, ty - 7, tw * t + 16, 14, 7); c.fillStyle = C.blue; c.fill();
@@ -198,11 +197,11 @@ function drawStrip(w) { return withLook(() => drawStrip0(w)); }
 function drawStrip0(w) {
   const c = w.g, W = w.uw, UH = w.uh, n = PHASES.length, tw = W / n, big = tw > 120 && UH > 110;
   c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w.cv.width, w.cv.height); c.setTransform(w.k, 0, 0, w.k, 0, 0);
-  c.fillStyle = BUB() ? '#3a22a4' : C.red; c.fillRect(0, 0, W, UH); c.fillStyle = C.ink; c.fillRect(0, 0, W, 4);
+  c.fillStyle = C.red; c.fillRect(0, 0, W, UH); c.fillStyle = C.ink; c.fillRect(0, 0, W, 4);
   w.rail = []; w.hits = []; w.head = []; w.bar = null;
   PHASES.forEach((p, i) => {
     const r = { x: i * tw + 6, y: 10, w: tw - 12, h: UH - 20 }, act = w.page === p.id, k = 'rail:' + p.id, s = clamp(Math.min(r.h / (big ? 1.9 : 1.3), r.w * 0.7), 20, 60);
-    if (BUB()) bubble(c, r.x, r.y, r.w, r.h, Math.min(r.h, r.w) / 2.2, act ? C.yellow : w.hover === k ? (p.set ? '#6f9bff' : C.railHi) : p.set ? '#4d7dff' : '#6a50e6', act ? LIME : null);
+    if (BUB()) bubble(c, r.x, r.y, r.w, r.h, Math.min(r.h, r.w) / 2.2, act ? C.yellow : w.hover === k ? (p.set ? '#4D7DFF' : C.railHi) : p.set ? C.blue : C.rail, act ? LIME : null);
     else { rr(c, r.x, r.y, r.w, r.h, 18); c.fillStyle = act ? C.yellow : w.hover === k ? (p.set ? '#4D7DFF' : C.railHi) : p.set ? C.blue : C.rail; c.fill(); if (act || p.set) { c.lineWidth = act ? 4 : 3; c.strokeStyle = C.ink; c.stroke(); } }
     const cy = big ? r.y + r.h * 0.4 : r.y + r.h / 2; icon(c, p.icon, r.x + r.w / 2, cy, s, act ? C.ink : '#fff');
     if (big) { c.fillStyle = act ? C.ink : '#fff'; c.font = `800 ${Math.round(clamp(r.h * 0.18, 16, 24))}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(p.name, r.x + r.w / 2, r.y + r.h * 0.8, r.w - 8); }
@@ -223,7 +222,7 @@ function drawWin0(w) {
   const c = w.g, W = w.uw, UH = w.uh, x0 = w.menu ? RAIL : 0, ph = PH[w.page] || PAGEINFO[w.page];
   c.setTransform(1, 0, 0, 1, 0, 0); c.clearRect(0, 0, w.cv.width, w.cv.height); c.setTransform(w.k, 0, 0, w.k, 0, 0);
   const R0 = w.kind === 'area' ? 0 : 30, BW = w.kind === 'area' ? 0 : 3; c.save(); rr(c, BW, BW, W - 2 * BW, UH - 2 * BW, R0); c.clip();
-  if (BUB()) { const pg = c.createLinearGradient(0, 0, 0, UH); pg.addColorStop(0, '#fbf9ff'); pg.addColorStop(1, '#e2daff'); c.fillStyle = pg; } else c.fillStyle = C.white;
+  if (BUB()) { const pg = c.createLinearGradient(0, 0, 0, UH); pg.addColorStop(0, '#ffffff'); pg.addColorStop(1, '#ececec'); c.fillStyle = pg; } else c.fillStyle = C.white;
   c.fillRect(0, 0, W, UH);
   // body (scrolls)
   const sc = w.sc[w.page] || 0;
@@ -243,7 +242,7 @@ function drawWin0(w) {
     if (sc < ms - 2) { const gr = c.createLinearGradient(0, UH - 30, 0, UH); gr.addColorStop(0, 'rgba(0,0,0,0)'); gr.addColorStop(1, 'rgba(0,0,0,.22)'); c.fillStyle = gr; c.fillRect(x0, UH - 30, W - x0, 30); }
   }
   // header: the phase's colour, its name, and pop out (menu) or put back (popped window)
-  c.fillStyle = BUB() ? '#fdfcff' : '#fff'; c.fillRect(x0, 0, W - x0, HEAD); c.fillStyle = C.orange; c.fillRect(x0, HEAD - 5, W - x0, 5);
+  c.fillStyle = '#fff'; c.fillRect(x0, 0, W - x0, HEAD); c.fillStyle = C.orange; c.fillRect(x0, HEAD - 5, W - x0, 5);
   w.head = [];
   {   // the page chip: yellow pill with the phase icon and name; on screens it is the panel-type switch (like Blender's editor type menu)
     const k = 'head:type', isArea = w.kind === 'area'; c.font = `800 30px ${FONT}`; const tw = c.measureText(ph.name).width, cw = tw + 70 + (isArea ? 30 : 0), ch = HEAD - 26, cx = x0 + 14, cy = 9, dy = w.press === k ? 3 : 0;
@@ -285,7 +284,7 @@ function drawWin0(w) {
   // rail of phase icons
   w.rail = [];
   if (w.menu) {
-    if (BUB()) { const rg = c.createLinearGradient(0, 0, RAIL, 0); rg.addColorStop(0, '#4a32c4'); rg.addColorStop(1, '#3a22a4'); c.fillStyle = rg; } else c.fillStyle = C.rail;
+    if (BUB()) { const rg = c.createLinearGradient(0, 0, RAIL, 0); rg.addColorStop(0, shade(C.rail, 0.08)); rg.addColorStop(1, shade(C.rail, -0.12)); c.fillStyle = rg; } else c.fillStyle = C.rail;
     c.fillRect(0, 0, RAIL, UH); c.fillStyle = C.ink; c.fillRect(RAIL - 4, 0, 4, UH);
     const firstSet = PHASES.findIndex((p) => p.set), extra = firstSet >= 0 ? 1 : 0, GAPS = 16, step = Math.min(90, (UH - (inXR && w.kind === 'vrmenu' ? 92 : 20) - GAPS * 2) / (PHASES.length + extra)), sc0 = clamp(step / 90, 0.3, 1);
     if (firstSet >= 0) {   // the yellow camera: a screenshot
@@ -295,14 +294,14 @@ function drawWin0(w) {
       if (lab) { c.fillStyle = C.ink; c.font = `700 19px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('Picture', r.x + r.w / 2, r.y + 66 * sc0); }
       w.rail.push(Object.assign(r, { k, shot: true }));
     }
-    if (firstSet >= 0) { const y0 = 12 + (firstSet + 1) * step + GAPS * 2 - 6; if (BUB()) bubble(c, 6, y0, RAIL - 16, (PHASES.length - firstSet) * step + 4, 22, '#2a8cff', null); else { rr(c, 6, y0, RAIL - 16, (PHASES.length - firstSet) * step + 4, 22); c.fillStyle = C.blue; c.fill(); c.lineWidth = 3; c.strokeStyle = C.ink; c.stroke(); } }
+    if (firstSet >= 0) { const y0 = 12 + (firstSet + 1) * step + GAPS * 2 - 6; if (BUB()) bubble(c, 6, y0, RAIL - 16, (PHASES.length - firstSet) * step + 4, 22, C.blue, null); else { rr(c, 6, y0, RAIL - 16, (PHASES.length - firstSet) * step + 4, 22); c.fillStyle = C.blue; c.fill(); c.lineWidth = 3; c.strokeStyle = C.ink; c.stroke(); } }
     PHASES.forEach((p, i) => {
       const out = w.kind === 'vrmenu' && wins.some((o) => o.kind === 'vrpop' && o.page === p.id);
       const r = { x: 12, y: 12 + (i + (p.set ? extra : 0)) * step + (p.set ? GAPS * 2 : 0), w: RAIL - 28, h: step - 8 }, act = w.page === p.id, k = 'rail:' + p.id;
-      if (BUB()) bubble(c, r.x, r.y, r.w, r.h, r.w / 2.4, act ? C.yellow : w.hover === k ? (p.set ? '#6f9bff' : C.railHi) : p.set ? '#4d7dff' : '#6a50e6', act ? LIME : null);   // oval tab bubbles
+      if (BUB()) bubble(c, r.x, r.y, r.w, r.h, r.w / 2.4, act ? C.yellow : w.hover === k ? (p.set ? '#4D7DFF' : C.railHi) : p.set ? C.blue : C.rail, act ? LIME : null);   // oval tab bubbles
       else { rr(c, r.x, r.y, r.w, r.h, 20); c.fillStyle = act ? C.yellow : w.hover === k ? (p.set ? '#4D7DFF' : C.railHi) : p.set ? C.blue : C.rail; c.fill(); if (act) { c.lineWidth = 4; c.strokeStyle = C.ink; c.stroke(); } }
       if (out) { c.setLineDash([8, 6]); c.lineWidth = 3; c.strokeStyle = '#fff'; rr(c, r.x + 3, r.y + 3, r.w - 6, r.h - 6, 18); c.stroke(); c.setLineDash([]); }
-      const lab = sc0 > 0.62; icon(c, p.icon, r.x + r.w / 2, lab ? r.y + 30 * sc0 : r.y + r.h / 2, clamp(r.h * (lab ? 0.46 : 0.72), 18, 38), act ? C.ink : '#fff');
+      const lab = sc0 > 0.5; icon(c, p.icon, r.x + r.w / 2, lab ? r.y + 30 * sc0 : r.y + r.h / 2, clamp(r.h * (lab ? 0.46 : 0.72), 18, 38), act ? C.ink : '#fff');
       if (lab) { c.fillStyle = act ? C.ink : '#fff'; c.font = `700 19px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(out ? p.name + ' ↗' : p.name, r.x + r.w / 2, r.y + 66 * sc0); }
       w.rail.push(Object.assign(r, { k, page: p.id }));
     });
@@ -332,10 +331,10 @@ function drawWin0(w) {
   }
   c.restore();
   if (w.flash > performance.now()) { c.lineWidth = 14; c.strokeStyle = C.yellow; rr(c, 7, 7, W - 14, UH - 14, R0); c.stroke(); w.dirty = true; }
-  if (BUB()) {   // the chunky lime-green frame
-    const fr = c.createLinearGradient(0, 0, 0, UH); fr.addColorStop(0, '#b7f56a'); fr.addColorStop(0.5, '#6fd23a'); fr.addColorStop(1, '#3f9a22');
+  if (BUB()) {   // the chunky yellow frame
+    const fr = c.createLinearGradient(0, 0, 0, UH); fr.addColorStop(0, '#FFE45C'); fr.addColorStop(0.5, '#FFD400'); fr.addColorStop(1, '#D9A800');
     const R = w.kind === 'area' ? 0 : 30; c.lineWidth = 12; c.strokeStyle = fr; rr(c, 6, 6, W - 12, UH - 12, Math.max(0, R - 6)); c.stroke();
-    c.lineWidth = 3; c.strokeStyle = '#24107a'; rr(c, 12, 12, W - 24, UH - 24, Math.max(0, R - 12)); c.stroke();
+    c.lineWidth = 3; c.strokeStyle = C.ink; rr(c, 12, 12, W - 24, UH - 24, Math.max(0, R - 12)); c.stroke();
   } else if (w.kind !== 'area') { c.lineWidth = 6; c.strokeStyle = C.ink; rr(c, 3, 3, W - 6, UH - 6, 30); c.stroke(); }
   if (w.tex) w.tex.needsUpdate = true; w.dirty = false;
 }

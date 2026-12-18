@@ -25,7 +25,7 @@ and push `index.html` together with the source files you changed.
 | `src/paint.js` | **Paint** (experimental): brush, fill and pictures on faces, one paint canvas per part, syncing pictures to other players |
 | `src/capture.js` | The yellow **Picture** button (screens and headset), the Assemble animation as a GLB and as a video, PNG export |
 | `src/import.js` | **Import a model** (experimental): OBJ / STL / GLB triangles joined into flat faces |
-| `src/sculpt.js` | **Sculpt** (experimental, Design › How you model): voxel clay from Puffery (surface nets, brushes, pull), packed with fflate into the scene data; **Make facets** = quadric decimation → join nearly flat neighbours → planarize → `linesToSketch`, so it becomes a Planes drawing. `planes()` is true while sculpting (the clay's output is Planes); `drawOn()` means hand-drawing lines |
+| `src/sculpt.js` | **Sculpt** (experimental, Design › How you model): ChikiMovieMagic-style clay (signed density, ±1.5 voxels, in 16³ chunks that appear wherever you sculpt; `clayOp` add/carve/smooth/inflate/deflate, pull; Clay detail resamples), packed with fflate into the scene data (`C1:` format; reads v0.42's `Z64:` too). **Facet preview** (`facetTick`/`facetResult`) and **Make facets** = quadric decimation → join nearly flat neighbours → planarize → `linesToSketch` with `sk.fx = 1` (a tight face search in `skOpts`). `planes()` is true while sculpting; `drawOn()` means hand-drawing lines |
 | `src/pages.js` | **What each menu page shows** (Design, Prefab, Assemble, Export, View, Players, App, About) and the About text |
 
 ## Sections still in `src/main.js`, top to bottom

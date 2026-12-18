@@ -1,33 +1,116 @@
 // =====================================================================================================
 // APP: Sculpt (experimental: App › Experimental, then Design › How you model › Sculpt).
-// Smooth clay made of voxels (the engine from Puffery: one byte per voxel, 128 is the surface, more is inside,
-// meshed with surface nets), then MAKE FACETS: the clay's surface is decimated to the number of flat facets you
-// choose (quadric edge collapse), nearly flat neighbours are joined and nudged until each group is truly flat
-// (a group that can't get within half a millimetre falls back to triangles, which always are), and the result
-// becomes an ordinary Planes drawing, so Prefab, tabs, sheets and Assemble work on it unchanged. The clay is kept:
-// sculpt more and make facets again.
+// Clay the way ChikiMovieMagic does it: a signed density in voxels (surface at 0, ±1.5 voxels either side), kept in
+// 16³ chunks that appear wherever you sculpt (no box to stay inside), meshed with surface nets. Add, Carve, Smooth,
+// Inflate, Deflate and Pull; in the headset the trigger is pressure (press harder, more clay), A swaps Add and Carve,
+// B steps through the tools, the right stick sizes the brush.
+// MAKE FACETS: the clay's surface decimated to the number of flat facets you choose (quadric edge collapse), nearly
+// flat neighbours joined and nudged until each group is truly flat, then an ordinary Planes drawing, so Prefab, tabs,
+// sheets and Assemble work on it unchanged. A live preview shows the facets over the clay before you commit.
 // =====================================================================================================
 onSet.method = (v) => { if (v === 'sculpt' && S.experimental) { skCancel(); setSel(null); if (clayEmpty()) { claySeed(); changed(); } } };
 function sculptOn() { return !!S.experimental && S.method === 'sculpt'; }
 function solidsOn() { return !!S.experimental && S.method === 'solids'; }
-var CL = { N: 64, size: 1.2, h: 1.2 / 64, d: new Uint8Array(64 ** 3), ver: 0, str: null, strVer: -1, chunks: new Map(), dirty: new Set(), CH: 16,
-  group: new THREE.Group(), mat: new THREE.MeshStandardMaterial({ color: '#E86A3A', roughness: 0.55, metalness: 0 }) };
+const CCN = 16, CCN3 = CCN * CCN * CCN, DMAX = 1.5;
+var CLAY_TOOLS = ['add', 'carve', 'smooth', 'inflate', 'deflate', 'pull'];   // (var: the controller code may ask before this part has run)
+var CLAY_LOOK = { add: [C.green, 'plus'], carve: [C.red, 'minus'], smooth: [C.blue, 'wave'], inflate: [C.orange, 'puff'], deflate: [C.purple, 'dent'], pull: [C.pink, 'move'] };
+var CL = { vs: 0.02, chunks: new Map(), meshes: new Map(), dirty: new Set(), ver: 0, str: null, strVer: -1, emptyVer: -1, empty: true,
+  group: new THREE.Group(), mat: new THREE.MeshStandardMaterial({ color: '#E86A3A', roughness: 0.55, metalness: 0, transparent: true, opacity: 1 }) };
 CL.group.name = 'clay'; world.add(CL.group);
-const clX = (i) => (i + 0.5) * CL.h - CL.size / 2, clY = (j) => (j + 0.5) * CL.h;      // voxel index -> place (world units, standing on the ground)
-const clI = (x) => (x + CL.size / 2) / CL.h - 0.5, clJ = (y) => y / CL.h - 0.5;        // and back (fractional)
-const clayEmpty = () => !CL.d.some((v) => v >= 128);
-function clayInit(N, size) {
-  CL.N = N; CL.size = size; CL.h = size / N; CL.d = new Uint8Array(N * N * N);
-  for (const m of CL.chunks.values()) { CL.group.remove(m); m.geometry.dispose(); } CL.chunks.clear(); CL.dirty.clear(); clayMarkAll();
+const ckey = (cx, cy, cz) => cx + ',' + cy + ',' + cz;
+function clayChunk(cx, cy, cz, create) { const k = ckey(cx, cy, cz); let ch = CL.chunks.get(k); if (!ch && create) { ch = { cx, cy, cz, k, d: null }; CL.chunks.set(k, ch); } return ch; }
+const _cc = { k: null, ch: null };
+function claySample(gx, gy, gz, chunks = CL.chunks) {
+  const cx = Math.floor(gx / CCN), cy = Math.floor(gy / CCN), cz = Math.floor(gz / CCN), k = ckey(cx, cy, cz);
+  let ch; if (_cc.m === chunks && _cc.k === k) ch = _cc.ch; else { ch = chunks.get(k); _cc.k = k; _cc.ch = ch; _cc.m = chunks; }
+  const d = ch && (ch.d || ch); return d && d.length ? d[(gx - cx * CCN) + CCN * ((gy - cy * CCN) + CCN * (gz - cz * CCN))] : -DMAX;
 }
-function claySeed() {   // a new clay block starts as a ball you can push around
-  const r = CL.size * 0.25, c = [0, r + CL.h * 2, 0];
-  clayStamp({ t: 'add', s: 'ball', c, r, q: [0, 0, 0, 1], k: 1 });
+function clayTri(x, y, z, chunks, vs) {   // the density anywhere (trilinear), in chunks of voxel size vs
+  const fx = x / vs, fy = y / vs, fz = z / vs, i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz), tx = fx - i, ty = fy - j, tz = fz - k, g = (a, b, c) => claySample(a, b, c, chunks);
+  const c00 = g(i, j, k) * (1 - tx) + g(i + 1, j, k) * tx, c10 = g(i, j + 1, k) * (1 - tx) + g(i + 1, j + 1, k) * tx, c01 = g(i, j, k + 1) * (1 - tx) + g(i + 1, j, k + 1) * tx, c11 = g(i, j + 1, k + 1) * (1 - tx) + g(i + 1, j + 1, k + 1) * tx;
+  return (c00 * (1 - ty) + c10 * ty) * (1 - tz) + (c01 * (1 - ty) + c11 * ty) * tz;
 }
+function clayEmpty() {
+  if (!CL) return true; if (CL.emptyVer === CL.ver) return CL.empty;
+  let e = true; for (const ch of CL.chunks.values()) { if (!ch.d) continue; for (let i = 0; i < CCN3; i++) if (ch.d[i] > 0) { e = false; break; } if (!e) break; }
+  CL.emptyVer = CL.ver; return (CL.empty = e);
+}
+function clayClear() { CL.str = null; CL.chunks.clear(); for (const m of CL.meshes.values()) { CL.group.remove(m); m.geometry.dispose(); } CL.meshes.clear(); CL.dirty.clear(); CL.ver++; }
+function claySeed() { clayOp({ t: 'add', p: [0, 0.3 + CL.vs * 2, 0], r: 0.3, s: 1 }); }   // a new clay block starts as a ball you can push around
+function clayMarkG(g0, g1) {   // these samples changed: every chunk whose mesh reads them
+  for (let cz = Math.floor((g0[2] - 1) / CCN); cz <= Math.floor((g1[2] + 1) / CCN); cz++) for (let cy = Math.floor((g0[1] - 1) / CCN); cy <= Math.floor((g1[1] + 1) / CCN); cy++)
+    for (let cx = Math.floor((g0[0] - 1) / CCN); cx <= Math.floor((g1[0] + 1) / CCN); cx++) CL.dirty.add(ckey(cx, cy, cz));
+  CL.ver++;
+}
+function clayMarkAll() { for (const ch of CL.chunks.values()) clayMarkG([ch.cx * CCN, ch.cy * CCN, ch.cz * CCN], [ch.cx * CCN + CCN - 1, ch.cy * CCN + CCN - 1, ch.cz * CCN + CCN - 1]); for (const k of CL.meshes.keys()) CL.dirty.add(k); CL.ver++; }
 
-// ---- meshing: surface nets (one vertex per cell the surface passes through, joined into quads), from Puffery
+// ---- the tools (ChikiMovieMagic's sculpt ops, in the clay's own space). op: { t, p [x,y,z], r radius, s strength 0..1 }
+const NB6 = [[1, 0, 0], [-1, 0, 0], [0, 1, 0], [0, -1, 0], [0, 0, 1], [0, 0, -1]];
+function clayOp(op) { clayOp1(op, op.p); if (op.m && Math.abs(op.p[0]) > CL.vs * 0.5) clayOp1(op, [-op.p[0], op.p[1], op.p[2]]); }
+function clayOp1(op, P) {
+  const VS = CL.vs, r = op.r, rv = r / VS, [px, py, pz] = P, t = op.t, s = op.s, pad = t === 'add' || t === 'carve' ? DMAX + 1 : 1;
+  const g0 = [Math.floor(px / VS - rv - pad), Math.floor(py / VS - rv - pad), Math.floor(pz / VS - rv - pad)], g1 = [Math.ceil(px / VS + rv + pad), Math.ceil(py / VS + rv + pad), Math.ceil(pz / VS + rv + pad)];
+  const writes = [], grow = t === 'add' || t === 'inflate'; let did = false; _cc.k = null;
+  for (let cz = Math.floor(g0[2] / CCN); cz <= Math.floor(g1[2] / CCN); cz++) for (let cy = Math.floor(g0[1] / CCN); cy <= Math.floor(g1[1] / CCN); cy++) for (let cx = Math.floor(g0[0] / CCN); cx <= Math.floor(g1[0] / CCN); cx++) {
+    const ch = clayChunk(cx, cy, cz, grow); if (!ch || (!ch.d && !grow)) continue;
+    const bx = cx * CCN, by = cy * CCN, bz = cz * CCN;
+    for (let lz = Math.max(0, g0[2] - bz); lz <= Math.min(CCN - 1, g1[2] - bz); lz++) { const wz = (bz + lz) * VS - pz;
+      for (let ly = Math.max(0, g0[1] - by); ly <= Math.min(CCN - 1, g1[1] - by); ly++) { const wy = (by + ly) * VS - py;
+        for (let lx = Math.max(0, g0[0] - bx); lx <= Math.min(CCN - 1, g1[0] - bx); lx++) {
+          const wx = (bx + lx) * VS - px, field = (r - Math.sqrt(wx * wx + wy * wy + wz * wz)) / VS; if (field < -pad) continue;
+          const i = lx + CCN * (ly + CCN * lz), old = ch.d ? ch.d[i] : -DMAX;
+          if (t === 'add') { const tg = Math.min(DMAX, Math.max(old, field)); if (tg <= old + 1e-4) continue; if (!ch.d) ch.d = new Float32Array(CCN3).fill(-DMAX); ch.d[i] = old + (tg - old) * s; did = true; }
+          else if (t === 'carve') { const tg = Math.max(-DMAX, Math.min(old, -field)); if (tg >= old - 1e-4) continue; ch.d[i] = old + (tg - old) * s; did = true; }
+          else if (t === 'inflate' || t === 'deflate') {   // the surface swells out (or sinks in) along itself, keeping its shape
+            if (field <= 0) continue; const gx = bx + lx, gy = by + ly, gz = bz + lz, inf = t === 'inflate'; let nb = inf ? -DMAX : DMAX;
+            for (const [dx, dy, dz] of NB6) { const v = claySample(gx + dx, gy + dy, gz + dz); nb = inf ? Math.max(nb, v) : Math.min(nb, v); }
+            const q = inf ? Math.max(old, nb - 1) : Math.min(old, nb + 1); if (inf ? q <= -DMAX + 0.2 : q >= DMAX - 0.2) continue;
+            const w = clamp(field / Math.max(1, rv * 0.5), 0, 1) * s, nv = clamp(q + (inf ? 0.3 : -0.3) * w, -DMAX, DMAX); if (Math.abs(nv - old) > 1e-3) writes.push(ch, i, nv);
+          } else if (t === 'smooth') {
+            if (field <= 0) continue; const gx = bx + lx, gy = by + ly, gz = bz + lz; let sum = old; for (const [dx, dy, dz] of NB6) sum += claySample(gx + dx, gy + dy, gz + dz);
+            const w = clamp(field / Math.max(1, rv * 0.5), 0, 1) * s, avg = sum / 7; if (Math.abs(avg - old) > 1e-3) writes.push(ch, i, old + (avg - old) * w);
+          }
+        } } }
+  }
+  for (let w = 0; w < writes.length; w += 3) { const ch = writes[w]; if (!ch.d) ch.d = new Float32Array(CCN3).fill(-DMAX); ch.d[writes[w + 1]] = writes[w + 2]; did = true; }
+  if (did) clayMarkG(g0, g1);
+}
+// pull: the clay as it was when you grabbed it, moved with your hand (fading out from where you grabbed)
+const clayPull = { snap: null, c0: null, r: 0, box: null };
+function clayPullStart(p, r) { const snap = new Map(); for (const [k, ch] of CL.chunks) if (ch.d) snap.set(k, ch.d.slice()); Object.assign(clayPull, { snap, c0: p.clone(), r, box: null }); }
+function clayPullMove(c) {
+  const P = clayPull; if (!P.snap) return; const VS = CL.vs, r = P.r, dl = c.clone().sub(P.c0), ext = r + 2 * VS;
+  const lo = [Math.min(P.c0.x, c.x) - ext, Math.min(P.c0.y, c.y) - ext, Math.min(P.c0.z, c.z) - ext], hi = [Math.max(P.c0.x, c.x) + ext, Math.max(P.c0.y, c.y) + ext, Math.max(P.c0.z, c.z) + ext];
+  const b = [...lo.map((v) => Math.floor(v / VS)), ...hi.map((v) => Math.ceil(v / VS))];
+  const B = P.box = P.box ? [0, 1, 2].map((i) => Math.min(P.box[i], b[i])).concat([3, 4, 5].map((i) => Math.max(P.box[i], b[i]))) : b;
+  for (let gz = B[2]; gz <= B[5]; gz++) for (let gy = B[1]; gy <= B[4]; gy++) for (let gx = B[0]; gx <= B[3]; gx++) {
+    const x = gx * VS, y = gy * VS, z = gz * VS, dd = Math.hypot(x - P.c0.x, y - P.c0.y, z - P.c0.z) / r, f = dd >= 1 ? 0 : (1 - dd * dd) * (1 - dd * dd);
+    const v = f ? clayTri(x - dl.x * f, y - dl.y * f, z - dl.z * f, P.snap, VS) : claySample(gx, gy, gz, P.snap);
+    const cx = Math.floor(gx / CCN), cy = Math.floor(gy / CCN), cz = Math.floor(gz / CCN), ch = clayChunk(cx, cy, cz, v > -DMAX + 1e-3); if (!ch) continue;
+    if (!ch.d) ch.d = new Float32Array(CCN3).fill(-DMAX); ch.d[(gx - cx * CCN) + CCN * ((gy - cy * CCN) + CCN * (gz - cz * CCN))] = v;
+  }
+  clayMarkG([B[0], B[1], B[2]], [B[3], B[4], B[5]]);
+}
+// clay detail (App-wide voxel size): the clay is resampled, so its shape stays
+function clayResample(vs) {
+  const old = new Map(), ovs = CL.vs; for (const [k, ch] of CL.chunks) if (ch.d) old.set(k, ch.d);
+  CL.vs = vs; const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const k of old.keys()) { const c = k.split(',').map(Number); for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], c[a] * CCN * ovs); hi[a] = Math.max(hi[a], (c[a] + 1) * CCN * ovs); } }
+  clayClear(); if (!old.size) return;
+  const k = ovs / vs;
+  for (let gz = Math.floor(lo[2] / vs); gz <= Math.ceil(hi[2] / vs); gz++) for (let gy = Math.floor(lo[1] / vs); gy <= Math.ceil(hi[1] / vs); gy++) for (let gx = Math.floor(lo[0] / vs); gx <= Math.ceil(hi[0] / vs); gx++) {
+    const v = clamp(clayTri(gx * vs, gy * vs, gz * vs, old, ovs) * k, -DMAX, DMAX); if (v <= -DMAX + 1e-3) continue;
+    const cx = Math.floor(gx / CCN), cy = Math.floor(gy / CCN), cz = Math.floor(gz / CCN), ch = clayChunk(cx, cy, cz, true);
+    if (!ch.d) ch.d = new Float32Array(CCN3).fill(-DMAX); ch.d[(gx - cx * CCN) + CCN * ((gy - cy * CCN) + CCN * (gz - cz * CCN))] = v;
+  }
+  clayMarkAll();
+}
+onSet.ctool = () => refreshButtons();
+onSet.cdetail = (v) => { if (+v !== CL.vs) { beginEdit(); clayResample(+v); changed(); } };
+
+// ---- meshing: surface nets (one vertex per cell the surface passes through, joined into quads)
 const CLAY_CE = [[0, 1], [2, 3], [4, 5], [6, 7], [0, 2], [1, 3], [4, 6], [5, 7], [0, 4], [1, 5], [2, 6], [3, 7]];
-function clayNets(G, dims, lo, hi, h, org) {   // cells [lo, hi) of a block of samples G (spacing h, first sample centred at org + h/2); outside is empty
+function clayNets(G, dims, lo, hi, h, org) {   // emits the cells [lo, hi) of a block of samples G (sample x sits at org + x*h); outside the block is empty
   const nx = hi[0] - lo[0] + 1, ny = hi[1] - lo[1] + 1, nz = hi[2] - lo[2] + 1, vid = new Int32Array(nx * ny * nz).fill(-1), MX = dims[0], MY = dims[1], MZ = dims[2], MXY = MX * MY;
   let cap = 2048, P = new Float32Array(cap * 3), Nn = new Float32Array(cap * 3), I = new Uint32Array(4096 * 3), np = 0, ni = 0;
   const v = new Float32Array(8), du3 = [1, nx, nx * ny];
@@ -35,15 +118,15 @@ function clayNets(G, dims, lo, hi, h, org) {   // cells [lo, hi) of a block of s
   for (let z = lo[2] - 1; z < hi[2]; z++) for (let y = lo[1] - 1; y < hi[1]; y++) for (let x = lo[0] - 1; x < hi[0]; x++) {
     let mask = 0;
     for (let c = 0; c < 8; c++) { const X = x + (c & 1), Y = y + ((c >> 1) & 1), Z = z + ((c >> 2) & 1);
-      const s = X < 0 || Y < 0 || Z < 0 || X >= MX || Y >= MY || Z >= MZ ? 0 : G[X + MX * Y + MXY * Z]; v[c] = s; if (s >= 128) mask |= 1 << c; }
+      const s = X < 0 || Y < 0 || Z < 0 || X >= MX || Y >= MY || Z >= MZ ? -DMAX : G[X + MX * Y + MXY * Z]; v[c] = s; if (s > 0) mask |= 1 << c; }
     if (mask === 0 || mask === 255) continue;
     let sx = 0, sy = 0, sz = 0, n = 0;
     for (let e = 0; e < 12; e++) { const a = CLAY_CE[e][0], b = CLAY_CE[e][1]; if (((mask >> a) & 1) === ((mask >> b) & 1)) continue;
-      const t = (128 - v[a]) / (v[b] - v[a]); sx += (a & 1) + ((b & 1) - (a & 1)) * t; sy += ((a >> 1) & 1) + (((b >> 1) & 1) - ((a >> 1) & 1)) * t; sz += ((a >> 2) & 1) + (((b >> 2) & 1) - ((a >> 2) & 1)) * t; n++; }
+      const t = (0 - v[a]) / (v[b] - v[a]); sx += (a & 1) + ((b & 1) - (a & 1)) * t; sy += ((a >> 1) & 1) + (((b >> 1) & 1) - ((a >> 1) & 1)) * t; sz += ((a >> 2) & 1) + (((b >> 2) & 1) - ((a >> 2) & 1)) * t; n++; }
     const li = (x - lo[0] + 1) + nx * ((y - lo[1] + 1) + ny * (z - lo[2] + 1));
     if (np >= cap) { cap *= 2; const a = new Float32Array(cap * 3); a.set(P); P = a; const b = new Float32Array(cap * 3); b.set(Nn); Nn = b; }
     const k3 = np * 3; vid[li] = np++;
-    P[k3] = org[0] + (x + sx / n + 0.5) * h; P[k3 + 1] = org[1] + (y + sy / n + 0.5) * h; P[k3 + 2] = org[2] + (z + sz / n + 0.5) * h;
+    P[k3] = org[0] + (x + sx / n) * h; P[k3 + 1] = org[1] + (y + sy / n) * h; P[k3 + 2] = org[2] + (z + sz / n) * h;
     const gx = v[1] - v[0] + v[3] - v[2] + v[5] - v[4] + v[7] - v[6], gy = v[2] - v[0] + v[3] - v[1] + v[6] - v[4] + v[7] - v[5], gz = v[4] - v[0] + v[5] - v[1] + v[6] - v[2] + v[7] - v[3], gl = Math.hypot(gx, gy, gz) || 1;
     Nn[k3] = -gx / gl; Nn[k3 + 1] = -gy / gl; Nn[k3 + 2] = -gz / gl;
     if (x < lo[0] || y < lo[1] || z < lo[2]) continue;   // this cell only lends its corner to the next block's quads
@@ -56,111 +139,61 @@ function clayNets(G, dims, lo, hi, h, org) {   // cells [lo, hi) of a block of s
   }
   return { pos: P.subarray(0, np * 3), nrm: Nn.subarray(0, np * 3), idx: I.subarray(0, ni), nv: np, nt: ni / 3 };
 }
-// the clay on screen: blocks of 16 cells, each its own mesh, redone only where the clay changed
-const clayChunkN = () => Math.ceil((CL.N + 1) / CL.CH);
-function clayMarkBox(i0, j0, k0, i1, j1, k1) {
-  const CH = CL.CH, cn = clayChunkN(), c = (v) => clamp(Math.floor((v + 1) / CH), 0, cn - 1);
-  for (let ck = c(k0 - 1); ck <= c(k1); ck++) for (let cj = c(j0 - 1); cj <= c(j1); cj++) for (let ci = c(i0 - 1); ci <= c(i1); ci++) CL.dirty.add(ci + cn * (cj + cn * ck));
-  CL.ver++;
+function clayGather(g0, n) {   // samples g0 .. g0+n-1 on each axis, as one block
+  const G = new Float32Array(n[0] * n[1] * n[2]); let o = 0; _cc.k = null;
+  for (let z = 0; z < n[2]; z++) for (let y = 0; y < n[1]; y++) for (let x = 0; x < n[0]; x++) G[o++] = claySample(g0[0] + x, g0[1] + y, g0[2] + z);
+  return G;
 }
-function clayMarkAll() { const cn = clayChunkN(); for (let i = 0; i < cn * cn * cn; i++) CL.dirty.add(i); CL.ver++; }
 function clayRemesh(key) {
-  const cn = clayChunkN(), ci = key % cn, cj = Math.floor(key / cn) % cn, ck = Math.floor(key / (cn * cn)), CH = CL.CH, N = CL.N;
-  const lo = [ci * CH - 1, cj * CH - 1, ck * CH - 1], hi = lo.map((l) => Math.min(l + CH, N));
-  const g = clayNets(CL.d, [N, N, N], lo, hi, CL.h, [-CL.size / 2, 0, -CL.size / 2]); let m = CL.chunks.get(key);
-  if (!g.nt) { if (m) { CL.group.remove(m); m.geometry.dispose(); CL.chunks.delete(key); } return; }
+  const [cx, cy, cz] = key.split(',').map(Number), b = [cx * CCN - 1, cy * CCN - 1, cz * CCN - 1], M = CCN + 2;
+  let m = CL.meshes.get(key), g = null;
+  if (CL.chunks.has(key) || [...NB6, [0, 0, 0]].some(([a, bb, c]) => CL.chunks.has(ckey(cx + a, cy + bb, cz + c)))) g = clayNets(clayGather(b, [M, M, M]), [M, M, M], [1, 1, 1], [M - 1, M - 1, M - 1], CL.vs, b.map((v) => v * CL.vs));
+  if (!g || !g.nt) { if (m) { CL.group.remove(m); m.geometry.dispose(); CL.meshes.delete(key); } return; }
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.BufferAttribute(g.pos.slice(), 3)); geo.setAttribute('normal', new THREE.BufferAttribute(g.nrm.slice(), 3)); geo.setIndex(new THREE.BufferAttribute(g.idx.slice(), 1));
-  if (m) { m.geometry.dispose(); m.geometry = geo; } else { m = new THREE.Mesh(geo, CL.mat); m.castShadow = true; m.receiveShadow = true; m.userData.clay = true; CL.chunks.set(key, m); CL.group.add(m); }
+  if (m) { m.geometry.dispose(); m.geometry = geo; } else { m = new THREE.Mesh(geo, CL.mat); m.castShadow = true; m.receiveShadow = true; m.userData.clay = true; CL.meshes.set(key, m); CL.group.add(m); }
 }
 // every frame: the clay only shows while sculpting (and the Planes drawing hides then, so the two don't fight)
-const brushBall = new THREE.Mesh(new THREE.SphereGeometry(1, 24, 16), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.22, depthWrite: false }));
-brushBall.visible = false; brushBall.renderOrder = 28; world.add(brushBall);
-const CLAY_PAGES = ['design', 'view', 'players', 'app', 'about'];
+const brushBall = new THREE.Group(); brushBall.visible = false; brushBall.renderOrder = 28; world.add(brushBall);
+const brushFill = new THREE.Mesh(new THREE.SphereGeometry(1, 28, 18), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.18, depthWrite: false }));
+const brushRing = new THREE.Mesh(new THREE.TorusGeometry(1, 0.035, 8, 48), new THREE.MeshBasicMaterial({ color: '#ffffff', transparent: true, opacity: 0.9, depthWrite: false }));
+brushBall.add(brushFill, brushRing);
+var CLAY_PAGES = ['design', 'view', 'players', 'app', 'about'];
 let clayWas = false;
 function clayTick() {
-  const on = sculptOn() && CLAY_PAGES.includes(phaseNow()); CL.group.visible = on;
-  if (on !== clayWas) { clayWas = on; skGroup.visible = !on; if (on) skCancel(); }
+  const on = sculptOn() && CLAY_PAGES.includes(phaseNow()), view = S.cview || 'both';
+  CL.group.visible = on && view !== 'facets';
+  if (on !== clayWas) { clayWas = on; skGroup.visible = !on; if (on) skCancel(); refreshButtons(); }
+  facetTick(on);
   if (!on) { brushBall.visible = false; return; }
+  const ghost = view === 'both' && facetPrev.mesh && facetPrev.mesh.visible; if (CL.mat.opacity !== (ghost ? 0.4 : 1)) { CL.mat.opacity = ghost ? 0.4 : 1; CL.mat.depthWrite = !ghost; CL.mat.needsUpdate = true; }
   if (!CL.dirty.size) return; const t0 = performance.now();
   for (const k of CL.dirty) { CL.dirty.delete(k); clayRemesh(k); if (performance.now() - t0 > 8) break; }
 }
-function brushShow(p) { if (!p || !sculptOn() || !CLAY_PAGES.includes(phaseNow())) { brushBall.visible = false; return; } brushBall.visible = true; brushBall.position.copy(p); brushBall.scale.setScalar(clayR()); brushBall.material.color.set(S.ctool === 'carve' || S.ctool === 'deflate' ? '#E8212B' : '#ffffff'); }
-
-// ---- brushes (from Puffery). A stamp: { t tool, s shape, c centre, r radius, q turn [x,y,z,w], k strength 0..1 }
-function clayShapeSD(shape, x, y, z) {   // signed distance in the brush's own unit space (the shape reaches about 1)
-  if (shape === 'rbox') { const b = 0.8, r = 0.28, qx = Math.abs(x) - b + r, qy = Math.abs(y) - b + r, qz = Math.abs(z) - b + r;
-    return Math.hypot(Math.max(qx, 0), Math.max(qy, 0), Math.max(qz, 0)) + Math.min(Math.max(qx, qy, qz), 0) - r; }
-  return Math.hypot(x, y, z) - 1;
-}
-let clayTmp = new Uint8Array(0);
-function clayStamp(st) { clayStamp1(st, st.c, st.q, st.r); if (st.m && Math.abs(st.c[0]) > 1e-6) clayStamp1(st, [-st.c[0], st.c[1], st.c[2]], [st.q[0], -st.q[1], -st.q[2], st.q[3]], st.r); }
-function clayStamp1(st, c, q, rr) {
-  const N = CL.N, h = CL.h, D = CL.d, r = Math.max(rr, h * 0.75), ext = (st.s === 'rbox' ? 1.33 : 1) * r + 2 * h, N2 = N * N;
-  const i0 = Math.max(0, Math.floor(clI(c[0] - ext))), i1 = Math.min(N - 1, Math.ceil(clI(c[0] + ext))), j0 = Math.max(0, Math.floor(clJ(c[1] - ext))), j1 = Math.min(N - 1, Math.ceil(clJ(c[1] + ext))), k0 = Math.max(0, Math.floor(clI(c[2] - ext))), k1 = Math.min(N - 1, Math.ceil(clI(c[2] + ext)));
-  if (i0 > i1 || j0 > j1 || k0 > k1) return;
-  const [qx, qy, qz, qw] = q;
-  const m00 = 1 - 2 * (qy * qy + qz * qz), m01 = 2 * (qx * qy - qz * qw), m02 = 2 * (qx * qz + qy * qw), m10 = 2 * (qx * qy + qz * qw), m11 = 1 - 2 * (qx * qx + qz * qz), m12 = 2 * (qy * qz - qx * qw), m20 = 2 * (qx * qz - qy * qw), m21 = 2 * (qy * qz + qx * qw), m22 = 1 - 2 * (qx * qx + qy * qy);
-  const W = 1.5 * h, k = clamp(st.k, 0.02, 1), t = st.t, sh = st.s;
-  const unit = (i, j, kk) => { const px = clX(i) - c[0], py = clY(j) - c[1], pz = clX(kk) - c[2];
-    return clayShapeSD(sh, (m00 * px + m10 * py + m20 * pz) / r, (m01 * px + m11 * py + m21 * pz) / r, (m02 * px + m12 * py + m22 * pz) / r); };
-  if (t === 'add' || t === 'carve') {
-    for (let kk = k0; kk <= k1; kk++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const d = unit(i, j, kk) * r; if (d > W) continue; const o = i + N * j + N2 * kk, v = D[o], b = 128 + 127 * clamp(-d / W, -1, 1);
-      if (t === 'add') { if (b > v) D[o] = Math.round(v + (b - v) * k); } else { const cv = 255 - b; if (cv < v) D[o] = Math.round(v + (cv - v) * k); }
-    }
-  } else {   // inflate / deflate / smooth read the old values around each voxel, so copy the block (with a 1-voxel rim) first
-    const a0 = Math.max(0, i0 - 1), a1 = Math.min(N - 1, i1 + 1), b0 = Math.max(0, j0 - 1), b1 = Math.min(N - 1, j1 + 1), e0 = Math.max(0, k0 - 1), e1 = Math.min(N - 1, k1 + 1);
-    const ax = a1 - a0 + 1, ay = b1 - b0 + 1, az = e1 - e0 + 1; if (clayTmp.length < ax * ay * az) clayTmp = new Uint8Array((ax * ay * az * 1.5) | 0);
-    for (let kk = e0; kk <= e1; kk++) for (let j = b0; j <= b1; j++) { const s0 = a0 + N * j + N2 * kk; clayTmp.set(D.subarray(s0, s0 + ax), (j - b0) * ax + (kk - e0) * ax * ay); }
-    const T = (i, j, kk) => (i < a0 || i > a1 || j < b0 || j > b1 || kk < e0 || kk > e1 ? 0 : clayTmp[(i - a0) + ax * ((j - b0) + ay * (kk - e0))]);
-    for (let kk = k0; kk <= k1; kk++) for (let j = j0; j <= j1; j++) for (let i = i0; i <= i1; i++) {
-      const u = unit(i, j, kk); if (u > 0) continue; const f = clamp(-u * 2.2, 0, 1) * k; if (f <= 0) continue;
-      const v = T(i, j, kk), n6 = [T(i - 1, j, kk), T(i + 1, j, kk), T(i, j - 1, kk), T(i, j + 1, kk), T(i, j, kk - 1), T(i, j, kk + 1)];
-      const tg = t === 'inflate' ? Math.max(...n6) : t === 'deflate' ? Math.min(...n6) : (n6[0] + n6[1] + n6[2] + n6[3] + n6[4] + n6[5] + 2 * v) / 8;
-      D[i + N * j + N2 * kk] = Math.round(v + (tg - v) * f);
-    }
-  }
-  clayMarkBox(i0, j0, k0, i1, j1, k1);
-}
-function claySampleSnap(x, y, z, F) {   // trilinear in a saved copy of the clay
-  const N = F.N, fx = clI(x), fy = clJ(y), fz = clI(z), i = Math.floor(fx), j = Math.floor(fy), k = Math.floor(fz), tx = fx - i, ty = fy - j, tz = fz - k, D = F.d, N2 = N * N;
-  const g = (a, b, c) => (a < 0 || b < 0 || c < 0 || a >= N || b >= N || c >= N ? 0 : D[a + N * b + N2 * c]);
-  const c00 = g(i, j, k) * (1 - tx) + g(i + 1, j, k) * tx, c10 = g(i, j + 1, k) * (1 - tx) + g(i + 1, j + 1, k) * tx;
-  const c01 = g(i, j, k + 1) * (1 - tx) + g(i + 1, j, k + 1) * tx, c11 = g(i, j + 1, k + 1) * (1 - tx) + g(i + 1, j + 1, k + 1) * tx;
-  return (c00 * (1 - ty) + c10 * ty) * (1 - tz) + (c01 * (1 - ty) + c11 * ty) * tz;
-}
-// pull: the clay as it was when you grabbed it, moved with your hand (fading out from where you grabbed)
-const clayPull = { snap: null, c0: null, r: 0, box: null };
-function clayPullMove(c) {
-  const P = clayPull; if (!P.snap) return; const N = CL.N, D = CL.d, r = P.r, dl = c.clone().sub(P.c0), ext = r + 2 * CL.h, N2 = N * N;
-  const lo = [Math.min(P.c0.x, c.x) - ext, Math.min(P.c0.y, c.y) - ext, Math.min(P.c0.z, c.z) - ext], hi = [Math.max(P.c0.x, c.x) + ext, Math.max(P.c0.y, c.y) + ext, Math.max(P.c0.z, c.z) + ext];
-  const bx = [Math.max(0, Math.floor(clI(lo[0]))), Math.max(0, Math.floor(clJ(lo[1]))), Math.max(0, Math.floor(clI(lo[2]))), Math.min(N - 1, Math.ceil(clI(hi[0]))), Math.min(N - 1, Math.ceil(clJ(hi[1]))), Math.min(N - 1, Math.ceil(clI(hi[2])))];
-  const B = P.box = P.box ? [Math.min(P.box[0], bx[0]), Math.min(P.box[1], bx[1]), Math.min(P.box[2], bx[2]), Math.max(P.box[3], bx[3]), Math.max(P.box[4], bx[4]), Math.max(P.box[5], bx[5])] : bx;
-  for (let kk = B[2]; kk <= B[5]; kk++) for (let j = B[1]; j <= B[4]; j++) for (let i = B[0]; i <= B[3]; i++) {
-    const x = clX(i), y = clY(j), z = clX(kk), dd = Math.hypot(x - P.c0.x, y - P.c0.y, z - P.c0.z) / r, f = dd >= 1 ? 0 : (1 - dd * dd) * (1 - dd * dd);
-    D[i + N * j + N2 * kk] = f ? Math.round(claySampleSnap(x - dl.x * f, y - dl.y * f, z - dl.z * f, P.snap)) : P.snap.d[i + N * j + N2 * kk];
-  }
-  clayMarkBox(B[0], B[1], B[2], B[3], B[4], B[5]);
+function brushShow(p) {
+  if (!p || !sculptOn() || !CLAY_PAGES.includes(phaseNow())) { brushBall.visible = false; return; }
+  const col = (CLAY_LOOK[S.ctool] || CLAY_LOOK.add)[0]; brushBall.visible = true; brushBall.position.copy(p); brushBall.scale.setScalar(clayR());
+  brushFill.material.color.set(col); brushRing.material.color.set(col);
+  brushRing.visible = !!inXR; if (inXR) brushRing.quaternion.copy(world.quaternion).invert().multiply(renderer.xr.getCamera().quaternion); else brushRing.visible = false;
 }
 
-// ---- strokes: a stamp every so often along the way (and over and over in place, for the tools that keep working)
-const clayR = () => S.csize / 100 / 2 / (inXR ? world.scale.x || 1 : 1);   // the brush size is centimetres across as you see it
+// ---- strokes: a stamp every so often along the way (and over and over in place, so a held brush keeps working)
+const clayR = () => clamp(S.csize / 100 / 2 / (inXR ? world.scale.x || 1 : 1), CL.vs * 0.7, CL.vs * 24);   // the brush size is centimetres across as you see it
 const clayStroke = { on: false, last: null, lastT: 0, did: false };
-function sculptStart(p) {
+function sculptStart(p, pressure = 1) {
   if (!sculptOn()) return false;
   beginEdit(); Object.assign(clayStroke, { on: true, last: null, lastT: 0, did: false });
-  if (S.ctool === 'pull') Object.assign(clayPull, { snap: { N: CL.N, d: CL.d.slice() }, c0: p.clone(), r: clayR() * 1.25, box: null });
-  sculptTo(p); return true;
+  if (S.ctool === 'pull') clayPullStart(p, clayR() * 1.25);
+  sculptTo(p, pressure); return true;
 }
-function sculptTo(p) {
+function sculptTo(p, pressure = 1) {
   if (!clayStroke.on) return; brushShow(p);
   if (S.ctool === 'pull') { clayPullMove(p); clayStroke.did = true; return; }
-  const r = clayR(), now = performance.now(), step = Math.max(r * 0.3, CL.h * 0.7), cont = ['inflate', 'deflate', 'smooth'].includes(S.ctool);
-  const go = (q) => { clayStamp({ t: S.ctool, s: S.cshape, c: [q.x, q.y, q.z], r, q: [0, 0, 0, 1], k: S.cstrength / 100, m: S.cmirror }); clayStroke.did = true; };
+  const r = clayR(), now = performance.now(), step = Math.max(r * 0.3, CL.vs * 0.5), s = clamp(0.35 + 0.65 * pressure, 0.02, 1) * S.cstrength / 100;
+  const go = (q) => { clayOp({ t: S.ctool, p: [q.x, q.y, q.z], r, s, m: S.cmirror }); clayStroke.did = true; };
   if (!clayStroke.last) { go(p); clayStroke.last = p.clone(); clayStroke.lastT = now; return; }
   const d = p.distanceTo(clayStroke.last);
-  if (d >= step) { const n = Math.min(40, Math.floor(d / step)); for (let i = 1; i <= n; i++) go(clayStroke.last.clone().lerp(p, i / n)); clayStroke.last = p.clone(); clayStroke.lastT = now; }
-  else if (cont && now - clayStroke.lastT > 60) { go(p); clayStroke.lastT = now; }
+  if (d >= step) { const n = Math.min(12, Math.floor(d / step)); for (let i = 1; i <= n; i++) go(clayStroke.last.clone().lerp(p, i / n)); clayStroke.last = p.clone(); clayStroke.lastT = now; }
+  else if (now - clayStroke.lastT > 60) { go(p); clayStroke.lastT = now; }
 }
 function sculptEnd() {
   if (!clayStroke.on) return; clayStroke.on = false; clayPull.snap = null;
@@ -170,35 +203,96 @@ function sculptEnd() {
 // the point level with `at`, on a sheet facing the camera, so a stroke or a pull carries on past the edge
 function clayPick(e, rec, at, flat) {
   const rc = screenRay(e, rec); if (!rc) return null;
-  if (!flat) { const h = rc.intersectObjects([...CL.chunks.values()], false)[0]; if (h) return world.worldToLocal(h.point.clone()); }
+  if (!flat) { const h = rc.intersectObjects([...CL.meshes.values()], false)[0]; if (h) return world.worldToLocal(h.point.clone()); }
   if (!at) return null;
   const pl = new THREE.Plane().setFromNormalAndCoplanarPoint(rc.ray.direction.clone().negate(), world.localToWorld(at.clone())), p = new THREE.Vector3();
   return rc.ray.intersectPlane(pl, p) ? world.worldToLocal(p) : null;
 }
-// ---- the clay as data: packed (zlib + base64), tens of kB
+function clayNextTool(d = 1) { set('ctool', CLAY_TOOLS[(CLAY_TOOLS.indexOf(S.ctool) + d + CLAY_TOOLS.length) % CLAY_TOOLS.length]); }
+
+// ---- the clay as data: every chunk with clay in it, each voxel one signed byte, packed (zlib + base64)
 function clayB64(u8) { let s = ''; for (let i = 0; i < u8.length; i += 0x8000) s += String.fromCharCode.apply(null, u8.subarray(i, i + 0x8000)); return btoa(s); }
 function clayUnb64(s) { const b = atob(s), u = new Uint8Array(b.length); for (let i = 0; i < b.length; i++) u[i] = b.charCodeAt(i); return u; }
 function clayData() {
   if (!CL || clayEmpty()) return null;
-  if (!CL.str || CL.strVer !== CL.ver) { CL.str = 'Z' + CL.N + ':' + clayB64(zlibSync(CL.d, { level: 6 })); CL.strVer = CL.ver; }
-  return { N: CL.N, size: CL.size, vox: CL.str };
+  if (!CL.str || CL.strVer !== CL.ver) {
+    const list = [...CL.chunks.values()].filter((ch) => ch.d && ch.d.some((v) => v > -DMAX + 0.01)), buf = new Uint8Array(4 + list.length * (6 + CCN3)), dv = new DataView(buf.buffer);
+    dv.setUint32(0, list.length, true); let o = 4;
+    for (const ch of list) { dv.setInt16(o, ch.cx, true); dv.setInt16(o + 2, ch.cy, true); dv.setInt16(o + 4, ch.cz, true); o += 6; const q = new Int8Array(buf.buffer, o, CCN3); for (let i = 0; i < CCN3; i++) q[i] = Math.round(clamp(ch.d[i] / DMAX, -1, 1) * 127); o += CCN3; }
+    CL.str = 'C1:' + CL.vs + ':' + clayB64(zlibSync(buf, { level: 6 })); CL.strVer = CL.ver;
+  }
+  return { vox: CL.str };
 }
 function clayApply(c) {
   if (!CL) return;
-  if (!c || typeof c.vox !== 'string') { if (!clayEmpty()) { CL.d.fill(0); clayMarkAll(); } return; }
+  if (!c || typeof c.vox !== 'string') { if (!clayEmpty()) { clayClear(); } return; }
   if (c.vox === CL.str) return;
   try {
-    const m = /^Z(\d+):/.exec(c.vox), N = m ? +m[1] : 0, size = +c.size; if (![48, 64, 96].includes(N) || !(size >= 0.1 && size <= 3)) return;
-    const d = unzlibSync(clayUnb64(c.vox.slice(m[0].length))); if (d.length !== N ** 3) return;
-    if (N !== CL.N || size !== CL.size) clayInit(N, size);
-    CL.d.set(d); clayMarkAll(); CL.str = c.vox; CL.strVer = CL.ver;
-  } catch (e) { /* damaged clay: keep what's here */ }
+    let m = /^C1:([\d.]+):/.exec(c.vox);
+    if (m) {
+      const vs = +m[1], buf = unzlibSync(clayUnb64(c.vox.slice(m[0].length))), dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength), n = dv.getUint32(0, true);
+      if (!(vs >= 0.002 && vs <= 0.2) || buf.length !== 4 + n * (6 + CCN3)) return;
+      clayClear(); CL.vs = vs; let o = 4;
+      for (let k = 0; k < n; k++) { const ch = clayChunk(dv.getInt16(o, true), dv.getInt16(o + 2, true), dv.getInt16(o + 4, true), true); o += 6; const q = new Int8Array(buf.buffer, buf.byteOffset + o, CCN3); ch.d = new Float32Array(CCN3); for (let i = 0; i < CCN3; i++) ch.d[i] = (q[i] / 127) * DMAX; o += CCN3; }
+    } else if ((m = /^Z(\d+):/.exec(c.vox))) {   // v0.42's clay: one 1.2 m block of bytes (128 = the surface), resampled into chunks
+      const N = +m[1], size = +c.size || 1.2, h = size / N, d = unzlibSync(clayUnb64(c.vox.slice(m[0].length))); if (d.length !== N ** 3) return;
+      const old = new Map(); for (let k = 0; k < N; k++) for (let j = 0; j < N; j++) for (let i = 0; i < N; i++) {   // as chunks of voxel size h, centred like v0.42
+        const cx = Math.floor(i / CCN), cy = Math.floor(j / CCN), cz = Math.floor(k / CCN), key = ckey(cx, cy, cz); let a = old.get(key); if (!a) old.set(key, a = new Float32Array(CCN3).fill(-DMAX));
+        a[(i - cx * CCN) + CCN * ((j - cy * CCN) + CCN * (k - cz * CCN))] = ((d[i + N * j + N * N * k] - 128) / 127) * DMAX; }
+      clayClear(); const vs = CL.vs = +S.cdetail || 0.02, off = -size / 2 + h / 2, kk = h / vs;
+      for (let gz = Math.floor(-size / 2 / vs) - 1; gz <= Math.ceil(size / 2 / vs) + 1; gz++) for (let gy = -1; gy <= Math.ceil(size / vs) + 1; gy++) for (let gx = Math.floor(-size / 2 / vs) - 1; gx <= Math.ceil(size / 2 / vs) + 1; gx++) {
+        const v = clamp(clayTri(gx * vs - off, gy * vs - h / 2, gz * vs - off, old, h) * kk, -DMAX, DMAX); if (v <= -DMAX + 1e-3) continue;
+        const cx = Math.floor(gx / CCN), cy = Math.floor(gy / CCN), cz = Math.floor(gz / CCN), ch = clayChunk(cx, cy, cz, true); if (!ch.d) ch.d = new Float32Array(CCN3).fill(-DMAX);
+        ch.d[(gx - cx * CCN) + CCN * ((gy - cy * CCN) + CCN * (gz - cz * CCN))] = v; }
+    } else return;
+    clayMarkAll(); clayData(); CL.str = c.vox;
+  } catch (e) { console.warn('clay', e); }
 }
+
+// ---- the facet preview: the facets the clay would make, worked out a moment after the clay or a facet slider changes
+const facetPrev = { ver: -1, key: '', due: 0, res: null, mesh: null, lines: null, busy: false };
+const FACET_COLS = ['#FFD400', '#1E5BFF', '#FF2D95', '#19B34A', '#FF7A00', '#6A2BFF', '#00B3A6', '#E8212B'];
+function facetResult() {   // the facets for the clay as it is now (reused while nothing changed)
+  const key = CL.ver + '|' + S.facets + '|' + S.facetJoin + '|' + S.scaleDen;
+  if (facetPrev.res && facetPrev.key === key) return facetPrev.res;
+  const m = clayMesh(); if (m.F.length < 4) return null;
+  const dec = decimate(m.P, m.F, Math.max(8, Math.round(+S.facets))), pz = planarize(dec.P, dec.F, +S.facetJoin);
+  facetPrev.key = key; return (facetPrev.res = pz);
+}
+function facetTick(on) {
+  const show = on && (S.cview || 'both') !== 'clay' && !clayStroke.on && !clayEmpty();
+  const key = CL.ver + '|' + S.facets + '|' + S.facetJoin + '|' + S.scaleDen;
+  if (!show) { if (facetPrev.mesh) facetPrev.mesh.visible = facetPrev.lines.visible = false; return; }
+  if (facetPrev.key !== key) {   // wait for a pause, then work them out
+    if (facetPrev.wantKey !== key) { facetPrev.wantKey = key; facetPrev.due = performance.now() + 350; }
+    if (performance.now() < facetPrev.due || CL.dirty.size) return;
+    const pz = facetResult(); facetDraw(pz); dirtyAll();
+  }
+  if (facetPrev.mesh) facetPrev.mesh.visible = facetPrev.lines.visible = !!facetPrev.res;
+}
+function facetDraw(pz) {
+  if (!facetPrev.mesh) {
+    facetPrev.mesh = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.7, flatShading: true, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 }));
+    facetPrev.lines = new THREE.LineSegments(new THREE.BufferGeometry(), new THREE.LineBasicMaterial({ color: '#0b0b0b' }));
+    facetPrev.mesh.castShadow = true; world.add(facetPrev.mesh, facetPrev.lines);
+  }
+  if (!pz) { facetPrev.mesh.visible = facetPrev.lines.visible = false; return; }
+  const pos = [], col = [], c = new THREE.Color(), gc = new Map();
+  pz.F.forEach((f, i) => { const g = pz.cl[i]; if (!gc.has(g)) gc.set(g, FACET_COLS[gc.size % FACET_COLS.length]); c.set(gc.get(g)); for (const v of f) { pos.push(...pz.P[v]); col.push(c.r, c.g, c.b); } });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); g.computeVertexNormals();
+  facetPrev.mesh.geometry.dispose(); facetPrev.mesh.geometry = g;
+  const lp = []; for (const [a, b] of pz.lines) lp.push(...pz.P[a], ...pz.P[b]);
+  const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3)); facetPrev.lines.geometry.dispose(); facetPrev.lines.geometry = lg;
+}
+const facetCount = () => (facetPrev.res && facetPrev.key === CL.ver + '|' + S.facets + '|' + S.facetJoin + '|' + S.scaleDen ? facetPrev.res.faces : null);
 
 // ---- MAKE FACETS
 // 1. the whole clay surface as one mesh (shared corners)
 function clayMesh() {
-  const N = CL.N, g = clayNets(CL.d, [N, N, N], [-1, -1, -1], [N, N, N], CL.h, [-CL.size / 2, 0, -CL.size / 2]);
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity];
+  for (const ch of CL.chunks.values()) if (ch.d) { const c = [ch.cx, ch.cy, ch.cz]; for (let a = 0; a < 3; a++) { lo[a] = Math.min(lo[a], c[a] * CCN - 1); hi[a] = Math.max(hi[a], c[a] * CCN + CCN + 1); } }
+  if (!(lo[0] < hi[0])) return { P: [], F: [] };
+  const n = [0, 1, 2].map((a) => hi[a] - lo[a]), g = clayNets(clayGather(lo, n), n, [0, 0, 0], n.map((v) => v - 1), CL.vs, lo.map((v) => v * CL.vs));
   const P = []; for (let i = 0; i < g.nv; i++) P.push([g.pos[i * 3], g.pos[i * 3 + 1], g.pos[i * 3 + 2]]);
   const F = []; for (let i = 0; i < g.nt; i++) F.push([g.idx[i * 3], g.idx[i * 3 + 1], g.idx[i * 3 + 2]]);
   return { P, F };
@@ -271,7 +365,7 @@ function planarize(P, F, joinDeg) {
   const fit = (g) => { const vs = new Set(); for (const fi of g.faces) F[fi].forEach((v) => vs.add(v)); let n = [0, 0, 0];
     for (const fi of g.faces) { const a = P2[F[fi][0]], b = P2[F[fi][1]], c = P2[F[fi][2]], m = v3.cross(v3.sub(b, a), v3.sub(c, a)); n = [n[0] + m[0], n[1] + m[1], n[2] + m[2]]; }
     n = v3.norm(n); let d = 0; for (const v of vs) d += v3.dot(n, P2[v]); g.pn = n; g.pd = d / vs.size; g.vs = vs; };
-  const tol = (0.5 * (+S.scaleDen || 1)) / 1000;   // half a millimetre on the printed parts (more at full model size when the scale is smaller)
+  const tol = Math.min(0.003, (0.5 * (+S.scaleDen || 1)) / 1000);   // half a millimetre on the printed parts (more at full model size when the scale is smaller)
   for (let it = 0; it < 40; it++) {
     groups.forEach(fit);
     for (let v = 0; v < P2.length; v++) { const gs = [...vg[v]].map((gi) => groups[gi]).filter((g) => g.faces.length > 1); if (!gs.length) continue;
@@ -283,7 +377,7 @@ function planarize(P, F, joinDeg) {
   groups.forEach((g, gi) => { if (g.faces.length < 2) return; let worst = 0; for (const v of g.vs) worst = Math.max(worst, Math.abs(v3.dot(g.pn, P2[v]) - g.pd)); if (worst > tol) split(gi); });
   // every triangle left on its own is flat by itself; the outlines between faces become the drawing's lines
   const lines = []; for (const [e, L] of byEdge) if (L.length !== 2 || cl[L[0]] !== cl[L[1]]) lines.push(e.split('-').map(Number));
-  return { P: P2, lines, faces: new Set([...cl]).size };
+  return { P: P2, F, cl, lines, faces: new Set([...cl]).size };
 }
 function solve3(A, b) {
   const [a, b1, c, d, e, f, g, h, i] = A, det = a * (e * i - f * h) - b1 * (d * i - f * g) + c * (d * h - e * g); if (Math.abs(det) < 1e-14) return null;
@@ -297,12 +391,11 @@ function makeFacets() {
   if (clayEmpty()) return toast('Sculpt some clay first');
   toast('Making facets…');
   setTimeout(() => {
-    const t0 = performance.now(), m = clayMesh(); if (m.F.length < 4) return toast('The clay is too small to make facets from');
-    const target = Math.max(8, Math.round(+S.facets)), dec = decimate(m.P, m.F, target), pz = planarize(dec.P, dec.F, +S.facetJoin);
+    const t0 = performance.now(), pz = facetResult(); if (!pz) return toast('The clay is too small to make facets from');   // the same facets the preview shows
     if (pz.faces > 450) return toast(`That makes ${pz.faces} faces, too many: try fewer facets`);
     beginEdit(); setSel(null); skCancel();
-    scn.sk = EW.emptySketch(); linesToSketch(scn.sk, pz.P.map((p) => p.map(r4)), pz.lines);
+    scn.sk = EW.emptySketch(); scn.sk.fx = 1; linesToSketch(scn.sk, pz.P.map((p) => p.map(r4)), pz.lines);
     set('method', 'planes'); changed();
-    toast(`${pz.faces} flat faces from the clay (${Math.round(performance.now() - t0)} ms). Sculpt again any time: Design › How you model › Sculpt`);
+    toast(`${pz.faces} flat faces from the clay. Sculpt again any time: Design › How you model › Sculpt`);
   }, 30);
 }

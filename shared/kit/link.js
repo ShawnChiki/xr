@@ -144,7 +144,7 @@ function setPose(obj, a, k) { tA.set(a[0], a[1], a[2]); q1.set(a[3], a[4], a[5],
 function spectFrame(dt) {
   if (!inXR && (world.position.lengthSq() || world.scale.x !== 1 || world.quaternion.w !== 1)) { world.position.set(0, 0, 0); world.quaternion.identity(); world.scale.setScalar(1); }   // screens: the model never moves with a headset
   if (inXR && !spectRoom.matrix.equals(new THREE.Matrix4())) { spectRoom.matrix.identity(); spectRoom.matrixWorldNeedsUpdate = true; }
-  const on = !!spect && S.avatarLook !== 'face'; headMark.visible = on && okArr(spect && spect.h, 7); tipProxy.visible = false;
+  const on = !!spect && S.avatarLook === 'headset'; headMark.visible = on && okArr(spect && spect.h, 7); tipProxy.visible = false;
   for (const h of ['left', 'right']) proxies[h].visible = false;
   if (!on) return;
   const k = Math.min(1, dt * 18);

@@ -7,9 +7,9 @@ function rr(c, x, y, w, h, r) {
   c.moveTo(x + r, y); c.arcTo(x + w, y, x + w, y + h, r); c.arcTo(x + w, y + h, x, y + h, r); c.arcTo(x, y + h, x, y, r); c.arcTo(x, y, x + w, y, r); c.closePath();
 }
 // App › Look › Bubbly (from ChikiMovieMagic): glossy domed buttons with a shine, oval tabs, a glass-tube slider with a marble,
-// a lavender panel in a chunky lime-green frame. withLook() swaps the menu colours while a window is drawn.
+// in a chunky yellow frame, all in the Classic colours (only the shapes change). withLook() can swap menu colours while a window is drawn.
 const BUB = () => typeof S !== 'undefined' && S.look === 'bubble';
-const BUBC = { ink: '#24107a', white: '#f4f0ff', hover: '#e3dbff', rail: '#5a3fd6', railHi: '#7a63ea', track: '#cfc4ff', grey: '#b9adf2', orange: '#7ed957' };
+const BUBC = {};   // Bubbly keeps the Classic colours
 function withLook(fn) { if (!BUB()) return fn(); const keep = {}; for (const k in BUBC) { keep[k] = C[k]; C[k] = BUBC[k]; } try { return fn(); } finally { Object.assign(C, keep); } }
 function shade(hex, f) {   // f > 0 toward white, f < 0 toward black
   if (typeof hex !== 'string' || hex[0] !== '#' || hex.length < 7) return hex; const n = parseInt(hex.slice(1, 7), 16), t = f > 0 ? 255 : 0, k = Math.abs(f);
@@ -17,7 +17,7 @@ function shade(hex, f) {   // f > 0 toward white, f < 0 toward black
 }
 function bubble(c, x, y, w, h, r, base, rim) {   // one glossy dome: a soft drop shadow, top-lit body, a dark edge, a shine across the top
   r = Math.min(r, h / 2, w / 2); c.save();
-  rr(c, x + 1, y + 4, w, h, r); c.fillStyle = 'rgba(36,16,122,0.35)'; c.fill();
+  rr(c, x + 1, y + 4, w, h, r); c.fillStyle = 'rgba(0,0,0,0.3)'; c.fill();
   const gr = c.createLinearGradient(0, y, 0, y + h); gr.addColorStop(0, shade(base, 0.5)); gr.addColorStop(0.45, base); gr.addColorStop(1, shade(base, -0.35));
   rr(c, x, y, w, h, r); c.fillStyle = gr; c.fill(); c.lineWidth = 2.5; c.strokeStyle = shade(base, -0.6); c.stroke();
   const ix = Math.min(r * 0.55, w * 0.2), sh = c.createLinearGradient(0, y + 2, 0, y + h * 0.5); sh.addColorStop(0, 'rgba(255,255,255,0.65)'); sh.addColorStop(1, 'rgba(255,255,255,0.03)');
@@ -25,7 +25,7 @@ function bubble(c, x, y, w, h, r, base, rim) {   // one glossy dome: a soft drop
   if (rim) { rr(c, x - 3, y - 3, w + 6, h + 6, r + 3); c.strokeStyle = rim; c.lineWidth = 3.5; c.stroke(); }
   c.restore();
 }
-const LIME = '#a8ff5a', BUB_BTN = '#7d68ee';
+const LIME = '#0b0b0b', BUB_BTN = '#ffffff';   // the ring round a chosen bubble, and a plain button (Classic ink and white)
 function icon(c, name, cx, cy, s, col) {
   c.save(); c.translate(cx, cy); c.lineWidth = Math.max(3, s * 0.11); c.lineCap = 'round'; c.lineJoin = 'round'; c.strokeStyle = col; c.fillStyle = col;
   const L = (pts, close, fill) => { c.beginPath(); pts.forEach(([x, y], i) => (i ? c.lineTo(x * s, y * s) : c.moveTo(x * s, y * s))); if (close) c.closePath(); fill ? c.fill() : c.stroke(); };
@@ -67,6 +67,11 @@ function icon(c, name, cx, cy, s, col) {
   else if (name === 'help') { c.font = `900 ${s * 0.9}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('?', 0, s * 0.04); }
   else if (name === 'pen') { L([[-0.36, 0.36], [-0.3, 0.12], [0.22, -0.4], [0.4, -0.22], [-0.12, 0.3]], true); L([[0.1, -0.28], [0.28, -0.1]]); }
   else if (name === 'lock' || name === 'unlock') { c.beginPath(); c.roundRect(-0.32 * s, -0.04 * s, 0.64 * s, 0.46 * s, 0.08 * s); c.fill(); c.beginPath(); if (name === 'lock') c.arc(0, -0.04 * s, 0.2 * s, Math.PI, 0); else c.arc(0.3 * s, -0.12 * s, 0.2 * s, Math.PI, -0.15); c.stroke(); }
+  else if (name === 'plus') { L([[-0.36, 0], [0.36, 0]]); L([[0, -0.36], [0, 0.36]]); }
+  else if (name === 'minus') { L([[-0.36, 0], [0.36, 0]]); }
+  else if (name === 'wave') { c.beginPath(); c.moveTo(-0.42 * s, 0.05 * s); c.bezierCurveTo(-0.22 * s, -0.35 * s, -0.08 * s, -0.35 * s, 0, 0.05 * s); c.bezierCurveTo(0.08 * s, 0.4 * s, 0.24 * s, 0.4 * s, 0.42 * s, 0); c.stroke(); }
+  else if (name === 'puff') { O(0, 0, 0.2); for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4, cx = Math.cos(a), cy = Math.sin(a); L([[cx * 0.3, cy * 0.3], [cx * 0.46, cy * 0.46]]); } }
+  else if (name === 'dent') { O(0, 0, 0.4); for (let k = 0; k < 4; k++) { const a = k * Math.PI / 2 + Math.PI / 4, cx = Math.cos(a), cy = Math.sin(a); L([[cx * 0.28, cy * 0.28], [cx * 0.12, cy * 0.12]]); } }
   else if (name === 'chip') { rr(c, -0.42 * s, -0.13 * s, 0.84 * s, 0.26 * s, 0.13 * s); c.fill(); }
   c.restore();
 }

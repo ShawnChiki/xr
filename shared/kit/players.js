@@ -71,11 +71,11 @@ function avatarsFrame() {
   const t = performance.now(), hp = hostPid(); world.updateMatrix();
   for (const p of xrPlayers()) {
     if (p.me || !okArr(p.h, 7) || !okArr(p.w, 8)) continue;
-    if (!inXR && spect && p.pid === spect.pid && S.avatarLook !== 'face') continue;   // the followed headset is drawn as its own headset + controllers
+    if (!inXR && spect && p.pid === spect.pid && S.avatarLook === 'headset') continue;   // the followed headset is drawn as its own headset + controllers
     const a = avatars.get(p.pid) || makeAvatar(p.pid); a.seen = t;
     a.M.copy(world.matrix).multiply(worldM(p.w).invert()); a.g.matrix.copy(a.M); a.g.matrixWorldNeedsUpdate = true;
-    const asSet = S.avatarLook !== 'face'; a.face.visible = !asSet; a.set.visible = asSet;
-    setPose(a.head, p.h, 0.35); a.hl.visible = !asSet && okArr(p.L, 7); a.hr.visible = !asSet && okArr(p.R, 7); a.cl.visible = asSet && okArr(p.L, 7); a.cr.visible = asSet && okArr(p.R, 7);
+    const asSet = S.avatarLook === 'headset', ctl = S.avatarLook !== 'face'; a.face.visible = !asSet; a.set.visible = asSet;   // headset + controllers, block face + controllers, or block face + hands
+    setPose(a.head, p.h, 0.35); a.hl.visible = !ctl && okArr(p.L, 7); a.hr.visible = !ctl && okArr(p.R, 7); a.cl.visible = ctl && okArr(p.L, 7); a.cr.visible = ctl && okArr(p.R, 7);
     if (okArr(p.L, 7)) { setPose(a.hl, p.L, 0.35); setPose(a.cl, p.L, 0.35); if (okArr(p.Lg, 7) && a.cl.userData.gripHolder) setPose(a.cl.userData.gripHolder, p.Lg, 1); }
     if (okArr(p.R, 7)) { setPose(a.hr, p.R, 0.35); setPose(a.cr, p.R, 0.35); if (okArr(p.Rg, 7) && a.cr.userData.gripHolder) setPose(a.cr.userData.gripHolder, p.Rg, 1); }
     a.crown.visible = p.pid === hp && !(xs.crown && amHost());
