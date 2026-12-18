@@ -43,6 +43,8 @@ Some apps keep their code in small files under `<app>/src/` (plus shared pieces 
   doesn't appear as an update.
 
 Apps built this way: `chiki-kit-alpha`.
+`shared/kit/` holds the menu, controller, link and players code those apps share (with the Classic and Bubbly looks);
+a change there reaches every app that includes it, so rebuild and check each of them.
 
 ## Launcher look
 

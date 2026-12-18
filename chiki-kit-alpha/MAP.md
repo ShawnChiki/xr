@@ -15,6 +15,11 @@ and push `index.html` together with the source files you changed.
 |---|---|
 | `src/page.html` | The page shell: styles, the top bar, and where the files below are stitched in |
 | `../shared/fonts.css` | Shawn's own fonts (Font 1, Font 7 Bold, Clay Type), shared with other apps |
+| `../shared/kit/canvas.js` | Drawing helpers, icons, and the **Bubbly look** (`BUB()`, `bubble()`, `withLook()`) |
+| `../shared/kit/windows.js` | The menu panels: every button, choice, slider, toggle, text block, the rail and header, scrolling; Classic and Bubbly |
+| `../shared/kit/screen-windows.js`, `layout.js` | Menus on screens and the Blender-style area layout |
+| `../shared/kit/controllers.js` | The gold Quest controller models and the coloured labels on each button |
+| `../shared/kit/link.js`, `players.js`, `camera-view.js` | Phone + headset link and room codes, other players' avatars, the phone camera / webcam view |
 | `src/main.js` | Everything not yet split out (sections below) |
 | `src/prefab.js` | **Prefab + Assemble**: unfolding into parts, thickness, glue tabs (fitted to the face they glue onto), sheets, SVG and DXF, the fold-up animation; the **Seams** tool |
 | `src/paint.js` | **Paint** (experimental): brush, fill and pictures on faces, one paint canvas per part, syncing pictures to other players |
@@ -27,26 +32,25 @@ and push `index.html` together with the source files you changed.
 | Heading | What it does |
 |---|---|
 | KIT: basics, settings master list | Every setting (`SETTINGS`), defaults, which ones are shared in multiplayer |
-| KIT: phases, canvas helpers, windows | The left rail, icons, the menu panels (`L.buttons`, `L.text`...), fonts in panels (`FONT` / `BODY`) |
+| KIT: phases | Which phases the left rail shows; fonts in panels (`FONT` / `BODY`, App › Fonts) |
 | KIT: 3D basics | The world, camera, ground, sky |
 | APP: shapes, **the scene as data** | `sceneData()` / `applyScene()`: the ONE save/load path used by undo, autosave, Bring back, project files and multiplayer. New scene data goes here once |
 | APP: Planes | Drawing lines into faces (Edgewise engine), tap-for-corners in the headset, line width at any zoom |
 | APP: Solids | Add / Cut shapes (experimental) |
 | KIT: selection + gumball | Select, Copy, Delete, whole-shape grab |
-| KIT: windows on screens, LAYOUT | Desktop areas and pop-outs |
-| KIT: Quest controllers, headset input | Controller models and button labels, everything the triggers / grips / sticks do |
+| KIT: headset input | Everything the triggers / grips / sticks do (the controller models are in `shared/kit/controllers.js`) |
 | KIT: flat screens | Mouse and touch: orbit, pan, zoom, drawing, dragging |
-| KIT: phone + headset link, players | Multiplayer (PeerJS + TURN), room codes, other players' avatars |
-| KIT: phone camera view | Phone AR / webcam view |
 | KIT: rendering | Drawing the views each frame |
 | (the update list, Bring back) | `changes.json` for About and the version label; the design from last time |
 | KIT: keys | Keyboard shortcuts |
 | saving, start | Settings saved on this device; start-up |
 
-## Next (stage 3)
+## Shared kit
 
-The shared kit (menus and windows, Quest controllers and headset input, flat-screen controls, phone + headset link,
-players) out of `main.js` into `../shared/`, so Pentimento, Chiki Logs and the others can use the same code.
+`../shared/kit/` is the part of this app that other apps can use as-is. Puffery is built on the same kit (its copies of
+these sections are 87–100% the same) and is the next app to switch to these files. Chiki Logs, Pentimento and the others
+have their own menu code, so they'd need their menus rebuilt on the kit first. A change in `shared/kit/` reaches every app
+that uses it on its next build, so keep it free of anything only one app needs.
 
 ## Testing
 
