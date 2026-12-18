@@ -1,0 +1,70 @@
+# Postcard Park: map of the code
+
+Shawn's photos of real places become low-poly stage sets; he sculpts playgrounds into them in VR, climbs them,
+and puts the sculpture back into the photo. Read this before changing the app.
+
+**It is a separate copy of ChikiMovieMagic** (taken at v663), trimmed to four phases on the dial. Shawn asked for a copy
+that can drift: a change here never touches `chiki-movie-magic/`, and a fix there does not arrive here by itself.
+The copy keeps all of ChikiMovieMagic's code (puppets, action, edit are still in the file, just off the dial), so
+**`chiki-movie-magic/MAP.md` is still the map for everything inherited**: clay, doodles, blocks, menus, windows, VR input,
+multiplayer, save format, and its list of traps. This file covers only what is new here.
+
+`index.html` is the whole app (edit it directly). `sw.js` offline cache. `places/` the places. `dev/` tests and the place builder.
+`python3 dev/map.py place` prints section headings with line numbers.
+
+## Phases
+
+| Dial | phase id | Pages |
+|---|---|---|
+| PLACE | `place` | places (pick a place, look, frame, photo spot), move |
+| BUILD | `build`, `light` | tools, doodle, blocks, color, materials, lights, sun, move, layers (ChikiMovieMagic's Build, Sky tab swapped for Move) |
+| PHOTO | `photo` | photo (the sculpture put back into the picture) |
+| APP | `app` | files (My designs, Lock design, sync), together, settings, fonts, updates |
+
+## New sections in index.html
+
+- **PLACES** (before "sky / world"): `PLACE` (the loaded place), `setPlace(id)`, `placeSync()` (called at the end of `applyWorld`: loads the
+  design's place if needed, applies the look), `placeDefaults()` (a fresh design takes the place's sun and sky), `placeHome()` (the photo spot),
+  `placeDepth()` (what the photo spot can see), `placeTick()`. The wrap look is one shader (`PLACE_VERT` / `PLACE_FRAG`): it projects the photo
+  from the photo camera `PLACE.cam`, and anything the photo spot could not see keeps its plain colour.
+- **PHOTO** (before "views"): `postcardRender()` returns a canvas. One render from `PLACE.cam`: the place as depth only, the sculpture lit by
+  the sun, `PLACE.catch` (shadow catchers, `postShadowMat`) for its shadow, then laid over the photo by `postQuad`. `postcard()`, `postBoard()` (VR),
+  `postView()` (screen), `postcardSave()`.
+- **PLACE, MOVE and PHOTO pages**: `drawPlaces`, `drawMove`, `drawPhoto`, `pickPlace`.
+- **SYNC**: `SYNC`, `syncPush`, `syncPull`, `syncTake`, `syncTick`. Designs go to the `saves` branch of the xr repo
+  (`GHS.sbranch`, folder `postcard-park-saves/`), never to `main`, so saving does not rebuild the website.
+  The token is the same one ChikiMovieMagic stores (`cmm-gh-token`).
+- **MOVE** (before `xrUpdate`): `moveMode()`, `setMoveMode`, `climbUpdate(pl, pr, dt, rightBusy, mode)`, `canHold`, `touchesPlace`, `groundUnder`.
+  `xrUpdate` calls `climbUpdate` instead of `navUpdate` when the mode is not `fly`.
+
+## The data
+
+- `state.world.place` (place id), `.look` (`photo` | `plain`), `.placed` (the place whose light this design already took), `.locked`. All saved with the design.
+- `worldList` entries (My designs) also carry `gid`, `synced`, `place`, `cloud` (only on GitHub so far), `newer` (another device saved a newer copy).
+- IndexedDB is `postcardpark`; local settings share ChikiMovieMagic's `cmm.*` keys on purpose (same look, snap turn, fonts), plus `pcp-*` / `pcp.*`.
+- A place: `places/<id>/place.json` = `{cam:{h, pitch, fovy}, sun, sky, hemi, parts:[{name, kind, walk, col, v, i}]}`, metres, the ground under the
+  photo spot at 0,0,0, the photo looking along -z. `kind`: `solid`, `ground`, `far` (flat cut-outs: not climbable, no shadows).
+
+## Adding a place (done in a chat, from a photo)
+
+1. `mkdir places/<id>`, save the upright photo there as `photo.jpg`.
+2. Write `dev/places/<id>.py` with `dev/place_tool.py`: point at pixels, say how high or how far they are, and it puts geometry behind them
+   (`bts_plaza.py` is the worked example, with what was measured and what was guessed).
+3. Run it; look at the overlay it writes (the set's edges over the photo) and the plan view. Fix until the edges sit on the photo.
+4. Add the place to `places/index.json`. Bump `VERSION`, run the smoke test, commit.
+
+## Traps
+
+- `applyWorld` runs once while the page is still starting, so `placeSync` loads the place a moment later (`setTimeout`), not at once.
+- Place geometry needs normals (`computeVertexNormals`): without them the shadow catcher gets no shadow at all.
+- The backdrop sphere shows the photo only where the photo spot saw no set piece; give it the depth map (`placeDepth`) or it vanishes.
+- Shadows are on in the renderer but nothing casts or receives except during `postcardRender` (which sets and clears the flags).
+- The three movement ways only apply in the headset; `moveMode()` is always `fly` on a screen. In climb and gravity the hands hold on, so grip does not pick up blocks or doodles.
+- Everything in ChikiMovieMagic's trap list still applies.
+
+## Testing and shipping
+
+`python3 dev/smoke.py` must print OK (place lines up, both looks, the picture, climbing and gravity with pretend controllers, save / load,
+lock, sync with a pretend GitHub). `dev/kit.py` is the same headless kit as ChikiMovieMagic's.
+Ship: bump `VERSION`, smoke OK, `python3 dev/changes.py "Postcard Park vX.Y: <first line>" "- note"`, commit `index.html` + `changes.json`
+with that same first line, push.

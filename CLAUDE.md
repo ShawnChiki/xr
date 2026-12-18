@@ -45,6 +45,9 @@ Some apps keep their code in small files under `<app>/src/` (plus shared pieces 
 Apps built this way: `chiki-kit-alpha`.
 **ChikiMovieMagic** is still one big `index.html` (edit it directly), but it has the same kind of map:
 read `chiki-movie-magic/MAP.md` first; it also covers its tests (`dev/smoke.py`) and its Updates list (`dev/changes.py`).
+**Postcard Park** is a separate copy of ChikiMovieMagic (its Build phase plus places from Shawn's photos), also one big `index.html`
+edited directly. The two are meant to drift: a change in one is never copied to the other unless Shawn asks.
+Read `postcard-park/MAP.md` first; it covers adding a place from a photo (`dev/place_tool.py`), its tests (`dev/smoke.py`) and its Updates list.
 `shared/kit/` holds the menu, controller, link and players code those apps share (with the Classic and Bubbly looks);
 a change there reaches every app that includes it, so rebuild and check each of them.
 
