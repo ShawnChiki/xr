@@ -57,7 +57,8 @@ const PAGES = {
       if (w.over) bits.push(`${w.over} split${w.over === 1 ? '' : 's'} where the unrolled paper would overlap itself`);
       if (w.marked) bits.push(`${w.marked} edge${w.marked === 1 ? '' : 's'} you marked as Tab`);
       L.text('Why ' + lay.parts + ' parts: ' + (bits.length ? bits.join('; ') + '.' : 'they are separate shapes.') + ' Everyone in the room gets these same parts.', { size: 21, col: '#444', after: 6 }); }
-    L.help('Part 1, Part 2… are the separate pieces you cut out; faces are named by part and letter (1A, 1B…). Black lines cut, blue dashes fold, and each numbered tab glues to the edge with the same number.');
+    L.help('Part 1, Part 2… are the separate pieces you cut out; faces are named by part and letter (1A, 1B…). Black lines cut, blue dashes fold (long dashes are valley folds, short dashes mountain folds, seen from the printed side), and each numbered tab glues to the edge with the same number.');
+    if (sheetT() === 0) L.text('Folds: long dashes are valley folds (the sides come up toward you), short dashes are mountain folds (the sides go away from you).', { size: 22, col: C.blue, after: 6 });
     if (sheetT() > 0) L.text(`${SET.material.opts.find((o) => o[0] === S.material)[1]}, ${S.thick} mm (Design › Material): black lines cut, blue dashes are scores (cut part way through, from the side you see here), red dots fold the other way and are perforated. Fold away from the scores. Folds and glued edges are pulled in for the thickness, so the outside comes out the size you modeled.`, { size: 21, col: '#444', after: 6 });
     L.group('Edges');
     L.choice(SET.seamKind);

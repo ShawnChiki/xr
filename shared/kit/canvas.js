@@ -67,6 +67,10 @@ function icon(c, name, cx, cy, s, col) {
   else if (name === 'help') { c.font = `900 ${s * 0.9}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('?', 0, s * 0.04); }
   else if (name === 'pen') { L([[-0.36, 0.36], [-0.3, 0.12], [0.22, -0.4], [0.4, -0.22], [-0.12, 0.3]], true); L([[0.1, -0.28], [0.28, -0.1]]); }
   else if (name === 'lock' || name === 'unlock') { c.beginPath(); c.roundRect(-0.32 * s, -0.04 * s, 0.64 * s, 0.46 * s, 0.08 * s); c.fill(); c.beginPath(); if (name === 'lock') c.arc(0, -0.04 * s, 0.2 * s, Math.PI, 0); else c.arc(0.3 * s, -0.12 * s, 0.2 * s, Math.PI, -0.15); c.stroke(); }
+  else if (name === 'pkwhole') { L([[-0.36, -0.14], [0, -0.34], [0.36, -0.14], [0.36, 0.26], [0, 0.46], [-0.36, 0.26]], true, true); }
+  else if (name === 'pkface') { L([[-0.4, 0.3], [-0.2, -0.32], [0.42, -0.32], [0.22, 0.3]], true, true); }
+  else if (name === 'pkedge') { L([[-0.34, 0.3], [0.34, -0.3]]); O(-0.34, 0.3, 0.1, true); O(0.34, -0.3, 0.1, true); }
+  else if (name === 'pkvert') { O(0, 0, 0.16, true); O(0, 0, 0.38); }
   else if (name === 'plus') { L([[-0.36, 0], [0.36, 0]]); L([[0, -0.36], [0, 0.36]]); }
   else if (name === 'minus') { L([[-0.36, 0], [0.36, 0]]); }
   else if (name === 'wave') { c.beginPath(); c.moveTo(-0.42 * s, 0.05 * s); c.bezierCurveTo(-0.22 * s, -0.35 * s, -0.08 * s, -0.35 * s, 0, 0.05 * s); c.bezierCurveTo(0.08 * s, 0.4 * s, 0.24 * s, 0.4 * s, 0.42 * s, 0); c.stroke(); }

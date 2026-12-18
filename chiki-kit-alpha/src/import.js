@@ -103,7 +103,7 @@ function drawSheets(L, lay, vw) {   // vw: a zoomable view { s, ox, oy, clip } (
       for (const e of p.edges) {
         if (e.noLine) continue;
         if ((e.fold || e.tab || e.underTab) && sheetT() > 0 && !e.up) { c.setLineDash([2, 4]); c.strokeStyle = C.red; }   // folds the other way: perforated
-        else if (e.fold || e.tab || e.underTab) { c.setLineDash([6, 5]); c.strokeStyle = C.blue; } else { c.setLineDash([]); c.strokeStyle = C.ink; }
+        else if (e.fold || e.tab || e.underTab) { c.setLineDash(sheetT() > 0 ? [6, 5] : e.up ? [3, 4] : [13, 5]); c.strokeStyle = C.blue; }   // paper: long dashes valley folds, short dashes mountain folds (seen from the printed side) else { c.setLineDash([]); c.strokeStyle = C.ink; }
         c.lineWidth = 2; c.beginPath(); c.moveTo(...T(e.p)); c.lineTo(...T(e.q)); c.stroke(); c.setLineDash([]);
       }
       // names: a tab shows the edge it glues onto (black on its grey); a glued edge shows its own name in a red pill,
@@ -184,7 +184,7 @@ function sheetSVG(L) {
           continue;
         }
         if (laser) { g.push(`<line x1="${X(e.p)}" y1="${Y(e.p)}" x2="${X(e.q)}" y2="${Y(e.q)}" stroke="${fold ? '#0000FF' : '#FF0000'}" stroke-width="0.2"/>`); continue; }   // score blue, cut red
-        g.push(`<line x1="${X(e.p)}" y1="${Y(e.p)}" x2="${X(e.q)}" y2="${Y(e.q)}" stroke="${fold ? '#1E5BFF' : '#000'}" stroke-width="0.3"${fold ? ' stroke-dasharray="2 1.5"' : ''}/>`);
+        g.push(`<line x1="${X(e.p)}" y1="${Y(e.p)}" x2="${X(e.q)}" y2="${Y(e.q)}" stroke="${fold ? '#1E5BFF' : '#000'}" stroke-width="0.3"${fold ? ` stroke-dasharray="${e.up ? '0.8 1.2' : '3.2 1.4'}"` : ''}/>`);   // long dashes valley folds, short dashes mountain folds
       }
       for (const e of p.edges) if (e.n && e.show) {
         if (e.tab) { const m = e.labelAt || tabMid(e.tab); g.push(`<text x="${X(m)}" y="${f2(m[1] + p.y + 1.1)}" font-size="3.2" text-anchor="middle" font-family="Arial" font-weight="bold" fill="#000">${e.mate}</text>`); }

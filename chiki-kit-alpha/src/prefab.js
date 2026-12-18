@@ -16,29 +16,56 @@ function paperSurface() {
   const P = [], col = [], src = [], grp = [];
   const addGeo = (g, m, c, si) => { const gg = (g.index ? g.toNonIndexed() : g.clone()); if (m) gg.applyMatrix4(m); const a = gg.attributes.position.array, grp = gg.groups && gg.groups.length ? gg.groups : null;
     for (let t = 0; t < a.length / 9; t++) { P.push(a.slice(t * 9, t * 9 + 9)); let cc = c, ss = si; if (Array.isArray(c) && grp) { const gi = grp.find((q) => t * 3 >= q.start && t * 3 < q.start + q.count), k = gi ? gi.materialIndex : 0; cc = c[k]; ss = si[k]; } col.push(Array.isArray(cc) ? cc[0] : cc); src.push(Array.isArray(ss) ? ss[0] : ss); } gg.dispose(); };
-  // Solids: low-poly copies of the shapes, joined and carved like on screen
-  const n = S.paperSides, adds = scn.objs.filter((o) => !o.cut), cuts = scn.objs.filter((o) => o.cut);
-  if (adds.length) {
+  // Solids: low-poly copies of the shapes, joined and carved like on screen. A closed shape drawn in Planes (or made from
+  // sculpted clay) joins them too: where a block runs into it they become one thing, and Cut shapes carve it as well.
+  const n = S.paperSides, adds = scn.objs.filter((o) => !o.cut), cuts = scn.objs.filter((o) => o.cut), joined = new Set();
+  const pBodies = CSG && scn.objs.length ? planesBodies() : [];
+  if (adds.length || (pBodies.length && cuts.length)) {
     const mat = (o) => { const M = new THREE.Matrix4(); M.compose(new THREE.Vector3(...o.p), new THREE.Quaternion(...o.q), new THREE.Vector3(...sv(o))); return M; };
     let done = false;
     const trim = groundCut();
-    if (CSG && (adds.length > 1 || cuts.length || trim)) try {
+    if (CSG && (adds.length > 1 || cuts.length || trim || pBodies.length)) try {
       const ev = new CSG.Evaluator(); ev.useGroups = true; ev.attributes = ['position'];
       const mats = [], brush = (o) => { const mt = new THREE.MeshBasicMaterial({ color: o.c }); mt.userData.si = scn.objs.indexOf(o); const b = new CSG.Brush(paperGeo(o.k, n), mt); b.position.fromArray(o.p); b.quaternion.fromArray(o.q); b.scale.fromArray(sv(o)); b.updateMatrixWorld(); return b; };
       let acc = null; for (const o of adds) { const b = brush(o); acc = acc ? ev.evaluate(acc, b, CSG.ADDITION) : b; }
+      for (const pb of pBodies) { acc = acc ? ev.evaluate(acc, pb.brush, CSG.ADDITION) : pb.brush; pb.keys.forEach((k) => joined.add(k)); }
       for (const o of cuts) acc = ev.evaluate(acc, brush(o), CSG.SUBTRACTION);
-      if (trim) { const gb = groundBrush(adds[0].c, scn.objs.indexOf(adds[0])); gb.material = new THREE.MeshBasicMaterial({ color: adds[0].c }); gb.material.userData.si = scn.objs.indexOf(adds[0]); acc = ev.evaluate(acc, gb, CSG.SUBTRACTION); }
-      const ms = Array.isArray(acc.material) ? acc.material : [acc.material]; acc.geometry.groups.forEach(() => {});
+      if (trim && adds.length) { const gb = groundBrush(adds[0].c, scn.objs.indexOf(adds[0])); gb.material = new THREE.MeshBasicMaterial({ color: adds[0].c }); gb.material.userData.si = scn.objs.indexOf(adds[0]); acc = ev.evaluate(acc, gb, CSG.SUBTRACTION); }
+      const ms = Array.isArray(acc.material) ? acc.material : [acc.material];
       addGeo(acc.geometry, null, ms.map((m) => '#' + m.color.getHexString()), ms.map((m) => m.userData.si)); done = true;
-    } catch (e) { console.warn('paper csg', e); }
+    } catch (e) { console.warn('paper csg', e); joined.clear(); }
     if (!done) for (const o of adds) addGeo(paperGeo(o.k, n), mat(o), o.c, scn.objs.indexOf(o));
   }
   // Planes: every face
-  if (scn.sk && SKF) { const fs = skFaces(), loops = skLoops(fs), body = new Map(); fs.forEach((f, i) => { const g = faceGeom(loops[i]); if (!g) return;
+  if (scn.sk && SKF) { const fs = skFaces(), loops = skLoops(fs), body = new Map(); fs.forEach((f, i) => { if (joined.has(f.key)) return; const g = faceGeom(loops[i]); if (!g) return;
       const vs = bodyOf(loops[i][0]), k = Math.min(...vs); if (!body.has(k)) body.set(k, body.size); for (let t = grp.length; t < P.length; t++) grp[t] = -1; addGeo(g, null, (scn.fc && scn.fc[f.key]) || '#FF7A00', 1000 + body.get(k)); g.dispose(); for (let t = grp.length; t < P.length; t++) grp[t] = i; });
     groundCaps().forEach((c, ci) => { const g = capGeom(c); addGeo(g, null, c.col, 1000 + body.size + ci); g.dispose(); for (let t = grp.length; t < P.length; t++) grp[t] = fs.length + ci; }); }
   for (let t = grp.length; t < P.length; t++) grp[t] = -1;
   return { P, col, src, grp };
+}
+// the closed shapes of the Planes drawing, each as one watertight brush (faces wound outward) for joining with Solids
+function planesBodies() {
+  if (!scn.sk || !SKF) return [];
+  const fs = skFaces(), loops = skLoops(fs), by = new Map();
+  fs.forEach((f, i) => { const k = Math.min(...bodyOf(loops[i][0])); (by.get(k) || by.set(k, []).get(k)).push(i); });
+  const out = [];
+  for (const list of by.values()) {
+    const cnt = new Map(); for (const i of list) { const L = loops[i]; for (let j = 0; j < L.length; j++) { const a = L[j], b = L[(j + 1) % L.length], e = a < b ? a + '-' + b : b + '-' + a; cnt.set(e, (cnt.get(e) || 0) + 1); } }
+    if (![...cnt.values()].every((c) => c === 2)) continue;   // open: stays its own sheet
+    const pos = [], groups = [], mats = [], colIx = new Map();
+    for (const i of list) { const P = loops[i].map((id) => SKX[id]); if (P.some((p) => !p)) continue; const nn = v3.norm(newell(P)), t = Math.abs(nn[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], u = v3.norm(v3.cross(t, nn)), w = v3.cross(nn, u), o = P[0];
+      let tris; try { tris = THREE.ShapeUtils.triangulateShape(P.map((p) => new THREE.Vector2(v3.dot(v3.sub(p, o), u), v3.dot(v3.sub(p, o), w))), []); } catch (e) { continue; }
+      const c = (scn.fc && scn.fc[fs[i].key]) || '#FF7A00'; if (!colIx.has(c)) { colIx.set(c, mats.length); const m = new THREE.MeshBasicMaterial({ color: c }); m.userData.si = 1000 + out.length; mats.push(m); }
+      const st = pos.length / 3;
+      for (const [a, b, d] of tris) { let A = P[a], B = P[b], D = P[d]; if (v3.dot(v3.cross(v3.sub(B, A), v3.sub(D, A)), nn) < 0) [B, D] = [D, B]; pos.push(...A, ...B, ...D); }
+      groups.push([st, pos.length / 3 - st, colIx.get(c)]); }
+    let vol = 0; for (let k = 0; k < pos.length; k += 9) vol += v3.dot(pos.slice(k, k + 3), v3.cross(pos.slice(k + 3, k + 6), pos.slice(k + 6, k + 9)));
+    if (vol < 0) for (let k = 0; k < pos.length; k += 9) for (let q = 0; q < 3; q++) { const t = pos[k + 3 + q]; pos[k + 3 + q] = pos[k + 6 + q]; pos[k + 6 + q] = t; }   // wound inward: turn it out
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2));
+    for (const [st, ct, mi] of groups) g.addGroup(st, ct, mi);
+    const b = new CSG.Brush(g, mats); b.updateMatrixWorld(); out.push({ brush: b, keys: list.map((i) => fs[i].key) });
+  }
+  return out;
 }
 // ---- small 2D / 3D helpers
 const p2 = { sub: (a, b) => [a[0] - b[0], a[1] - b[1]], len: (a) => Math.hypot(a[0], a[1]) };
@@ -460,8 +487,25 @@ const foldA = { ni: -1, step: -1, nets: null, play: null };
 // every part started so far is shown with all its tabs: parts already built folded and glued, this step's part folding
 function foldSetup(ni) {
   for (const c of [...asmAnim.children]) { asmAnim.remove(c); c.geometry.dispose(); for (const k of c.children) k.geometry.dispose(); }
-  foldA.ni = ni; foldA.step = asm.step; foldA.nets = asm.nets; if (ni < 0 || !asm.parent) return;
+  const newPart = ni !== foldA.ni && ni >= 0; foldA.ni = ni; foldA.step = asm.step; foldA.nets = asm.nets; if (ni < 0 || !asm.parent) return;
+  if (foldA.benchFor !== asm.nets) benchLayout();
   for (let n = 0; n < asm.nets.length; n++) { const first = asm.steps.findIndex((st) => st.ni === n); if (first >= 0 && first <= asm.step) foldNet(n); }
+  if (newPart && !inXR) setTimeout(() => { for (const r of recs.values()) if (r && r.type === 'build' && r.view && r.rect) fitView(r); }, 0);   // a new part: the view takes in the model and the spot it's folded on
+}
+// the first part is folded on the ground where it will stand; each other part on its own spot on the ground beside the model (a row, then more rows), lying on its first face,
+// and only when it's finished does it lift over and join the model: parts never pass through the ground or each other
+function benchLayout() {
+  foldA.benchFor = asm.nets; foldA.bench = [];
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (const v of asm.V) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], v[i]); hi[i] = Math.max(hi[i], v[i]); }
+  const W = Math.max(0.05, hi[0] - lo[0]), gap = Math.max(0.03, W * 0.12); let x = hi[0] + gap * 2, z = lo[2], rowD = 0;
+  asm.nets.forEach((net, ni) => {
+    if (ni === 0) { foldA.bench[0] = null; return; }   // the first part folds right where it will stand (on the ground below it), then rises into place
+    const root = net.facets.find((fi) => asm.parent[fi] < 0) ?? net.facets[0], rv = asm.F[root].tris.flatMap((ti) => asm.tri[ti]);
+    const c = [0, 0]; for (const vi of rv) { const q = flatPos(root, vi); c[0] += q[0] / rv.length; c[1] += q[1] / rv.length; }
+    let r = 0.01; for (const fi of net.facets) for (const ti of asm.F[fi].tris) for (const vi of asm.tri[ti]) { const q = flatPos(fi, vi); r = Math.max(r, Math.hypot(q[0] - c[0], q[1] - c[1])); }
+    if (x + 2 * r > hi[0] + gap * 2 + Math.max(3 * W, 2 * r)) { x = hi[0] + gap * 2; z += rowD + gap; rowD = 0; }   // the row is full: start another behind it
+    foldA.bench[ni] = [x + r, z + r, r]; x += 2 * r + gap; rowD = Math.max(rowD, 2 * r);
+  });
 }
 function foldNet(ni) {
   const net = asm.nets[ni], F = asm.F, V = asm.V, st = asm.steps[asm.step], curP = new Set(st ? st.patches : []);
@@ -517,21 +561,32 @@ function foldNet(ni) {
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3)); const ln = new THREE.LineSegments(lg, asmLineMat); ln.frustumCulled = false; mesh.add(ln);
-  mesh.userData = { net: ni, base: pos.slice(), lbase: lp.slice(), key, lkey, info, tabs, order: net.facets.slice(), slots }; asmAnim.add(mesh);
+  const rootFi = net.facets.find((fi) => info.get(fi) && info.get(fi).root) ?? net.facets[0], lastK = asm.steps.reduce((k, st2, i) => (st2.ni === ni ? i : k), -1);
+  const qFlat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...nrm(rootFi)), new THREE.Vector3(0, -1, 0));   // lying on its first face, folding up from the ground
+  mesh.userData = { net: ni, base: pos.slice(), lbase: lp.slice(), key, lkey, info, tabs, order: net.facets.slice(), slots, rootC: cen(rootFi), qFlat, lastK }; asmAnim.add(mesh);
 }
 // where the timeline is inside the current step: 0 flat, 1 folded
 const foldS = () => { const n = asm.steps ? asm.steps.length : 0; if (!n) return 0; const t = clamp(S.asmT || 0, 0, n); return t >= n ? 1 : t - Math.floor(t); };
 function foldTick() { for (const m of asmAnim.children) foldMesh(m); }
 function foldMesh(m) {
-  const U = m.userData, e = foldS(), ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }, sOf = (sl) => ease(e * U.slots - (sl || 0));
+  const U = m.userData, e0 = foldS(), ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  const lastStep = asm.step === U.lastK, done = asm.step > U.lastK || (lastStep && e0 >= 1 && asm.step === asm.steps.length - 1 && (S.asmT || 0) >= asm.steps.length);
+  const e = lastStep ? Math.min(1, e0 / 0.7) : e0, att = done ? 1 : lastStep ? ease((e0 - 0.7) / 0.3) : 0, sOf = (sl) => ease(e * U.slots - (sl || 0));   // its last step: fold (first 70%), then join the model
   const W = new Map(), I = new THREE.Matrix4(), M = new THREE.Matrix4(), tv = new THREE.Vector3(), ax = new THREE.Vector3();
   const hinge = (a, u, an) => M.makeTranslation(a[0], a[1], a[2]).multiply(new THREE.Matrix4().makeRotationAxis(ax.set(...u), an)).multiply(new THREE.Matrix4().makeTranslation(-a[0], -a[1], -a[2])).clone();
   for (const fi of U.order) { const f = U.info.get(fi); if (f.root) { W.set(fi, I); continue; } const s = f.mode === 'anim' ? sOf(f.slot) : f.mode; W.set(fi, (W.get(f.p) || I).clone().multiply(hinge(f.a, f.u, (1 - s) * f.al))); }
   U.tabs.forEach((t, i) => { const s = t.mode === 'anim' ? sOf(t.slot) : t.mode; W.set(-1 - i, (W.get(t.fi) || I).clone().multiply(hinge(t.a, t.u, s * t.be))); });
-  const P = m.geometry.attributes.position.array; for (let i = 0; i < U.key.length; i++) { tv.fromArray(U.base, i * 3).applyMatrix4(W.get(U.key[i])); P[i * 3] = tv.x; P[i * 3 + 1] = tv.y; P[i * 3 + 2] = tv.z; }
+  // where the part is: on its spot beside the model, lying on its first face, then (finished) lifted over into place
+  const c = new THREE.Vector3(...U.rootC), q = new THREE.Quaternion().slerpQuaternions(U.qFlat, new THREE.Quaternion(), att), bench = (foldA.bench && foldA.bench[U.net]) || [c.x, c.z];
+  const G = new THREE.Matrix4().makeTranslation(c.x, c.y, c.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+  const P = m.geometry.attributes.position.array; let minY = Infinity;
+  for (let i = 0; i < U.key.length; i++) { tv.fromArray(U.base, i * 3).applyMatrix4(W.get(U.key[i])).applyMatrix4(G); P[i * 3] = tv.x; P[i * 3 + 1] = tv.y; P[i * 3 + 2] = tv.z; minY = Math.min(minY, tv.y); }
+  const span = Math.max(0.05, Math.hypot(bench[0] - c.x, bench[1] - c.z)), T = [(bench[0] - c.x) * (1 - att), (0.002 - minY) * (1 - att) + Math.sin(Math.PI * att) * span * 0.35, (bench[1] - c.z) * (1 - att)];
+  if (minY + T[1] < 0.001 && att < 1) T[1] = 0.001 - minY;   // never through the ground
+  for (let i = 0; i < U.key.length; i++) { P[i * 3] += T[0]; P[i * 3 + 1] += T[1]; P[i * 3 + 2] += T[2]; }
   m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals();
-  const ln = m.children[0], LP = ln.geometry.attributes.position.array; for (let i = 0; i < U.lkey.length; i++) { tv.fromArray(U.lbase, i * 3).applyMatrix4(W.get(U.lkey[i])); LP[i * 3] = tv.x; LP[i * 3 + 1] = tv.y; LP[i * 3 + 2] = tv.z; }
-  ln.geometry.attributes.position.needsUpdate = true;
+  const ln = m.children[0], LP = ln.geometry.attributes.position.array; for (let i = 0; i < U.lkey.length; i++) { tv.fromArray(U.lbase, i * 3).applyMatrix4(W.get(U.lkey[i])).applyMatrix4(G); LP[i * 3] = tv.x + T[0]; LP[i * 3 + 1] = tv.y + T[1]; LP[i * 3 + 2] = tv.z + T[2]; }
+  ln.geometry.attributes.position.needsUpdate = true; m.geometry.computeBoundingSphere();
 }
 const asmMats = new Map(), asmLineMat = new THREE.LineBasicMaterial({ color: 0x0b0b0b });
 function asmMat(look) {
@@ -781,13 +836,13 @@ function layoutSheets() {
 }
 const lightCol = (hex) => '#' + new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), 0.55).getHexString();   // printed colours, light enough to read the lines
 function sheetDXF(L) {   // every sheet side by side, in mm. Paper: CUT and FOLD layers. Card and chipboard (laser): CUT (red),
-  // SCORE (blue: fold lines to burn part way through at low power, on the side facing up) and PERFORATE (green: folds that
+  // (paper: FOLD-VALLEY and FOLD-MOUNTAIN layers, the two ways a fold goes) SCORE (blue: fold lines to burn part way through at low power, on the side facing up) and PERFORATE (green: folds that
   // bend the other way, cut through in short dashes so they fold either way)
-  const laser = sheetT() > 0, e = ['0', 'SECTION', '2', 'ENTITIES'], COL = { CUT: 1, FOLD: 5, SCORE: 5, PERFORATE: 3 };
+  const laser = sheetT() > 0, e = ['0', 'SECTION', '2', 'ENTITIES'], COL = { CUT: 1, FOLD: 5, 'FOLD-VALLEY': 5, 'FOLD-MOUNTAIN': 4, SCORE: 5, PERFORATE: 3 };
   const line = (a, b, layer) => e.push('0', 'LINE', '8', layer, '62', String(COL[layer] || 7), '10', a[0].toFixed(3), '20', (-a[1]).toFixed(3), '11', b[0].toFixed(3), '21', (-b[1]).toFixed(3));
   const on = sheetT() >= 3 ? 4 : sheetT() >= 1 ? 3 : 2, off = sheetT() >= 3 ? 2 : sheetT() >= 1 ? 1.5 : 1;   // perforation: cut / bridge lengths in mm
   const perf = (a, b) => { const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1e-6) return; const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L; for (let t = off / 2; t < L; t += on + off) { const t2 = Math.min(L - off / 2, t + on); if (t2 > t) line([a[0] + ux * t, a[1] + uy * t], [a[0] + ux * t2, a[1] + uy * t2], 'PERFORATE'); } };
-  const foldLine = (a, b, ed) => { if (!laser) return line(a, b, 'FOLD'); if (ed.up) line(a, b, 'SCORE'); else perf(a, b); };
+  const foldLine = (a, b, ed) => { if (!laser) return line(a, b, ed.up ? 'FOLD-MOUNTAIN' : 'FOLD-VALLEY'); if (ed.up) line(a, b, 'SCORE'); else perf(a, b); };
   L.sheets.forEach((sh, si) => { const ox = si * (L.W + 20); for (const p of sh.parts) { const T = (q) => [q[0] + p.x + ox, q[1] + p.y];
     for (const ed of p.edges) {
       if (ed.tab) { if (ed.noLine) { const k = ed.tab.length / 2; for (let i = k - 1; i < ed.tab.length - 1; i++) line(T(ed.tab[i]), T(ed.tab[i + 1]), 'CUT'); line(T(ed.tab[ed.tab.length - 1]), T(ed.tab[0]), 'CUT'); } else { for (let i = 0; i + 1 < ed.tab.length; i++) line(T(ed.tab[i]), T(ed.tab[i + 1]), 'CUT'); foldLine(T(ed.p), T(ed.q), ed); } }

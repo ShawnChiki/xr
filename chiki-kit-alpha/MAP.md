@@ -57,3 +57,10 @@ that uses it on its next build, so keep it free of anything only one app needs.
 
 Playwright scripts live in Claude's workspace (`/home/claude/kit/scripts/tNN.py`), not in this repo.
 The build is checked by comparing: splitting code into files without changing it must give a byte-identical `index.html`.
+
+## Since v0.44
+- Headset buttons (Planes): trigger tap = a corner, hold and move = a freehand line (corners guessed); A stops the line, or locks; B taps through **Grab picks up** (`pickKind()`, `skNear(P, rad, only)`), hold B for the dial (`bDialFrame` in `shared/kit/controllers.js`). Solids: drag the trigger to draw a shape corner to corner (`boxDrawFrame`).
+- Prefab joins closed Planes shapes with Solids (`planesBodies()` in `prefab.js`), so blocks running into a drawn (or sculpted) shape become one thing.
+- Assemble: parts fold up on the ground (`benchLayout`, the pose at the end of `foldMesh`), the first where it will stand, the rest beside the model, then lift into place.
+- Sheets: paper folds are long dashes (valley) or short dashes (mountain); paper DXF has FOLD-VALLEY and FOLD-MOUNTAIN layers.
+

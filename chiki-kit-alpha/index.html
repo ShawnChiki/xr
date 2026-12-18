@@ -150,6 +150,7 @@ import * as THREE from 'three';
 import { zlibSync, unzlibSync } from 'fflate';
 let GLTFLoader = null;
 try { ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')); } catch (e) { /* stand-in controllers only */ }
+let mergeGeometries = null; try { ({ mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js')); } catch (e) { /* the whole-shape highlight shows one face */ }
 let TransformControls = null;
 try { ({ TransformControls } = await import('three/addons/controls/TransformControls.js')); } catch (e) { /* no gumball on screens */ }
 
@@ -174,7 +175,7 @@ function applyFonts() {
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);   // sentences and lists: a plain font, easiest to read (Shawn's fonts are for headers, buttons, names and links)
 // the panels are drawn on canvases, which don't wait for fonts: once Shawn's fonts are in, draw everything again
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); refreshButtons(); skDraw(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.43', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
+const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.44', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -215,10 +216,10 @@ const SETTINGS = [
   { id: 'shape', page: 'design', sec: 'Tool', label: 'Shape to place', type: 'choice', def: 'box', icons: true, opts: [['box', 'Block'], ['ball', 'Ball'], ['cyl', 'Tube'], ['cone', 'Cone']], show: () => !planes() && S.tool === 'place' },
   { id: 'cut', page: 'design', sec: 'Tool', label: 'New shapes', type: 'choice', def: 'add', opts: [['add', 'Add'], ['cut', 'Cut']], show: () => !planes() && S.tool === 'place' },
   { id: 'size', page: 'design', sec: 'Tool', label: 'Size', type: 'slider', min: 2, max: 60, step: 1, def: 12, fmt: LEN, show: () => !planes() && S.tool === 'place' },
-  { id: 'grabWhat', page: 'design', sec: 'Drawing', label: 'Grab picks up', type: 'choice', def: 'parts', opts: [['parts', 'Corners, lines, faces'], ['whole', 'Whole shapes']], show: drawOn,
-    help: () => S.grabWhat === 'whole' ? 'Grip (or dragging on screens) carries the whole shape. Holding one, pull the trigger to take a copy and leave the first where it is (Ctrl+D or Copy on screens).' : 'Grip (or dragging on screens) moves just the corner, line or face you take hold of, and everything stays flat.' },
-  { id: 'drawBy', page: 'design', sec: 'Drawing', label: 'In the headset, draw by', type: 'choice', def: 'tap', opts: [['tap', 'Tapping corners'], ['stroke', 'Freehand']], show: drawOn,
-    help: () => S.drawBy === 'tap' ? 'Each trigger tap puts down a corner, and a line follows your hand from the last one. Tap back on a corner of the chain to close it, or tap the same spot twice to stop.' : 'Hold the trigger and draw. Straight runs become lines, and sharp turns become corners.' },
+  { id: 'grabWhat', page: 'design', sec: 'Drawing', label: 'Grab picks up', type: 'choice', def: 'parts', opts: [['whole', 'Whole shapes'], ['face', 'Faces'], ['edge', 'Lines'], ['vert', 'Corners'], ['parts', 'Any part']], show: drawOn,
+    help: () => ({ whole: 'Grip (or dragging on screens) carries the whole shape, lit up yellow. Holding one, pull the trigger to take a copy (Ctrl+D or Copy on screens).', face: 'Grip picks up only faces.', edge: 'Grip picks up only lines.', vert: 'Grip picks up only corners.', parts: 'Grip picks up whichever corner, line or face is nearest.' })[S.grabWhat] + (inXR ? ' B steps through these; hold B for all of them.' : '') },
+  { id: 'drawBy', page: 'design', sec: 'Drawing', label: 'In the headset, draw by', type: 'choice', def: 'tap', opts: [['tap', 'Tap corners or hold'], ['stroke', 'Freehand only']], show: drawOn,
+    help: () => S.drawBy === 'tap' ? 'Tap the trigger to put down a corner (a line follows your hand from the last one), or hold it and draw a whole loop: its corners are guessed. A (the green tick) stops the line; tapping back on a corner of the chain closes it.' : 'Hold the trigger and draw. Straight runs become lines, and sharp turns become corners.' },
   { id: 'square', page: 'design', sec: 'Drawing', label: 'Square up', type: 'toggle', def: true, show: drawOn, help: () => 'Nearly level or upright edges become exact.' },
   { id: 'snap', page: 'design', sec: 'Placing', label: 'Snap to grid', type: 'toggle', def: false },
   { id: 'grid', page: 'design', sec: 'Placing', label: 'Grid step', type: 'slider', min: 1, max: 50, step: 1, def: 10, fmt: LEN },
@@ -404,6 +405,10 @@ function icon(c, name, cx, cy, s, col) {
   else if (name === 'help') { c.font = `900 ${s * 0.9}px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText('?', 0, s * 0.04); }
   else if (name === 'pen') { L([[-0.36, 0.36], [-0.3, 0.12], [0.22, -0.4], [0.4, -0.22], [-0.12, 0.3]], true); L([[0.1, -0.28], [0.28, -0.1]]); }
   else if (name === 'lock' || name === 'unlock') { c.beginPath(); c.roundRect(-0.32 * s, -0.04 * s, 0.64 * s, 0.46 * s, 0.08 * s); c.fill(); c.beginPath(); if (name === 'lock') c.arc(0, -0.04 * s, 0.2 * s, Math.PI, 0); else c.arc(0.3 * s, -0.12 * s, 0.2 * s, Math.PI, -0.15); c.stroke(); }
+  else if (name === 'pkwhole') { L([[-0.36, -0.14], [0, -0.34], [0.36, -0.14], [0.36, 0.26], [0, 0.46], [-0.36, 0.26]], true, true); }
+  else if (name === 'pkface') { L([[-0.4, 0.3], [-0.2, -0.32], [0.42, -0.32], [0.22, 0.3]], true, true); }
+  else if (name === 'pkedge') { L([[-0.34, 0.3], [0.34, -0.3]]); O(-0.34, 0.3, 0.1, true); O(0.34, -0.3, 0.1, true); }
+  else if (name === 'pkvert') { O(0, 0, 0.16, true); O(0, 0, 0.38); }
   else if (name === 'plus') { L([[-0.36, 0], [0.36, 0]]); L([[0, -0.36], [0, 0.36]]); }
   else if (name === 'minus') { L([[-0.36, 0], [0.36, 0]]); }
   else if (name === 'wave') { c.beginPath(); c.moveTo(-0.42 * s, 0.05 * s); c.bezierCurveTo(-0.22 * s, -0.35 * s, -0.08 * s, -0.35 * s, 0, 0.05 * s); c.bezierCurveTo(0.08 * s, 0.4 * s, 0.24 * s, 0.4 * s, 0.42 * s, 0); c.stroke(); }
@@ -966,6 +971,23 @@ function placeAt(local, ws, normal) {
   if (!S.upright && lastXR.R) { lastXR.R.obj.getWorldQuaternion(q); q.premultiply(world.getWorldQuaternion(new THREE.Quaternion()).invert()); }
   beginEdit(); scn.objs.push({ id: Date.now().toString(36) + (nextId++), k: S.shape, p: p.toArray().map(r4), q: q.toArray().map(r4), s: r4(s), c: S.color, cut: S.cut === 'cut' || undefined }); changed(); buzz(0.5, 30);
 }
+// Solids in the headset: draw a shape corner to corner, like ChikiMovieMagic's blocks. A see-through shape stretches
+// from where you pressed to your hand; let go and it's made. A tap without moving puts one down at the tool size.
+const boxGhost = new THREE.Mesh(GEO.box, new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.55, roughness: 0.55, depthWrite: false })); boxGhost.visible = false; boxGhost.renderOrder = 6; world.add(boxGhost);
+const boxEdges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0x0b0b0b })); boxGhost.add(boxEdges);
+function boxSpan(A, B, ws) {
+  const step = S.grid / 100 / ws, sn = (v) => (S.snap ? Math.round(v / step) * step : v), a = [sn(A.x), sn(A.y), sn(A.z)], b = [sn(B.x), sn(B.y), sn(B.z)];
+  if (S.snap && a[1] < step * 0.5) a[1] = 0; if (S.snap && b[1] < step * 0.5) b[1] = 0;
+  const lo = a.map((v, i) => Math.min(v, b[i])), hi = a.map((v, i) => Math.max(v, b[i])), min = 0.01 / ws;
+  const size = hi.map((v, i) => Math.max(min, v - lo[i])); return { p: lo.map((v, i) => r4(v + size[i] / 2)), s: size.map(r4), big: Math.hypot(B.x - A.x, B.y - A.y, B.z - A.z) > 0.025 / ws };
+}
+function boxDrawFrame(tipL, ws, held) {
+  const sp = boxSpan(xs.boxA, tipL, ws);
+  if (held) { boxGhost.visible = sp.big; boxGhost.geometry = GEO[S.shape] || GEO.box; boxGhost.material.color.set(S.cut === 'cut' ? '#E8212B' : S.color); boxGhost.position.fromArray(sp.p); boxGhost.quaternion.identity(); boxGhost.scale.fromArray(sp.s); boxEdges.visible = S.shape === 'box'; return; }
+  boxGhost.visible = false; const A = xs.boxA; xs.boxA = null;
+  if (!sp.big) { placeAt(A, ws, null); return; }
+  beginEdit(); scn.objs.push({ id: Date.now().toString(36) + (nextId++), k: S.shape, p: sp.p, q: [0, 0, 0, 1], s: sp.s, c: S.color, cut: S.cut === 'cut' || undefined }); changed(); buzz(0.5, 30);
+}
 function objAt(localP, rad) {   // the shape whose surface is nearest to a point, within rad (world-local units)
   let best = null, bd = Infinity;
   for (const o of scn.objs) { const d = Math.hypot(o.p[0] - localP.x, o.p[1] - localP.y, o.p[2] - localP.z) - Math.max(...sv(o)) * 0.5; if (d < rad && d < bd) { bd = d; best = o; } }
@@ -1166,7 +1188,7 @@ function applySel(Ml, base, commit) {   // Ml: a change in world-local space, ap
   if (base.kind === 'obj') {
     const M = new THREE.Matrix4().compose(tA.fromArray(base.p), q1.fromArray(base.q), tB.fromArray(base.s)).premultiply(Ml), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
     M.decompose(p, q, s); base.o.p = p.toArray().map(r4); base.o.q = q.toArray().map(r4); base.o.s = s.toArray().map((v) => r4(clamp(v, 0.002, 50)));
-    if (commit) changed(); else syncMeshes();
+    if (commit) changed(); else { syncMeshes(); csgMesh.visible = false; for (const o of scn.objs) { const m = meshes.get(o.id); if (m && !o.cut) m.visible = true; } }   // while it moves, the real blocks show (joined up again when let go)
     return;
   }
   for (const id in base.X) SKX[id] = ap(Ml, base.X[id]);
@@ -1233,12 +1255,13 @@ function gumVRDelta(g, tipNow) {
   return new THREE.Matrix4().makeTranslation(g.c.x, g.c.y, g.c.z).multiply(new THREE.Matrix4().makeRotationAxis(g.axis, ang)).multiply(new THREE.Matrix4().makeTranslation(-g.c.x, -g.c.y, -g.c.z));
 }
 // ---- picking the sketch: near a point (headset) or under the pointer (screens)
-function skNear(P, rad) {
+const pickKind = () => (['vert', 'edge', 'face'].includes(S.grabWhat) ? S.grabWhat : null);   // Grab picks up: just corners, lines or faces
+function skNear(P, rad, only) {   // only: 'vert', 'edge' or 'face' to look for just that kind
   if (!scn.sk) return null; P = P.toArray ? P.toArray() : P; let best = null, bd = rad;
-  for (const v of scn.sk.v) { const q = SKX[v.id]; if (!q) continue; const d = v3.len(v3.sub(P, q)); if (d < bd * 0.8) { bd = d; best = { vert: v.id }; } }
+  if (!only || only === 'vert') for (const v of scn.sk.v) { const q = SKX[v.id]; if (!q) continue; const d = v3.len(v3.sub(P, q)); if (d < bd * 0.8) { bd = d; best = { vert: v.id }; } }
   if (best) return best;
-  for (const e of scn.sk.e) { const a = SKX[e.a], b = SKX[e.b]; if (!a || !b) continue; const ab = v3.sub(b, a), t = clamp(v3.dot(v3.sub(P, a), ab) / (v3.dot(ab, ab) || 1e-9), 0, 1), d = v3.len(v3.sub(P, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t])); if (d < bd) { bd = d; best = { edge: e.id, vert: e.a }; } }
-  if (best) return best;
+  if (!only || only === 'edge') for (const e of scn.sk.e) { const a = SKX[e.a], b = SKX[e.b]; if (!a || !b) continue; const ab = v3.sub(b, a), t = clamp(v3.dot(v3.sub(P, a), ab) / (v3.dot(ab, ab) || 1e-9), 0, 1), d = v3.len(v3.sub(P, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t])); if (d < bd) { bd = d; best = { edge: e.id, vert: e.a }; } }
+  if (best || (only && only !== 'face')) return best;
   const fs = skFaces(), loops = skLoops(fs);
   fs.forEach((f, i) => {
     const Q = loops[i].map((id) => SKX[id]), n = v3.norm(newell(Q)), dd = Math.abs(v3.dot(v3.sub(P, Q[0]), n)); if (dd > bd) return;
@@ -1748,7 +1771,9 @@ function buttonLook(hand, st) {
   if (st.del) return { trigger: [info.col, info.icon, info.ink], lower: [C.red, 'x', '#fff'], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // holding a piece: A deletes it
   if (st.paint) { const [pt, pc] = st.paint.split(' '); const lt = parseInt(pc.slice(1, 3), 16) * 0.3 + parseInt(pc.slice(3, 5), 16) * 0.59 + parseInt(pc.slice(5, 7), 16) * 0.11 > 150; return { trigger: [pc, pt === 'image' ? 'sheet' : pt === 'fill' ? 'drop' : 'paint', lt ? C.ink : '#fff'], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [pc] }; }   // Paint: the trigger paints in your colour
   if (st.placing) return { trigger: [C.yellow, 'phone', C.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: [C.green, 'check', '#fff'], grip: [C.blue2], stick: [info.col] };
-  return { trigger: [info.col, info.icon, info.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: st.lk ? [C.yellow, st.lk, C.ink] : ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // B: the padlock (Planes) or the next shape; right stick: the tool's colour (it sets the tool size)
+  if (st.pick) { const pk = PICKS.find((p) => p[0] === st.pick) || PICKS[4];   // Planes: A stops a line you're drawing, or locks; B shows what grabbing picks up
+    return { trigger: [info.col, info.icon, info.ink], lower: st.drawing ? [C.green, 'check', '#fff'] : [C.yellow, st.lk || 'lock', C.ink], upper: [C.blue, pk[2], '#fff'], grip: [C.blue2], stick: [info.col] }; }
+  return { trigger: [info.col, info.icon, info.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', st.shape, C.ink], grip: [C.blue2], stick: [info.col] };   // Solids: A the last tool, B the shape (tap for the next)   // B: the padlock (Planes) or the next shape; right stick: the tool's colour (it sets the tool size)
 }
 const WHITE3 = new THREE.Color(0xffffff);
 function partMeshes(model, key) { const U = model.userData, p = U.parts, m = { trigger: p.trigger, grip: p.grip, stick: p.stick, lower: p.lower.m, upper: p.upper.m }[key]; return (U.gbtn[key] || []).concat(m ? [m] : []); }
@@ -1763,7 +1788,7 @@ function pressButtons(model, bits) {
   [['trigger', 1], ['grip', 2], ['lower', 4], ['upper', 8], ['stick', 16]].forEach(([k, b]) => { for (const m of partMeshes(model, k)) if (m.material && m.material.color && m.userData.base) { m.material.color.copy(m.userData.base); if (bits & b) m.material.color.lerp(WHITE3, 0.55); } });
 }
 const holdingSk = () => ['right', 'left'].some((h) => xs.use[h] && xs.use[h].type === 'skgrab') || !!xs.trigSk;
-const myLook = () => ({ clay: typeof CLAY_PAGES !== 'undefined' && CLAY_PAGES && sculptOn() && CLAY_PAGES.includes(phaseNow()) ? S.ctool : '', tool: S.tool, last: xs.lastTool, shape: S.shape, placing: !!xs.place, ask: !!askIn, del: holdingSk(), whole: !!(xs.use.right && xs.use.right.whole), paint: paintMode() ? S.ptool + ' ' + S.color : '', lk: planes() ? (xs.lkHover ? 'unlock' : 'lock') : '' });
+const myLook = () => ({ drawing: !!(typeof vrDraw !== 'undefined' && vrDraw.a), pick: drawOn() ? S.grabWhat : '', clay: typeof CLAY_PAGES !== 'undefined' && CLAY_PAGES && sculptOn() && CLAY_PAGES.includes(phaseNow()) ? S.ctool : '', tool: S.tool, last: xs.lastTool, shape: S.shape, placing: !!xs.place, ask: !!askIn, del: holdingSk(), whole: !!(xs.use.right && xs.use.right.whole), paint: paintMode() ? S.ptool + ' ' + S.color : '', lk: planes() ? (xs.lkHover ? 'unlock' : 'lock') : '' });
 function refreshButtons() {
   paintButtons(models.left, myLook()); paintButtons(models.right, myLook());
   tip.material.color.set(S.tool === 'place' ? S.color : TOOLINFO[S.tool].col);
@@ -1811,6 +1836,39 @@ function placePopXR(w, n) {
   w.mesh.translateX(PANEL_W * 0.98 + n * 0.03); w.mesh.translateY(n * 0.03); w.mesh.translateZ(0.01);
 }
 
+
+// ---- B: tap for the next pick mode (Planes) or shape (Solids); hold it and a dial of them all opens round your hand:
+// point the controller at one and let go of B
+var PICKS = [['whole', 'Whole shapes', 'pkwhole'], ['face', 'Faces', 'pkface'], ['edge', 'Lines', 'pkedge'], ['vert', 'Corners', 'pkvert'], ['parts', 'Any part', 'move']];
+const SHAPE_NAMES = { box: 'Block', ball: 'Ball', cyl: 'Tube', cone: 'Cone' };
+const bDial = new THREE.Group(); bDial.visible = false; scene.add(bDial);
+function bDialItems() { return planes() ? PICKS.map(([v, n, ic]) => ({ v, n, ic, set: () => set('grabWhat', v), on: S.grabWhat === v })) : SHAPES.map((v) => ({ v, n: SHAPE_NAMES[v] || v, ic: v, set: () => set('shape', v), on: S.shape === v })); }
+function bDialOpen(R) {
+  for (const c of [...bDial.children]) { bDial.remove(c); c.traverse((o) => { if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); }
+  const items = bDialItems(), cam = renderer.xr.getCamera(), p = TIP_LOCAL.clone().applyMatrix4(R.obj.matrixWorld), eye = cam.getWorldPosition(new THREE.Vector3());
+  bDial.position.copy(p); bDial.lookAt(eye); bDial.userData.items = items; bDial.userData.pick = -1;
+  items.forEach((it, i) => { const a = Math.PI / 2 - (i / items.length) * Math.PI * 2, tex = capTexture(it.ic, it.on ? C.yellow : C.blue, it.on ? C.ink : '#fff');
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.034, 0.034), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, toneMapped: false })); m.position.set(Math.cos(a) * 0.065, Math.sin(a) * 0.065, 0); m.renderOrder = 40; bDial.add(m);
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const c = cv.getContext('2d'); rr(c, 4, 6, 248, 52, 26); c.fillStyle = 'rgba(11,11,11,.85)'; c.fill(); c.fillStyle = '#fff'; c.font = `800 32px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(it.n, 128, 33);
+    const lt = new THREE.CanvasTexture(cv); lt.colorSpace = THREE.SRGBColorSpace; const lab = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.015), new THREE.MeshBasicMaterial({ map: lt, transparent: true, depthTest: false, toneMapped: false })); lab.position.set(0, -0.026, 0); lab.renderOrder = 41; lab.visible = false; m.add(lab); m.userData.lab = lab; });
+  bDial.visible = true;
+}
+function bDialFrame(R, bDown, ok) {
+  const b = !!R.pad.b;
+  if (bDown) { xs.bAt = ok ? performance.now() : 0; return; }
+  if (b && xs.bAt && !bDial.visible && performance.now() - xs.bAt > 350) { bDialOpen(R); buzz(0.3, 15); }
+  if (bDial.visible) {   // point at an option: the tip's direction from the dial's centre
+    const p = bDial.worldToLocal(TIP_LOCAL.clone().applyMatrix4(R.obj.matrixWorld)), items = bDial.userData.items, d = Math.hypot(p.x, p.y);
+    let k = -1; if (d > 0.02) { const a = Math.atan2(p.y, p.x); let best = 9; bDial.children.forEach((m, i) => { const da = Math.abs(Math.atan2(Math.sin(Math.atan2(m.position.y, m.position.x) - a), Math.cos(Math.atan2(m.position.y, m.position.x) - a))); if (da < best) { best = da; k = i; } }); }
+    if (k !== bDial.userData.pick) { bDial.userData.pick = k; if (k >= 0) buzz(0.15, 8); bDial.children.forEach((m, i) => { m.scale.setScalar(i === k ? 1.35 : 1); m.userData.lab.visible = i === k; }); }
+    if (!b) { bDial.visible = false; if (k >= 0) { items[k].set(); buzz(0.4, 20); refreshButtons(); } xs.bAt = 0; }
+    return;
+  }
+  if (!b && xs.bAt) {   // a tap
+    xs.bAt = 0; const items = bDialItems(), i = items.findIndex((it) => it.on); items[(i + 1) % items.length].set(); buzz(0.3, 15); refreshButtons();
+    if (planes()) toast('Grab picks up: ' + items[(i + 1) % items.length].n);
+  }
+}
 // =====================================================================================================
 // KIT: headset input
 // =====================================================================================================
@@ -1952,7 +2010,7 @@ function xrFrame(dt, L, R) {
       if (paintMode() && pl) xs.vpaint = 1;   // Paint: the trigger paints where the laser lands
       else if (xs.dropper) takeColour(pl ? (under && under.face ? (scn.fc && scn.fc[under.face]) || '#FF7A00' : null) : under ? under.c : null);
       else if (gh) { const base = selBase(); if (base) { beginEdit(); const d = gh.object.userData; xs.gdrag = { h: d, axis: d.dir ? d.dir.clone().applyQuaternion(gumVR.quaternion).normalize() : null, c: gumVR.position.clone(), start: tipW.clone(), base }; buzz(0.4, 20); } }
-      else if (S.tool === 'place') { if (pl && S.drawBy !== 'stroke') xs.tap = true; else if (pl) xs.stroke = [tipL.toArray().map(r4)]; else placeAt(tipL, ws, null); }
+      else if (S.tool === 'place') { if (pl && S.drawBy !== 'stroke') { xs.tap = true; xs.tapAt = tipL.clone(); } else if (pl) xs.stroke = [tipL.toArray().map(r4)]; else xs.boxA = tipL.clone(); }   // Solids: press for a corner, drag to the opposite one (or just tap for a shape at the tool size)
       else if (S.tool === 'move') {   // Select: trigger on a shape pushes / pulls the face nearest your tip (grip carries the whole thing)
         if (under && !pl) { const o = under, lp = tipL.clone().sub(new THREE.Vector3(...o.p)).applyQuaternion(new THREE.Quaternion().fromArray(o.q).invert()), sz = sv(o); const ln = new THREE.Vector3(lp.x / sz[0], lp.y / sz[1], lp.z / sz[2]);
           xs.push = pushStart(o, ln, tipL.clone()); xs.push.n = pushNormal(xs.push); xs.push.tip0 = tipL.clone(); buzz(0.5, 30); }
@@ -1967,6 +2025,7 @@ function xrFrame(dt, L, R) {
     if (xs.vpaint) { if (trig) { const h = vrPaintPick(R); if (h) { const first = xs.vpaint === 1; paintDo(h, first); xs.vpaint = 2; if (first) buzz(0.3, 15); } } else { xs.vpaint = 0; paintEnd(); if (S.ptool === 'image') paintChanged(false); } }
     if (xs.trigSk) { if (trig) skGrabMove(R, xs.trigSk); else { skGrabEnd(xs.trigSk); xs.trigSk = null; refreshButtons(); } }
     if (xs.held) { applySel(toLocalM(R.obj.matrixWorld.clone().multiply(xs.held.M0)), xs.held.base, !trig); if (!trig) xs.held = null; else liveSync(); }
+    if (xs.boxA) boxDrawFrame(tipL, ws, trig);
     if (xs.stroke) {   // a stroke in the air becomes one straight edge
       const last = xs.stroke[xs.stroke.length - 1], now = tipL.toArray().map(r4);
       if (v3.len(v3.sub(now, last)) > 0.008 / ws) xs.stroke.push(now);
@@ -1991,9 +2050,10 @@ function xrFrame(dt, L, R) {
   else if (sculptVR && (aDown || bDown)) { if (aDown) set('ctool', S.ctool === 'add' ? 'carve' : 'add'); else clayNextTool(); buzz(0.3, 15); }   // Sculpt: A swaps Add and Carve, B steps through the clay tools
   else {
     if (aDown && holdingSk()) { skDeleteHeld(); refreshButtons(); }                                                     // holding a corner, line or face: A deletes it
-    else if (aDown && !xs.held) { const t = S.tool; set('tool', xs.lastTool); xs.lastTool = t; refreshButtons(); }             // A: swap with the last tool
-    if (bDown && drawOn()) { lkToggle(skNear(tipL, Math.max(handSize() / 2, 0.035) / (world.scale.x || 1))); buzz(0.5, 30); }     // B: lock / unlock what the tip is on
-    else if (bDown) set('shape', SHAPES[(SHAPES.indexOf(S.shape) + 1) % SHAPES.length]);                                // B (Solids): next shape
+    else if (aDown && vrDraw.a) { vrDrawEnd(); buzz(0.3, 15); refreshButtons(); }                                    // drawing corner by corner: A stops the line
+    else if (aDown && drawOn()) { lkToggle(skNear(tipL, Math.max(handSize() / 2, 0.035) / (world.scale.x || 1), pickKind())); buzz(0.5, 30); }   // A: lock / unlock what the tip is on
+    else if (aDown && !xs.held && !planes()) { const t = S.tool; set('tool', xs.lastTool); xs.lastTool = t; refreshButtons(); }   // Solids: A swaps with the last tool
+    bDialFrame(R, bDown, phaseNow() === 'design' && !paintMode() && (drawOn() || !planes()));                       // B: tap = next pick mode (Planes) or shape (Solids); hold = a dial of them all
   }
   xs.pa = R.pad.a; xs.pb = R.pad.b;
   if (sculptVR) { if (!overUI && Math.abs(R.pad.sy) > 0.3) S.csize = clamp(S.csize * Math.exp(-R.pad.sy * dt * 1.6), SET.csize.min, SET.csize.max), xs.csizing = true; else if (xs.csizing) { xs.csizing = false; set('csize', Math.round(S.csize)); } }   // Sculpt: the right stick sizes the brush
@@ -2001,7 +2061,7 @@ function xrFrame(dt, L, R) {
   if (!overUI && Math.abs(R.pad.sy) <= 0.4 && S.size !== Math.round(S.size)) set('size', Math.round(S.size));
   if (seamOn()) seamHover(overUI ? null : seamNear(tipL.toArray(), Math.max(rad, 0.015 / ws)) || (paperHit && paperHit.seg));
   const holding = ['right', 'left'].some((h) => xs.use[h] && (xs.use[h].type === 'skgrab' || xs.use[h].type === 'obj')) || xs.trigSk || xs.push;
-  if (pl && !holding) { const hv = overUI || xs.held ? null : skNear(tipL, Math.max(handSize() / 2, 0.035) / ws); skHilite(hv); const lh = !!hv && lkHas(lkIdsOf(hv)); if (lh !== !!xs.lkHover) { xs.lkHover = lh; refreshButtons(); } }
+  if (pl && !holding) { const hv = overUI || xs.held || vrDraw.a ? null : skNear(tipL, Math.max(handSize() / 2, 0.035) / ws, pickKind()); skHilite(hv); const lh = !!hv && lkHas(lkIdsOf(hv)); if (lh !== !!xs.lkHover) { xs.lkHover = lh; refreshButtons(); } }
   else if (!pl) skHi.visible = skHiE.visible = skHiF.visible = false;
   objHilite(!pl && !overUI && !xs.held && !seamOn() ? (holding ? scn.objs.find((o) => ['right', 'left'].some((h) => xs.use[h] && xs.use[h].type === 'obj' && sel && sel.kind === 'obj' && sel.id === o.id)) : objAt(tipL, Math.max(handSize() / 2, 0.03) / ws)) : null);
   tip.visible = !laser.visible && !xs.stroke && !sculptVR; tip.position.copy(tipW); tip.scale.setScalar(handSize());
@@ -2055,7 +2115,7 @@ function panelAt(H) {   // a popped-out panel the hand points at (within reach) 
 function grabShapeAt(H) {
   const ws = world.scale.x || 1, tip = TIP_LOCAL.clone().applyMatrix4(H.obj.matrixWorld), lp = world.worldToLocal(tip.clone()), rad = Math.max(handSize() / 2, 0.03) / ws;
   let s2 = null;
-  if (drawOn() && scn.sk && SKF && EW) { const u = skNear(lp, Math.max(rad, 0.035 / ws)); if (u && S.grabWhat === 'whole') { const v0 = vertOf(u); if (v0 != null) { setSel({ kind: 'body', verts: bodyOf(v0) }); const base = selBase(); if (base) { beginEdit(); return { type: 'obj', base, M0: H.obj.matrixWorld.clone().invert(), whole: true }; } } } if (u) return skGrabStart(H, u); }
+  if (drawOn() && scn.sk && SKF && EW) { const u = skNear(lp, Math.max(rad, 0.035 / ws), pickKind()); if (u && S.grabWhat === 'whole') { const v0 = vertOf(u); if (v0 != null) { setSel({ kind: 'body', verts: bodyOf(v0) }); const base = selBase(); if (base) { beginEdit(); return { type: 'obj', base, M0: H.obj.matrixWorld.clone().invert(), whole: true }; } } } if (u) return skGrabStart(H, u); }
   const o = objAt(lp, rad); if (o) s2 = { kind: 'obj', id: o.id };
   else if (scn.sk && SKF && EW) { const u = skNear(lp, rad); if (u) return skGrabStart(H, u); }
   if (!s2) return null;
@@ -2069,11 +2129,15 @@ function grabShapeAt(H) {
 const skHi = new THREE.Mesh(DOT, new THREE.MeshBasicMaterial({ color: 0xFFD400, depthTest: false })); skHi.renderOrder = 29; skHi.visible = false; world.add(skHi);
 const skHiE = new THREE.Mesh(ROD, skHi.material); skHiE.renderOrder = 29; skHiE.visible = false; world.add(skHiE);
 const skHiF = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xFFD400, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); skHiF.renderOrder = 28; skHiF.visible = false; world.add(skHiF);
-const objHi = new THREE.BoxHelper(undefined, 0xFFD400); objHi.material.depthTest = false; objHi.material.transparent = true; objHi.renderOrder = 29; objHi.visible = false; scene.add(objHi);
+const objHi = new THREE.Mesh(GEO.box, new THREE.MeshBasicMaterial({ color: 0xFFD400, transparent: true, opacity: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); objHi.renderOrder = 29; objHi.visible = false; world.add(objHi);   // the whole shape, lit up yellow
 function skHiFace(loop) { const g = loop && faceGeom(loop); if (!g) { skHiF.visible = false; return; } skHiF.geometry.dispose(); skHiF.geometry = g; skHiF.visible = true; }
-function objHilite(o) { const m = o && meshes.get(o.id); objHi.visible = !!m; if (m) { m.updateMatrixWorld(true); objHi.setFromObject(m); } }
-function skHilite(h) {   // what the grip would take: a yellow corner, line or face
+function objHilite(o) { const m = o && meshes.get(o.id); objHi.visible = !!m; if (m) { objHi.geometry = m.geometry; objHi.position.copy(m.position); objHi.quaternion.copy(m.quaternion); objHi.scale.copy(m.scale).multiplyScalar(1.012); } }
+function skHilite(h) {   // what the grip would take: a yellow corner, line or face (or the whole shape, lit up)
   skHi.visible = skHiE.visible = skHiF.visible = false; if (!h || !scn.sk) return; const ws = world.scale.x || 1;
+  if (S.grabWhat === 'whole') { const v0 = vertOf(h); if (v0 == null) return; const vs = new Set(bodyOf(v0)), fs = skFaces(), loops = skLoops(fs), gs = [];
+    fs.forEach((f, i) => { if (loops[i].every((id) => vs.has(id))) { const g = faceGeom(loops[i]); if (g) gs.push(g); } });
+    if (gs.length) { const g = !mergeGeometries ? gs[0] : gs.length === 1 ? gs[0] : mergeGeometries(gs.map((x) => x.index ? x.toNonIndexed() : x)); if (g) { skHiF.geometry.dispose(); skHiF.geometry = g; skHiF.visible = true; } }
+    return; }
   if (h.face) { skHiFace(h.loop); return; }
   if (h.vert != null && h.edge == null && !h.face) { const q = SKX[h.vert]; if (q) { skHi.position.set(...q); skHi.scale.setScalar(0.011 / ws); skHi.visible = true; } }
   else if (h.edge != null) { const e = scn.sk.e.find((x) => x.id === h.edge); if (e && SKX[e.a] && SKX[e.b]) { const m = rodMesh(SKX[e.a], SKX[e.b], 0.006 / ws, skHi.material); skHiE.position.copy(m.position); skHiE.quaternion.copy(m.quaternion); skHiE.scale.copy(m.scale); skHiE.visible = true; } }
@@ -2185,7 +2249,7 @@ function skStrokePreview(pts) {
 }
 // Headset, Draw by tapping corners: the same chain as clicking on screens. A corner lands where you let go of the trigger,
 // snapped onto a corner or a line that's near; each new corner adds a line from the last one straight away.
-const vrDraw = { a: null, ids: null };
+var vrDraw = { a: null, ids: null };
 function vrSnap(tipL, ws) {
   let p = tipL.toArray(), vert = null; const sr = 0.035 / ws;
   try { const sn = EW.snapEnd(scn.sk, p, SKX, sr, undefined, SKF && SKF.faces); if (sn && sn.at) { p = sn.at.slice(); if (sn.kind === 'vert') vert = sn.id; } } catch (e) { /* free */ }
@@ -2195,15 +2259,17 @@ function vrSnap(tipL, ws) {
   }
   return { p: p.map(r4), vert };
 }
-function vrDrawEnd() { vrDraw.a = null; vrDraw.ids = null; strokeShow(null); }
+function vrDrawEnd() { const was = !!vrDraw.a; vrDraw.a = null; vrDraw.ids = null; strokeShow(null); if (was) refreshButtons(); }
 function vrTapFrame(pl, overUI, trig, tipL, ws) {
   const on = pl && S.tool === 'place' && S.drawBy !== 'stroke' && !paintMode() && !xs.place && EW && scn.sk;
   if (!on) { if (vrDraw.a || xs.tap) { xs.tap = false; vrDrawEnd(); } return; }
   const s = overUI && !xs.tap ? null : vrSnap(tipL, ws);
   if (s) strokeShow(vrDraw.a ? [vrDraw.a, s.p] : [s.p]); else strokeShow(vrDraw.a ? [vrDraw.a] : null);
+  if (xs.tap && trig && xs.tapAt && tipL.distanceTo(xs.tapAt) > 0.03 / ws) {   // held and moved: a freehand line, its corners guessed (a quick tap is one corner)
+    xs.tap = false; vrDrawEnd(); xs.stroke = [xs.tapAt.toArray().map(r4), tipL.toArray().map(r4)]; refreshButtons(); return; }
   if (!xs.tap || trig) return;
   xs.tap = false; if (!s) return;
-  if (!vrDraw.a) { vrDraw.a = s.p; vrDraw.ids = new Set(s.vert != null ? [s.vert] : []); buzz(0.3, 15); return; }
+  if (!vrDraw.a) { vrDraw.a = s.p; vrDraw.ids = new Set(s.vert != null ? [s.vert] : []); buzz(0.3, 15); refreshButtons(); return; }
   if (v3.len(v3.sub(s.p, vrDraw.a)) < 0.012 / ws) { vrDrawEnd(); buzz(0.2, 10); return; }   // the same spot twice: stop
   const closes = s.vert != null && vrDraw.ids.has(s.vert), r = skAddLine([vrDraw.a, s.p], 0.035 / ws);
   if (!r) return;
@@ -2314,6 +2380,7 @@ function fitView(rec) {
   const v = rec.view; if (!v) return; world.updateMatrixWorld(true);
   const paper = rec.type === 'build' || seamOn(), box = new THREE.Box3(), add = (o) => { o.updateMatrixWorld(true); box.expandByObject(o); };
   if (paper && asmGroup.children.length) add(asmGroup);
+  if (rec.type === 'build' && assembleOn() && foldA.bench) for (const m of asmAnim.children) { const b = foldA.bench[m.userData.net]; if (b && asm.step <= m.userData.lastK) for (const [dx, dz] of [[-1, -1], [1, 1]]) box.expandByPoint(world.localToWorld(new THREE.Vector3(b[0] + dx * b[2], 0, b[1] + dz * b[2]))); }   // and the spot beside it where this part is being folded
   else { if (skGroup.children.length) add(skGroup); for (const m of meshes.values()) add(m); }
   if (box.isEmpty()) { v.orbit.r = 2.2; v.target.set(0, 0.3, 0); applyOrbit(v); spinHold = performance.now() + 800; return; }
   const sph = box.getBoundingSphere(new THREE.Sphere()), a = rec.rect.w / Math.max(1, rec.rect.h), fv = (v.cam.fov * Math.PI) / 180, fh = 2 * Math.atan(Math.tan(fv / 2) * a);
@@ -3081,29 +3148,56 @@ function paperSurface() {
   const P = [], col = [], src = [], grp = [];
   const addGeo = (g, m, c, si) => { const gg = (g.index ? g.toNonIndexed() : g.clone()); if (m) gg.applyMatrix4(m); const a = gg.attributes.position.array, grp = gg.groups && gg.groups.length ? gg.groups : null;
     for (let t = 0; t < a.length / 9; t++) { P.push(a.slice(t * 9, t * 9 + 9)); let cc = c, ss = si; if (Array.isArray(c) && grp) { const gi = grp.find((q) => t * 3 >= q.start && t * 3 < q.start + q.count), k = gi ? gi.materialIndex : 0; cc = c[k]; ss = si[k]; } col.push(Array.isArray(cc) ? cc[0] : cc); src.push(Array.isArray(ss) ? ss[0] : ss); } gg.dispose(); };
-  // Solids: low-poly copies of the shapes, joined and carved like on screen
-  const n = S.paperSides, adds = scn.objs.filter((o) => !o.cut), cuts = scn.objs.filter((o) => o.cut);
-  if (adds.length) {
+  // Solids: low-poly copies of the shapes, joined and carved like on screen. A closed shape drawn in Planes (or made from
+  // sculpted clay) joins them too: where a block runs into it they become one thing, and Cut shapes carve it as well.
+  const n = S.paperSides, adds = scn.objs.filter((o) => !o.cut), cuts = scn.objs.filter((o) => o.cut), joined = new Set();
+  const pBodies = CSG && scn.objs.length ? planesBodies() : [];
+  if (adds.length || (pBodies.length && cuts.length)) {
     const mat = (o) => { const M = new THREE.Matrix4(); M.compose(new THREE.Vector3(...o.p), new THREE.Quaternion(...o.q), new THREE.Vector3(...sv(o))); return M; };
     let done = false;
     const trim = groundCut();
-    if (CSG && (adds.length > 1 || cuts.length || trim)) try {
+    if (CSG && (adds.length > 1 || cuts.length || trim || pBodies.length)) try {
       const ev = new CSG.Evaluator(); ev.useGroups = true; ev.attributes = ['position'];
       const mats = [], brush = (o) => { const mt = new THREE.MeshBasicMaterial({ color: o.c }); mt.userData.si = scn.objs.indexOf(o); const b = new CSG.Brush(paperGeo(o.k, n), mt); b.position.fromArray(o.p); b.quaternion.fromArray(o.q); b.scale.fromArray(sv(o)); b.updateMatrixWorld(); return b; };
       let acc = null; for (const o of adds) { const b = brush(o); acc = acc ? ev.evaluate(acc, b, CSG.ADDITION) : b; }
+      for (const pb of pBodies) { acc = acc ? ev.evaluate(acc, pb.brush, CSG.ADDITION) : pb.brush; pb.keys.forEach((k) => joined.add(k)); }
       for (const o of cuts) acc = ev.evaluate(acc, brush(o), CSG.SUBTRACTION);
-      if (trim) { const gb = groundBrush(adds[0].c, scn.objs.indexOf(adds[0])); gb.material = new THREE.MeshBasicMaterial({ color: adds[0].c }); gb.material.userData.si = scn.objs.indexOf(adds[0]); acc = ev.evaluate(acc, gb, CSG.SUBTRACTION); }
-      const ms = Array.isArray(acc.material) ? acc.material : [acc.material]; acc.geometry.groups.forEach(() => {});
+      if (trim && adds.length) { const gb = groundBrush(adds[0].c, scn.objs.indexOf(adds[0])); gb.material = new THREE.MeshBasicMaterial({ color: adds[0].c }); gb.material.userData.si = scn.objs.indexOf(adds[0]); acc = ev.evaluate(acc, gb, CSG.SUBTRACTION); }
+      const ms = Array.isArray(acc.material) ? acc.material : [acc.material];
       addGeo(acc.geometry, null, ms.map((m) => '#' + m.color.getHexString()), ms.map((m) => m.userData.si)); done = true;
-    } catch (e) { console.warn('paper csg', e); }
+    } catch (e) { console.warn('paper csg', e); joined.clear(); }
     if (!done) for (const o of adds) addGeo(paperGeo(o.k, n), mat(o), o.c, scn.objs.indexOf(o));
   }
   // Planes: every face
-  if (scn.sk && SKF) { const fs = skFaces(), loops = skLoops(fs), body = new Map(); fs.forEach((f, i) => { const g = faceGeom(loops[i]); if (!g) return;
+  if (scn.sk && SKF) { const fs = skFaces(), loops = skLoops(fs), body = new Map(); fs.forEach((f, i) => { if (joined.has(f.key)) return; const g = faceGeom(loops[i]); if (!g) return;
       const vs = bodyOf(loops[i][0]), k = Math.min(...vs); if (!body.has(k)) body.set(k, body.size); for (let t = grp.length; t < P.length; t++) grp[t] = -1; addGeo(g, null, (scn.fc && scn.fc[f.key]) || '#FF7A00', 1000 + body.get(k)); g.dispose(); for (let t = grp.length; t < P.length; t++) grp[t] = i; });
     groundCaps().forEach((c, ci) => { const g = capGeom(c); addGeo(g, null, c.col, 1000 + body.size + ci); g.dispose(); for (let t = grp.length; t < P.length; t++) grp[t] = fs.length + ci; }); }
   for (let t = grp.length; t < P.length; t++) grp[t] = -1;
   return { P, col, src, grp };
+}
+// the closed shapes of the Planes drawing, each as one watertight brush (faces wound outward) for joining with Solids
+function planesBodies() {
+  if (!scn.sk || !SKF) return [];
+  const fs = skFaces(), loops = skLoops(fs), by = new Map();
+  fs.forEach((f, i) => { const k = Math.min(...bodyOf(loops[i][0])); (by.get(k) || by.set(k, []).get(k)).push(i); });
+  const out = [];
+  for (const list of by.values()) {
+    const cnt = new Map(); for (const i of list) { const L = loops[i]; for (let j = 0; j < L.length; j++) { const a = L[j], b = L[(j + 1) % L.length], e = a < b ? a + '-' + b : b + '-' + a; cnt.set(e, (cnt.get(e) || 0) + 1); } }
+    if (![...cnt.values()].every((c) => c === 2)) continue;   // open: stays its own sheet
+    const pos = [], groups = [], mats = [], colIx = new Map();
+    for (const i of list) { const P = loops[i].map((id) => SKX[id]); if (P.some((p) => !p)) continue; const nn = v3.norm(newell(P)), t = Math.abs(nn[1]) < 0.9 ? [0, 1, 0] : [1, 0, 0], u = v3.norm(v3.cross(t, nn)), w = v3.cross(nn, u), o = P[0];
+      let tris; try { tris = THREE.ShapeUtils.triangulateShape(P.map((p) => new THREE.Vector2(v3.dot(v3.sub(p, o), u), v3.dot(v3.sub(p, o), w))), []); } catch (e) { continue; }
+      const c = (scn.fc && scn.fc[fs[i].key]) || '#FF7A00'; if (!colIx.has(c)) { colIx.set(c, mats.length); const m = new THREE.MeshBasicMaterial({ color: c }); m.userData.si = 1000 + out.length; mats.push(m); }
+      const st = pos.length / 3;
+      for (const [a, b, d] of tris) { let A = P[a], B = P[b], D = P[d]; if (v3.dot(v3.cross(v3.sub(B, A), v3.sub(D, A)), nn) < 0) [B, D] = [D, B]; pos.push(...A, ...B, ...D); }
+      groups.push([st, pos.length / 3 - st, colIx.get(c)]); }
+    let vol = 0; for (let k = 0; k < pos.length; k += 9) vol += v3.dot(pos.slice(k, k + 3), v3.cross(pos.slice(k + 3, k + 6), pos.slice(k + 6, k + 9)));
+    if (vol < 0) for (let k = 0; k < pos.length; k += 9) for (let q = 0; q < 3; q++) { const t = pos[k + 3 + q]; pos[k + 3 + q] = pos[k + 6 + q]; pos[k + 6 + q] = t; }   // wound inward: turn it out
+    const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.computeVertexNormals(); g.setAttribute('uv', new THREE.Float32BufferAttribute(new Float32Array(pos.length / 3 * 2), 2));
+    for (const [st, ct, mi] of groups) g.addGroup(st, ct, mi);
+    const b = new CSG.Brush(g, mats); b.updateMatrixWorld(); out.push({ brush: b, keys: list.map((i) => fs[i].key) });
+  }
+  return out;
 }
 // ---- small 2D / 3D helpers
 const p2 = { sub: (a, b) => [a[0] - b[0], a[1] - b[1]], len: (a) => Math.hypot(a[0], a[1]) };
@@ -3525,8 +3619,25 @@ const foldA = { ni: -1, step: -1, nets: null, play: null };
 // every part started so far is shown with all its tabs: parts already built folded and glued, this step's part folding
 function foldSetup(ni) {
   for (const c of [...asmAnim.children]) { asmAnim.remove(c); c.geometry.dispose(); for (const k of c.children) k.geometry.dispose(); }
-  foldA.ni = ni; foldA.step = asm.step; foldA.nets = asm.nets; if (ni < 0 || !asm.parent) return;
+  const newPart = ni !== foldA.ni && ni >= 0; foldA.ni = ni; foldA.step = asm.step; foldA.nets = asm.nets; if (ni < 0 || !asm.parent) return;
+  if (foldA.benchFor !== asm.nets) benchLayout();
   for (let n = 0; n < asm.nets.length; n++) { const first = asm.steps.findIndex((st) => st.ni === n); if (first >= 0 && first <= asm.step) foldNet(n); }
+  if (newPart && !inXR) setTimeout(() => { for (const r of recs.values()) if (r && r.type === 'build' && r.view && r.rect) fitView(r); }, 0);   // a new part: the view takes in the model and the spot it's folded on
+}
+// the first part is folded on the ground where it will stand; each other part on its own spot on the ground beside the model (a row, then more rows), lying on its first face,
+// and only when it's finished does it lift over and join the model: parts never pass through the ground or each other
+function benchLayout() {
+  foldA.benchFor = asm.nets; foldA.bench = [];
+  const lo = [Infinity, Infinity, Infinity], hi = [-Infinity, -Infinity, -Infinity]; for (const v of asm.V) for (let i = 0; i < 3; i++) { lo[i] = Math.min(lo[i], v[i]); hi[i] = Math.max(hi[i], v[i]); }
+  const W = Math.max(0.05, hi[0] - lo[0]), gap = Math.max(0.03, W * 0.12); let x = hi[0] + gap * 2, z = lo[2], rowD = 0;
+  asm.nets.forEach((net, ni) => {
+    if (ni === 0) { foldA.bench[0] = null; return; }   // the first part folds right where it will stand (on the ground below it), then rises into place
+    const root = net.facets.find((fi) => asm.parent[fi] < 0) ?? net.facets[0], rv = asm.F[root].tris.flatMap((ti) => asm.tri[ti]);
+    const c = [0, 0]; for (const vi of rv) { const q = flatPos(root, vi); c[0] += q[0] / rv.length; c[1] += q[1] / rv.length; }
+    let r = 0.01; for (const fi of net.facets) for (const ti of asm.F[fi].tris) for (const vi of asm.tri[ti]) { const q = flatPos(fi, vi); r = Math.max(r, Math.hypot(q[0] - c[0], q[1] - c[1])); }
+    if (x + 2 * r > hi[0] + gap * 2 + Math.max(3 * W, 2 * r)) { x = hi[0] + gap * 2; z += rowD + gap; rowD = 0; }   // the row is full: start another behind it
+    foldA.bench[ni] = [x + r, z + r, r]; x += 2 * r + gap; rowD = Math.max(rowD, 2 * r);
+  });
 }
 function foldNet(ni) {
   const net = asm.nets[ni], F = asm.F, V = asm.V, st = asm.steps[asm.step], curP = new Set(st ? st.patches : []);
@@ -3582,21 +3693,32 @@ function foldNet(ni) {
   const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); geo.setAttribute('color', new THREE.Float32BufferAttribute(col, 3)); geo.computeVertexNormals();
   const mesh = new THREE.Mesh(geo, new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.8, side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 })); mesh.castShadow = mesh.receiveShadow = true; mesh.frustumCulled = false;
   const lg = new THREE.BufferGeometry(); lg.setAttribute('position', new THREE.Float32BufferAttribute(lp, 3)); const ln = new THREE.LineSegments(lg, asmLineMat); ln.frustumCulled = false; mesh.add(ln);
-  mesh.userData = { net: ni, base: pos.slice(), lbase: lp.slice(), key, lkey, info, tabs, order: net.facets.slice(), slots }; asmAnim.add(mesh);
+  const rootFi = net.facets.find((fi) => info.get(fi) && info.get(fi).root) ?? net.facets[0], lastK = asm.steps.reduce((k, st2, i) => (st2.ni === ni ? i : k), -1);
+  const qFlat = new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(...nrm(rootFi)), new THREE.Vector3(0, -1, 0));   // lying on its first face, folding up from the ground
+  mesh.userData = { net: ni, base: pos.slice(), lbase: lp.slice(), key, lkey, info, tabs, order: net.facets.slice(), slots, rootC: cen(rootFi), qFlat, lastK }; asmAnim.add(mesh);
 }
 // where the timeline is inside the current step: 0 flat, 1 folded
 const foldS = () => { const n = asm.steps ? asm.steps.length : 0; if (!n) return 0; const t = clamp(S.asmT || 0, 0, n); return t >= n ? 1 : t - Math.floor(t); };
 function foldTick() { for (const m of asmAnim.children) foldMesh(m); }
 function foldMesh(m) {
-  const U = m.userData, e = foldS(), ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); }, sOf = (sl) => ease(e * U.slots - (sl || 0));
+  const U = m.userData, e0 = foldS(), ease = (x) => { x = clamp(x, 0, 1); return x * x * (3 - 2 * x); };
+  const lastStep = asm.step === U.lastK, done = asm.step > U.lastK || (lastStep && e0 >= 1 && asm.step === asm.steps.length - 1 && (S.asmT || 0) >= asm.steps.length);
+  const e = lastStep ? Math.min(1, e0 / 0.7) : e0, att = done ? 1 : lastStep ? ease((e0 - 0.7) / 0.3) : 0, sOf = (sl) => ease(e * U.slots - (sl || 0));   // its last step: fold (first 70%), then join the model
   const W = new Map(), I = new THREE.Matrix4(), M = new THREE.Matrix4(), tv = new THREE.Vector3(), ax = new THREE.Vector3();
   const hinge = (a, u, an) => M.makeTranslation(a[0], a[1], a[2]).multiply(new THREE.Matrix4().makeRotationAxis(ax.set(...u), an)).multiply(new THREE.Matrix4().makeTranslation(-a[0], -a[1], -a[2])).clone();
   for (const fi of U.order) { const f = U.info.get(fi); if (f.root) { W.set(fi, I); continue; } const s = f.mode === 'anim' ? sOf(f.slot) : f.mode; W.set(fi, (W.get(f.p) || I).clone().multiply(hinge(f.a, f.u, (1 - s) * f.al))); }
   U.tabs.forEach((t, i) => { const s = t.mode === 'anim' ? sOf(t.slot) : t.mode; W.set(-1 - i, (W.get(t.fi) || I).clone().multiply(hinge(t.a, t.u, s * t.be))); });
-  const P = m.geometry.attributes.position.array; for (let i = 0; i < U.key.length; i++) { tv.fromArray(U.base, i * 3).applyMatrix4(W.get(U.key[i])); P[i * 3] = tv.x; P[i * 3 + 1] = tv.y; P[i * 3 + 2] = tv.z; }
+  // where the part is: on its spot beside the model, lying on its first face, then (finished) lifted over into place
+  const c = new THREE.Vector3(...U.rootC), q = new THREE.Quaternion().slerpQuaternions(U.qFlat, new THREE.Quaternion(), att), bench = (foldA.bench && foldA.bench[U.net]) || [c.x, c.z];
+  const G = new THREE.Matrix4().makeTranslation(c.x, c.y, c.z).multiply(new THREE.Matrix4().makeRotationFromQuaternion(q)).multiply(new THREE.Matrix4().makeTranslation(-c.x, -c.y, -c.z));
+  const P = m.geometry.attributes.position.array; let minY = Infinity;
+  for (let i = 0; i < U.key.length; i++) { tv.fromArray(U.base, i * 3).applyMatrix4(W.get(U.key[i])).applyMatrix4(G); P[i * 3] = tv.x; P[i * 3 + 1] = tv.y; P[i * 3 + 2] = tv.z; minY = Math.min(minY, tv.y); }
+  const span = Math.max(0.05, Math.hypot(bench[0] - c.x, bench[1] - c.z)), T = [(bench[0] - c.x) * (1 - att), (0.002 - minY) * (1 - att) + Math.sin(Math.PI * att) * span * 0.35, (bench[1] - c.z) * (1 - att)];
+  if (minY + T[1] < 0.001 && att < 1) T[1] = 0.001 - minY;   // never through the ground
+  for (let i = 0; i < U.key.length; i++) { P[i * 3] += T[0]; P[i * 3 + 1] += T[1]; P[i * 3 + 2] += T[2]; }
   m.geometry.attributes.position.needsUpdate = true; m.geometry.computeVertexNormals();
-  const ln = m.children[0], LP = ln.geometry.attributes.position.array; for (let i = 0; i < U.lkey.length; i++) { tv.fromArray(U.lbase, i * 3).applyMatrix4(W.get(U.lkey[i])); LP[i * 3] = tv.x; LP[i * 3 + 1] = tv.y; LP[i * 3 + 2] = tv.z; }
-  ln.geometry.attributes.position.needsUpdate = true;
+  const ln = m.children[0], LP = ln.geometry.attributes.position.array; for (let i = 0; i < U.lkey.length; i++) { tv.fromArray(U.lbase, i * 3).applyMatrix4(W.get(U.lkey[i])).applyMatrix4(G); LP[i * 3] = tv.x + T[0]; LP[i * 3 + 1] = tv.y + T[1]; LP[i * 3 + 2] = tv.z + T[2]; }
+  ln.geometry.attributes.position.needsUpdate = true; m.geometry.computeBoundingSphere();
 }
 const asmMats = new Map(), asmLineMat = new THREE.LineBasicMaterial({ color: 0x0b0b0b });
 function asmMat(look) {
@@ -3846,13 +3968,13 @@ function layoutSheets() {
 }
 const lightCol = (hex) => '#' + new THREE.Color(hex).lerp(new THREE.Color('#ffffff'), 0.55).getHexString();   // printed colours, light enough to read the lines
 function sheetDXF(L) {   // every sheet side by side, in mm. Paper: CUT and FOLD layers. Card and chipboard (laser): CUT (red),
-  // SCORE (blue: fold lines to burn part way through at low power, on the side facing up) and PERFORATE (green: folds that
+  // (paper: FOLD-VALLEY and FOLD-MOUNTAIN layers, the two ways a fold goes) SCORE (blue: fold lines to burn part way through at low power, on the side facing up) and PERFORATE (green: folds that
   // bend the other way, cut through in short dashes so they fold either way)
-  const laser = sheetT() > 0, e = ['0', 'SECTION', '2', 'ENTITIES'], COL = { CUT: 1, FOLD: 5, SCORE: 5, PERFORATE: 3 };
+  const laser = sheetT() > 0, e = ['0', 'SECTION', '2', 'ENTITIES'], COL = { CUT: 1, FOLD: 5, 'FOLD-VALLEY': 5, 'FOLD-MOUNTAIN': 4, SCORE: 5, PERFORATE: 3 };
   const line = (a, b, layer) => e.push('0', 'LINE', '8', layer, '62', String(COL[layer] || 7), '10', a[0].toFixed(3), '20', (-a[1]).toFixed(3), '11', b[0].toFixed(3), '21', (-b[1]).toFixed(3));
   const on = sheetT() >= 3 ? 4 : sheetT() >= 1 ? 3 : 2, off = sheetT() >= 3 ? 2 : sheetT() >= 1 ? 1.5 : 1;   // perforation: cut / bridge lengths in mm
   const perf = (a, b) => { const L = Math.hypot(b[0] - a[0], b[1] - a[1]); if (L < 1e-6) return; const ux = (b[0] - a[0]) / L, uy = (b[1] - a[1]) / L; for (let t = off / 2; t < L; t += on + off) { const t2 = Math.min(L - off / 2, t + on); if (t2 > t) line([a[0] + ux * t, a[1] + uy * t], [a[0] + ux * t2, a[1] + uy * t2], 'PERFORATE'); } };
-  const foldLine = (a, b, ed) => { if (!laser) return line(a, b, 'FOLD'); if (ed.up) line(a, b, 'SCORE'); else perf(a, b); };
+  const foldLine = (a, b, ed) => { if (!laser) return line(a, b, ed.up ? 'FOLD-MOUNTAIN' : 'FOLD-VALLEY'); if (ed.up) line(a, b, 'SCORE'); else perf(a, b); };
   L.sheets.forEach((sh, si) => { const ox = si * (L.W + 20); for (const p of sh.parts) { const T = (q) => [q[0] + p.x + ox, q[1] + p.y];
     for (const ed of p.edges) {
       if (ed.tab) { if (ed.noLine) { const k = ed.tab.length / 2; for (let i = k - 1; i < ed.tab.length - 1; i++) line(T(ed.tab[i]), T(ed.tab[i + 1]), 'CUT'); line(T(ed.tab[ed.tab.length - 1]), T(ed.tab[0]), 'CUT'); } else { for (let i = 0; i + 1 < ed.tab.length; i++) line(T(ed.tab[i]), T(ed.tab[i + 1]), 'CUT'); foldLine(T(ed.p), T(ed.q), ed); } }
@@ -4275,7 +4397,7 @@ function drawSheets(L, lay, vw) {   // vw: a zoomable view { s, ox, oy, clip } (
       for (const e of p.edges) {
         if (e.noLine) continue;
         if ((e.fold || e.tab || e.underTab) && sheetT() > 0 && !e.up) { c.setLineDash([2, 4]); c.strokeStyle = C.red; }   // folds the other way: perforated
-        else if (e.fold || e.tab || e.underTab) { c.setLineDash([6, 5]); c.strokeStyle = C.blue; } else { c.setLineDash([]); c.strokeStyle = C.ink; }
+        else if (e.fold || e.tab || e.underTab) { c.setLineDash(sheetT() > 0 ? [6, 5] : e.up ? [3, 4] : [13, 5]); c.strokeStyle = C.blue; }   // paper: long dashes valley folds, short dashes mountain folds (seen from the printed side) else { c.setLineDash([]); c.strokeStyle = C.ink; }
         c.lineWidth = 2; c.beginPath(); c.moveTo(...T(e.p)); c.lineTo(...T(e.q)); c.stroke(); c.setLineDash([]);
       }
       // names: a tab shows the edge it glues onto (black on its grey); a glued edge shows its own name in a red pill,
@@ -4356,7 +4478,7 @@ function sheetSVG(L) {
           continue;
         }
         if (laser) { g.push(`<line x1="${X(e.p)}" y1="${Y(e.p)}" x2="${X(e.q)}" y2="${Y(e.q)}" stroke="${fold ? '#0000FF' : '#FF0000'}" stroke-width="0.2"/>`); continue; }   // score blue, cut red
-        g.push(`<line x1="${X(e.p)}" y1="${Y(e.p)}" x2="${X(e.q)}" y2="${Y(e.q)}" stroke="${fold ? '#1E5BFF' : '#000'}" stroke-width="0.3"${fold ? ' stroke-dasharray="2 1.5"' : ''}/>`);
+        g.push(`<line x1="${X(e.p)}" y1="${Y(e.p)}" x2="${X(e.q)}" y2="${Y(e.q)}" stroke="${fold ? '#1E5BFF' : '#000'}" stroke-width="0.3"${fold ? ` stroke-dasharray="${e.up ? '0.8 1.2' : '3.2 1.4'}"` : ''}/>`);   // long dashes valley folds, short dashes mountain folds
       }
       for (const e of p.edges) if (e.n && e.show) {
         if (e.tab) { const m = e.labelAt || tabMid(e.tab); g.push(`<text x="${X(m)}" y="${f2(m[1] + p.y + 1.1)}" font-size="3.2" text-anchor="middle" font-family="Arial" font-weight="bold" fill="#000">${e.mate}</text>`); }
@@ -4895,7 +5017,8 @@ const PAGES = {
       if (w.over) bits.push(`${w.over} split${w.over === 1 ? '' : 's'} where the unrolled paper would overlap itself`);
       if (w.marked) bits.push(`${w.marked} edge${w.marked === 1 ? '' : 's'} you marked as Tab`);
       L.text('Why ' + lay.parts + ' parts: ' + (bits.length ? bits.join('; ') + '.' : 'they are separate shapes.') + ' Everyone in the room gets these same parts.', { size: 21, col: '#444', after: 6 }); }
-    L.help('Part 1, Part 2… are the separate pieces you cut out; faces are named by part and letter (1A, 1B…). Black lines cut, blue dashes fold, and each numbered tab glues to the edge with the same number.');
+    L.help('Part 1, Part 2… are the separate pieces you cut out; faces are named by part and letter (1A, 1B…). Black lines cut, blue dashes fold (long dashes are valley folds, short dashes mountain folds, seen from the printed side), and each numbered tab glues to the edge with the same number.');
+    if (sheetT() === 0) L.text('Folds: long dashes are valley folds (the sides come up toward you), short dashes are mountain folds (the sides go away from you).', { size: 22, col: C.blue, after: 6 });
     if (sheetT() > 0) L.text(`${SET.material.opts.find((o) => o[0] === S.material)[1]}, ${S.thick} mm (Design › Material): black lines cut, blue dashes are scores (cut part way through, from the side you see here), red dots fold the other way and are perforated. Fold away from the scores. Folds and glued edges are pulled in for the thickness, so the outside comes out the size you modeled.`, { size: 21, col: '#444', after: 6 });
     L.group('Edges');
     L.choice(SET.seamKind);
@@ -5186,7 +5309,7 @@ renderer.setAnimationLoop((t) => {
   renderPhonePreview(); if (shotXR && renderer.xr.isPresenting) shotFrameXR(); renderAll();
 });
 // handle for tests and tinkering
-window.KIT = { CL, facetResult, facetCount, clayClear, claySeed, clayOp, skFaces, makeFacets, sculptStart, sculptTo, sculptEnd, clayEmpty, clayData, clayMesh, decimate, planarize, pictureBlob, tipWorld: () => hands.right && TIP_LOCAL.clone().applyMatrix4(hands.right.obj.matrixWorld), strokeGroup, skX: () => SKX, skDraw, beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
+window.KIT = { get asm() { return asm; }, asmAnim, boxGhost, vrDraw, get bDial() { return bDial; }, CL, facetResult, facetCount, clayClear, claySeed, clayOp, skFaces, makeFacets, sculptStart, sculptTo, sculptEnd, clayEmpty, clayData, clayMesh, decimate, planarize, pictureBlob, tipWorld: () => hands.right && TIP_LOCAL.clone().applyMatrix4(hands.right.obj.matrixWorld), strokeGroup, skX: () => SKX, skDraw, beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
 </script>
 <script src="../suggest.js"></script>
 <script src="../updated.js"></script>

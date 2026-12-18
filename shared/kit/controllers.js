@@ -119,7 +119,9 @@ function buttonLook(hand, st) {
   if (st.del) return { trigger: [info.col, info.icon, info.ink], lower: [C.red, 'x', '#fff'], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // holding a piece: A deletes it
   if (st.paint) { const [pt, pc] = st.paint.split(' '); const lt = parseInt(pc.slice(1, 3), 16) * 0.3 + parseInt(pc.slice(3, 5), 16) * 0.59 + parseInt(pc.slice(5, 7), 16) * 0.11 > 150; return { trigger: [pc, pt === 'image' ? 'sheet' : pt === 'fill' ? 'drop' : 'paint', lt ? C.ink : '#fff'], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [pc] }; }   // Paint: the trigger paints in your colour
   if (st.placing) return { trigger: [C.yellow, 'phone', C.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: [C.green, 'check', '#fff'], grip: [C.blue2], stick: [info.col] };
-  return { trigger: [info.col, info.icon, info.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: st.lk ? [C.yellow, st.lk, C.ink] : ['#ffffff', shp, C.ink], grip: [C.blue2], stick: [info.col] };   // B: the padlock (Planes) or the next shape; right stick: the tool's colour (it sets the tool size)
+  if (st.pick) { const pk = PICKS.find((p) => p[0] === st.pick) || PICKS[4];   // Planes: A stops a line you're drawing, or locks; B shows what grabbing picks up
+    return { trigger: [info.col, info.icon, info.ink], lower: st.drawing ? [C.green, 'check', '#fff'] : [C.yellow, st.lk || 'lock', C.ink], upper: [C.blue, pk[2], '#fff'], grip: [C.blue2], stick: [info.col] }; }
+  return { trigger: [info.col, info.icon, info.ink], lower: [nxt.col, nxt.icon, nxt.ink], upper: ['#ffffff', st.shape, C.ink], grip: [C.blue2], stick: [info.col] };   // Solids: A the last tool, B the shape (tap for the next)   // B: the padlock (Planes) or the next shape; right stick: the tool's colour (it sets the tool size)
 }
 const WHITE3 = new THREE.Color(0xffffff);
 function partMeshes(model, key) { const U = model.userData, p = U.parts, m = { trigger: p.trigger, grip: p.grip, stick: p.stick, lower: p.lower.m, upper: p.upper.m }[key]; return (U.gbtn[key] || []).concat(m ? [m] : []); }
@@ -134,7 +136,7 @@ function pressButtons(model, bits) {
   [['trigger', 1], ['grip', 2], ['lower', 4], ['upper', 8], ['stick', 16]].forEach(([k, b]) => { for (const m of partMeshes(model, k)) if (m.material && m.material.color && m.userData.base) { m.material.color.copy(m.userData.base); if (bits & b) m.material.color.lerp(WHITE3, 0.55); } });
 }
 const holdingSk = () => ['right', 'left'].some((h) => xs.use[h] && xs.use[h].type === 'skgrab') || !!xs.trigSk;
-const myLook = () => ({ clay: typeof CLAY_PAGES !== 'undefined' && CLAY_PAGES && sculptOn() && CLAY_PAGES.includes(phaseNow()) ? S.ctool : '', tool: S.tool, last: xs.lastTool, shape: S.shape, placing: !!xs.place, ask: !!askIn, del: holdingSk(), whole: !!(xs.use.right && xs.use.right.whole), paint: paintMode() ? S.ptool + ' ' + S.color : '', lk: planes() ? (xs.lkHover ? 'unlock' : 'lock') : '' });
+const myLook = () => ({ drawing: !!(typeof vrDraw !== 'undefined' && vrDraw.a), pick: drawOn() ? S.grabWhat : '', clay: typeof CLAY_PAGES !== 'undefined' && CLAY_PAGES && sculptOn() && CLAY_PAGES.includes(phaseNow()) ? S.ctool : '', tool: S.tool, last: xs.lastTool, shape: S.shape, placing: !!xs.place, ask: !!askIn, del: holdingSk(), whole: !!(xs.use.right && xs.use.right.whole), paint: paintMode() ? S.ptool + ' ' + S.color : '', lk: planes() ? (xs.lkHover ? 'unlock' : 'lock') : '' });
 function refreshButtons() {
   paintButtons(models.left, myLook()); paintButtons(models.right, myLook());
   tip.material.color.set(S.tool === 'place' ? S.color : TOOLINFO[S.tool].col);
@@ -182,3 +184,36 @@ function placePopXR(w, n) {
   w.mesh.translateX(PANEL_W * 0.98 + n * 0.03); w.mesh.translateY(n * 0.03); w.mesh.translateZ(0.01);
 }
 
+
+// ---- B: tap for the next pick mode (Planes) or shape (Solids); hold it and a dial of them all opens round your hand:
+// point the controller at one and let go of B
+var PICKS = [['whole', 'Whole shapes', 'pkwhole'], ['face', 'Faces', 'pkface'], ['edge', 'Lines', 'pkedge'], ['vert', 'Corners', 'pkvert'], ['parts', 'Any part', 'move']];
+const SHAPE_NAMES = { box: 'Block', ball: 'Ball', cyl: 'Tube', cone: 'Cone' };
+const bDial = new THREE.Group(); bDial.visible = false; scene.add(bDial);
+function bDialItems() { return planes() ? PICKS.map(([v, n, ic]) => ({ v, n, ic, set: () => set('grabWhat', v), on: S.grabWhat === v })) : SHAPES.map((v) => ({ v, n: SHAPE_NAMES[v] || v, ic: v, set: () => set('shape', v), on: S.shape === v })); }
+function bDialOpen(R) {
+  for (const c of [...bDial.children]) { bDial.remove(c); c.traverse((o) => { if (o.material) { if (o.material.map) o.material.map.dispose(); o.material.dispose(); } }); }
+  const items = bDialItems(), cam = renderer.xr.getCamera(), p = TIP_LOCAL.clone().applyMatrix4(R.obj.matrixWorld), eye = cam.getWorldPosition(new THREE.Vector3());
+  bDial.position.copy(p); bDial.lookAt(eye); bDial.userData.items = items; bDial.userData.pick = -1;
+  items.forEach((it, i) => { const a = Math.PI / 2 - (i / items.length) * Math.PI * 2, tex = capTexture(it.ic, it.on ? C.yellow : C.blue, it.on ? C.ink : '#fff');
+    const m = new THREE.Mesh(new THREE.PlaneGeometry(0.034, 0.034), new THREE.MeshBasicMaterial({ map: tex, transparent: true, depthTest: false, toneMapped: false })); m.position.set(Math.cos(a) * 0.065, Math.sin(a) * 0.065, 0); m.renderOrder = 40; bDial.add(m);
+    const cv = document.createElement('canvas'); cv.width = 256; cv.height = 64; const c = cv.getContext('2d'); rr(c, 4, 6, 248, 52, 26); c.fillStyle = 'rgba(11,11,11,.85)'; c.fill(); c.fillStyle = '#fff'; c.font = `800 32px ${FONT}`; c.textAlign = 'center'; c.textBaseline = 'middle'; c.fillText(it.n, 128, 33);
+    const lt = new THREE.CanvasTexture(cv); lt.colorSpace = THREE.SRGBColorSpace; const lab = new THREE.Mesh(new THREE.PlaneGeometry(0.06, 0.015), new THREE.MeshBasicMaterial({ map: lt, transparent: true, depthTest: false, toneMapped: false })); lab.position.set(0, -0.026, 0); lab.renderOrder = 41; lab.visible = false; m.add(lab); m.userData.lab = lab; });
+  bDial.visible = true;
+}
+function bDialFrame(R, bDown, ok) {
+  const b = !!R.pad.b;
+  if (bDown) { xs.bAt = ok ? performance.now() : 0; return; }
+  if (b && xs.bAt && !bDial.visible && performance.now() - xs.bAt > 350) { bDialOpen(R); buzz(0.3, 15); }
+  if (bDial.visible) {   // point at an option: the tip's direction from the dial's centre
+    const p = bDial.worldToLocal(TIP_LOCAL.clone().applyMatrix4(R.obj.matrixWorld)), items = bDial.userData.items, d = Math.hypot(p.x, p.y);
+    let k = -1; if (d > 0.02) { const a = Math.atan2(p.y, p.x); let best = 9; bDial.children.forEach((m, i) => { const da = Math.abs(Math.atan2(Math.sin(Math.atan2(m.position.y, m.position.x) - a), Math.cos(Math.atan2(m.position.y, m.position.x) - a))); if (da < best) { best = da; k = i; } }); }
+    if (k !== bDial.userData.pick) { bDial.userData.pick = k; if (k >= 0) buzz(0.15, 8); bDial.children.forEach((m, i) => { m.scale.setScalar(i === k ? 1.35 : 1); m.userData.lab.visible = i === k; }); }
+    if (!b) { bDial.visible = false; if (k >= 0) { items[k].set(); buzz(0.4, 20); refreshButtons(); } xs.bAt = 0; }
+    return;
+  }
+  if (!b && xs.bAt) {   // a tap
+    xs.bAt = 0; const items = bDialItems(), i = items.findIndex((it) => it.on); items[(i + 1) % items.length].set(); buzz(0.3, 15); refreshButtons();
+    if (planes()) toast('Grab picks up: ' + items[(i + 1) % items.length].n);
+  }
+}

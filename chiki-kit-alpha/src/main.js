@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import { zlibSync, unzlibSync } from 'fflate';
 let GLTFLoader = null;
 try { ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')); } catch (e) { /* stand-in controllers only */ }
+let mergeGeometries = null; try { ({ mergeGeometries } = await import('three/addons/utils/BufferGeometryUtils.js')); } catch (e) { /* the whole-shape highlight shows one face */ }
 let TransformControls = null;
 try { ({ TransformControls } = await import('three/addons/controls/TransformControls.js')); } catch (e) { /* no gumball on screens */ }
 
@@ -26,7 +27,7 @@ function applyFonts() {
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);   // sentences and lists: a plain font, easiest to read (Shawn's fonts are for headers, buttons, names and links)
 // the panels are drawn on canvases, which don't wait for fonts: once Shawn's fonts are in, draw everything again
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); refreshButtons(); skDraw(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.43', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
+const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.44', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -67,10 +68,10 @@ const SETTINGS = [
   { id: 'shape', page: 'design', sec: 'Tool', label: 'Shape to place', type: 'choice', def: 'box', icons: true, opts: [['box', 'Block'], ['ball', 'Ball'], ['cyl', 'Tube'], ['cone', 'Cone']], show: () => !planes() && S.tool === 'place' },
   { id: 'cut', page: 'design', sec: 'Tool', label: 'New shapes', type: 'choice', def: 'add', opts: [['add', 'Add'], ['cut', 'Cut']], show: () => !planes() && S.tool === 'place' },
   { id: 'size', page: 'design', sec: 'Tool', label: 'Size', type: 'slider', min: 2, max: 60, step: 1, def: 12, fmt: LEN, show: () => !planes() && S.tool === 'place' },
-  { id: 'grabWhat', page: 'design', sec: 'Drawing', label: 'Grab picks up', type: 'choice', def: 'parts', opts: [['parts', 'Corners, lines, faces'], ['whole', 'Whole shapes']], show: drawOn,
-    help: () => S.grabWhat === 'whole' ? 'Grip (or dragging on screens) carries the whole shape. Holding one, pull the trigger to take a copy and leave the first where it is (Ctrl+D or Copy on screens).' : 'Grip (or dragging on screens) moves just the corner, line or face you take hold of, and everything stays flat.' },
-  { id: 'drawBy', page: 'design', sec: 'Drawing', label: 'In the headset, draw by', type: 'choice', def: 'tap', opts: [['tap', 'Tapping corners'], ['stroke', 'Freehand']], show: drawOn,
-    help: () => S.drawBy === 'tap' ? 'Each trigger tap puts down a corner, and a line follows your hand from the last one. Tap back on a corner of the chain to close it, or tap the same spot twice to stop.' : 'Hold the trigger and draw. Straight runs become lines, and sharp turns become corners.' },
+  { id: 'grabWhat', page: 'design', sec: 'Drawing', label: 'Grab picks up', type: 'choice', def: 'parts', opts: [['whole', 'Whole shapes'], ['face', 'Faces'], ['edge', 'Lines'], ['vert', 'Corners'], ['parts', 'Any part']], show: drawOn,
+    help: () => ({ whole: 'Grip (or dragging on screens) carries the whole shape, lit up yellow. Holding one, pull the trigger to take a copy (Ctrl+D or Copy on screens).', face: 'Grip picks up only faces.', edge: 'Grip picks up only lines.', vert: 'Grip picks up only corners.', parts: 'Grip picks up whichever corner, line or face is nearest.' })[S.grabWhat] + (inXR ? ' B steps through these; hold B for all of them.' : '') },
+  { id: 'drawBy', page: 'design', sec: 'Drawing', label: 'In the headset, draw by', type: 'choice', def: 'tap', opts: [['tap', 'Tap corners or hold'], ['stroke', 'Freehand only']], show: drawOn,
+    help: () => S.drawBy === 'tap' ? 'Tap the trigger to put down a corner (a line follows your hand from the last one), or hold it and draw a whole loop: its corners are guessed. A (the green tick) stops the line; tapping back on a corner of the chain closes it.' : 'Hold the trigger and draw. Straight runs become lines, and sharp turns become corners.' },
   { id: 'square', page: 'design', sec: 'Drawing', label: 'Square up', type: 'toggle', def: true, show: drawOn, help: () => 'Nearly level or upright edges become exact.' },
   { id: 'snap', page: 'design', sec: 'Placing', label: 'Snap to grid', type: 'toggle', def: false },
   { id: 'grid', page: 'design', sec: 'Placing', label: 'Grid step', type: 'slider', min: 1, max: 50, step: 1, def: 10, fmt: LEN },
@@ -304,6 +305,23 @@ function placeAt(local, ws, normal) {
   if (!S.upright && lastXR.R) { lastXR.R.obj.getWorldQuaternion(q); q.premultiply(world.getWorldQuaternion(new THREE.Quaternion()).invert()); }
   beginEdit(); scn.objs.push({ id: Date.now().toString(36) + (nextId++), k: S.shape, p: p.toArray().map(r4), q: q.toArray().map(r4), s: r4(s), c: S.color, cut: S.cut === 'cut' || undefined }); changed(); buzz(0.5, 30);
 }
+// Solids in the headset: draw a shape corner to corner, like ChikiMovieMagic's blocks. A see-through shape stretches
+// from where you pressed to your hand; let go and it's made. A tap without moving puts one down at the tool size.
+const boxGhost = new THREE.Mesh(GEO.box, new THREE.MeshStandardMaterial({ transparent: true, opacity: 0.55, roughness: 0.55, depthWrite: false })); boxGhost.visible = false; boxGhost.renderOrder = 6; world.add(boxGhost);
+const boxEdges = new THREE.LineSegments(new THREE.EdgesGeometry(new THREE.BoxGeometry(1, 1, 1)), new THREE.LineBasicMaterial({ color: 0x0b0b0b })); boxGhost.add(boxEdges);
+function boxSpan(A, B, ws) {
+  const step = S.grid / 100 / ws, sn = (v) => (S.snap ? Math.round(v / step) * step : v), a = [sn(A.x), sn(A.y), sn(A.z)], b = [sn(B.x), sn(B.y), sn(B.z)];
+  if (S.snap && a[1] < step * 0.5) a[1] = 0; if (S.snap && b[1] < step * 0.5) b[1] = 0;
+  const lo = a.map((v, i) => Math.min(v, b[i])), hi = a.map((v, i) => Math.max(v, b[i])), min = 0.01 / ws;
+  const size = hi.map((v, i) => Math.max(min, v - lo[i])); return { p: lo.map((v, i) => r4(v + size[i] / 2)), s: size.map(r4), big: Math.hypot(B.x - A.x, B.y - A.y, B.z - A.z) > 0.025 / ws };
+}
+function boxDrawFrame(tipL, ws, held) {
+  const sp = boxSpan(xs.boxA, tipL, ws);
+  if (held) { boxGhost.visible = sp.big; boxGhost.geometry = GEO[S.shape] || GEO.box; boxGhost.material.color.set(S.cut === 'cut' ? '#E8212B' : S.color); boxGhost.position.fromArray(sp.p); boxGhost.quaternion.identity(); boxGhost.scale.fromArray(sp.s); boxEdges.visible = S.shape === 'box'; return; }
+  boxGhost.visible = false; const A = xs.boxA; xs.boxA = null;
+  if (!sp.big) { placeAt(A, ws, null); return; }
+  beginEdit(); scn.objs.push({ id: Date.now().toString(36) + (nextId++), k: S.shape, p: sp.p, q: [0, 0, 0, 1], s: sp.s, c: S.color, cut: S.cut === 'cut' || undefined }); changed(); buzz(0.5, 30);
+}
 function objAt(localP, rad) {   // the shape whose surface is nearest to a point, within rad (world-local units)
   let best = null, bd = Infinity;
   for (const o of scn.objs) { const d = Math.hypot(o.p[0] - localP.x, o.p[1] - localP.y, o.p[2] - localP.z) - Math.max(...sv(o)) * 0.5; if (d < rad && d < bd) { bd = d; best = o; } }
@@ -504,7 +522,7 @@ function applySel(Ml, base, commit) {   // Ml: a change in world-local space, ap
   if (base.kind === 'obj') {
     const M = new THREE.Matrix4().compose(tA.fromArray(base.p), q1.fromArray(base.q), tB.fromArray(base.s)).premultiply(Ml), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
     M.decompose(p, q, s); base.o.p = p.toArray().map(r4); base.o.q = q.toArray().map(r4); base.o.s = s.toArray().map((v) => r4(clamp(v, 0.002, 50)));
-    if (commit) changed(); else syncMeshes();
+    if (commit) changed(); else { syncMeshes(); csgMesh.visible = false; for (const o of scn.objs) { const m = meshes.get(o.id); if (m && !o.cut) m.visible = true; } }   // while it moves, the real blocks show (joined up again when let go)
     return;
   }
   for (const id in base.X) SKX[id] = ap(Ml, base.X[id]);
@@ -571,12 +589,13 @@ function gumVRDelta(g, tipNow) {
   return new THREE.Matrix4().makeTranslation(g.c.x, g.c.y, g.c.z).multiply(new THREE.Matrix4().makeRotationAxis(g.axis, ang)).multiply(new THREE.Matrix4().makeTranslation(-g.c.x, -g.c.y, -g.c.z));
 }
 // ---- picking the sketch: near a point (headset) or under the pointer (screens)
-function skNear(P, rad) {
+const pickKind = () => (['vert', 'edge', 'face'].includes(S.grabWhat) ? S.grabWhat : null);   // Grab picks up: just corners, lines or faces
+function skNear(P, rad, only) {   // only: 'vert', 'edge' or 'face' to look for just that kind
   if (!scn.sk) return null; P = P.toArray ? P.toArray() : P; let best = null, bd = rad;
-  for (const v of scn.sk.v) { const q = SKX[v.id]; if (!q) continue; const d = v3.len(v3.sub(P, q)); if (d < bd * 0.8) { bd = d; best = { vert: v.id }; } }
+  if (!only || only === 'vert') for (const v of scn.sk.v) { const q = SKX[v.id]; if (!q) continue; const d = v3.len(v3.sub(P, q)); if (d < bd * 0.8) { bd = d; best = { vert: v.id }; } }
   if (best) return best;
-  for (const e of scn.sk.e) { const a = SKX[e.a], b = SKX[e.b]; if (!a || !b) continue; const ab = v3.sub(b, a), t = clamp(v3.dot(v3.sub(P, a), ab) / (v3.dot(ab, ab) || 1e-9), 0, 1), d = v3.len(v3.sub(P, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t])); if (d < bd) { bd = d; best = { edge: e.id, vert: e.a }; } }
-  if (best) return best;
+  if (!only || only === 'edge') for (const e of scn.sk.e) { const a = SKX[e.a], b = SKX[e.b]; if (!a || !b) continue; const ab = v3.sub(b, a), t = clamp(v3.dot(v3.sub(P, a), ab) / (v3.dot(ab, ab) || 1e-9), 0, 1), d = v3.len(v3.sub(P, [a[0] + ab[0] * t, a[1] + ab[1] * t, a[2] + ab[2] * t])); if (d < bd) { bd = d; best = { edge: e.id, vert: e.a }; } }
+  if (best || (only && only !== 'face')) return best;
   const fs = skFaces(), loops = skLoops(fs);
   fs.forEach((f, i) => {
     const Q = loops[i].map((id) => SKX[id]), n = v3.norm(newell(Q)), dd = Math.abs(v3.dot(v3.sub(P, Q[0]), n)); if (dd > bd) return;
@@ -821,7 +840,7 @@ function xrFrame(dt, L, R) {
       if (paintMode() && pl) xs.vpaint = 1;   // Paint: the trigger paints where the laser lands
       else if (xs.dropper) takeColour(pl ? (under && under.face ? (scn.fc && scn.fc[under.face]) || '#FF7A00' : null) : under ? under.c : null);
       else if (gh) { const base = selBase(); if (base) { beginEdit(); const d = gh.object.userData; xs.gdrag = { h: d, axis: d.dir ? d.dir.clone().applyQuaternion(gumVR.quaternion).normalize() : null, c: gumVR.position.clone(), start: tipW.clone(), base }; buzz(0.4, 20); } }
-      else if (S.tool === 'place') { if (pl && S.drawBy !== 'stroke') xs.tap = true; else if (pl) xs.stroke = [tipL.toArray().map(r4)]; else placeAt(tipL, ws, null); }
+      else if (S.tool === 'place') { if (pl && S.drawBy !== 'stroke') { xs.tap = true; xs.tapAt = tipL.clone(); } else if (pl) xs.stroke = [tipL.toArray().map(r4)]; else xs.boxA = tipL.clone(); }   // Solids: press for a corner, drag to the opposite one (or just tap for a shape at the tool size)
       else if (S.tool === 'move') {   // Select: trigger on a shape pushes / pulls the face nearest your tip (grip carries the whole thing)
         if (under && !pl) { const o = under, lp = tipL.clone().sub(new THREE.Vector3(...o.p)).applyQuaternion(new THREE.Quaternion().fromArray(o.q).invert()), sz = sv(o); const ln = new THREE.Vector3(lp.x / sz[0], lp.y / sz[1], lp.z / sz[2]);
           xs.push = pushStart(o, ln, tipL.clone()); xs.push.n = pushNormal(xs.push); xs.push.tip0 = tipL.clone(); buzz(0.5, 30); }
@@ -836,6 +855,7 @@ function xrFrame(dt, L, R) {
     if (xs.vpaint) { if (trig) { const h = vrPaintPick(R); if (h) { const first = xs.vpaint === 1; paintDo(h, first); xs.vpaint = 2; if (first) buzz(0.3, 15); } } else { xs.vpaint = 0; paintEnd(); if (S.ptool === 'image') paintChanged(false); } }
     if (xs.trigSk) { if (trig) skGrabMove(R, xs.trigSk); else { skGrabEnd(xs.trigSk); xs.trigSk = null; refreshButtons(); } }
     if (xs.held) { applySel(toLocalM(R.obj.matrixWorld.clone().multiply(xs.held.M0)), xs.held.base, !trig); if (!trig) xs.held = null; else liveSync(); }
+    if (xs.boxA) boxDrawFrame(tipL, ws, trig);
     if (xs.stroke) {   // a stroke in the air becomes one straight edge
       const last = xs.stroke[xs.stroke.length - 1], now = tipL.toArray().map(r4);
       if (v3.len(v3.sub(now, last)) > 0.008 / ws) xs.stroke.push(now);
@@ -860,9 +880,10 @@ function xrFrame(dt, L, R) {
   else if (sculptVR && (aDown || bDown)) { if (aDown) set('ctool', S.ctool === 'add' ? 'carve' : 'add'); else clayNextTool(); buzz(0.3, 15); }   // Sculpt: A swaps Add and Carve, B steps through the clay tools
   else {
     if (aDown && holdingSk()) { skDeleteHeld(); refreshButtons(); }                                                     // holding a corner, line or face: A deletes it
-    else if (aDown && !xs.held) { const t = S.tool; set('tool', xs.lastTool); xs.lastTool = t; refreshButtons(); }             // A: swap with the last tool
-    if (bDown && drawOn()) { lkToggle(skNear(tipL, Math.max(handSize() / 2, 0.035) / (world.scale.x || 1))); buzz(0.5, 30); }     // B: lock / unlock what the tip is on
-    else if (bDown) set('shape', SHAPES[(SHAPES.indexOf(S.shape) + 1) % SHAPES.length]);                                // B (Solids): next shape
+    else if (aDown && vrDraw.a) { vrDrawEnd(); buzz(0.3, 15); refreshButtons(); }                                    // drawing corner by corner: A stops the line
+    else if (aDown && drawOn()) { lkToggle(skNear(tipL, Math.max(handSize() / 2, 0.035) / (world.scale.x || 1), pickKind())); buzz(0.5, 30); }   // A: lock / unlock what the tip is on
+    else if (aDown && !xs.held && !planes()) { const t = S.tool; set('tool', xs.lastTool); xs.lastTool = t; refreshButtons(); }   // Solids: A swaps with the last tool
+    bDialFrame(R, bDown, phaseNow() === 'design' && !paintMode() && (drawOn() || !planes()));                       // B: tap = next pick mode (Planes) or shape (Solids); hold = a dial of them all
   }
   xs.pa = R.pad.a; xs.pb = R.pad.b;
   if (sculptVR) { if (!overUI && Math.abs(R.pad.sy) > 0.3) S.csize = clamp(S.csize * Math.exp(-R.pad.sy * dt * 1.6), SET.csize.min, SET.csize.max), xs.csizing = true; else if (xs.csizing) { xs.csizing = false; set('csize', Math.round(S.csize)); } }   // Sculpt: the right stick sizes the brush
@@ -870,7 +891,7 @@ function xrFrame(dt, L, R) {
   if (!overUI && Math.abs(R.pad.sy) <= 0.4 && S.size !== Math.round(S.size)) set('size', Math.round(S.size));
   if (seamOn()) seamHover(overUI ? null : seamNear(tipL.toArray(), Math.max(rad, 0.015 / ws)) || (paperHit && paperHit.seg));
   const holding = ['right', 'left'].some((h) => xs.use[h] && (xs.use[h].type === 'skgrab' || xs.use[h].type === 'obj')) || xs.trigSk || xs.push;
-  if (pl && !holding) { const hv = overUI || xs.held ? null : skNear(tipL, Math.max(handSize() / 2, 0.035) / ws); skHilite(hv); const lh = !!hv && lkHas(lkIdsOf(hv)); if (lh !== !!xs.lkHover) { xs.lkHover = lh; refreshButtons(); } }
+  if (pl && !holding) { const hv = overUI || xs.held || vrDraw.a ? null : skNear(tipL, Math.max(handSize() / 2, 0.035) / ws, pickKind()); skHilite(hv); const lh = !!hv && lkHas(lkIdsOf(hv)); if (lh !== !!xs.lkHover) { xs.lkHover = lh; refreshButtons(); } }
   else if (!pl) skHi.visible = skHiE.visible = skHiF.visible = false;
   objHilite(!pl && !overUI && !xs.held && !seamOn() ? (holding ? scn.objs.find((o) => ['right', 'left'].some((h) => xs.use[h] && xs.use[h].type === 'obj' && sel && sel.kind === 'obj' && sel.id === o.id)) : objAt(tipL, Math.max(handSize() / 2, 0.03) / ws)) : null);
   tip.visible = !laser.visible && !xs.stroke && !sculptVR; tip.position.copy(tipW); tip.scale.setScalar(handSize());
@@ -924,7 +945,7 @@ function panelAt(H) {   // a popped-out panel the hand points at (within reach) 
 function grabShapeAt(H) {
   const ws = world.scale.x || 1, tip = TIP_LOCAL.clone().applyMatrix4(H.obj.matrixWorld), lp = world.worldToLocal(tip.clone()), rad = Math.max(handSize() / 2, 0.03) / ws;
   let s2 = null;
-  if (drawOn() && scn.sk && SKF && EW) { const u = skNear(lp, Math.max(rad, 0.035 / ws)); if (u && S.grabWhat === 'whole') { const v0 = vertOf(u); if (v0 != null) { setSel({ kind: 'body', verts: bodyOf(v0) }); const base = selBase(); if (base) { beginEdit(); return { type: 'obj', base, M0: H.obj.matrixWorld.clone().invert(), whole: true }; } } } if (u) return skGrabStart(H, u); }
+  if (drawOn() && scn.sk && SKF && EW) { const u = skNear(lp, Math.max(rad, 0.035 / ws), pickKind()); if (u && S.grabWhat === 'whole') { const v0 = vertOf(u); if (v0 != null) { setSel({ kind: 'body', verts: bodyOf(v0) }); const base = selBase(); if (base) { beginEdit(); return { type: 'obj', base, M0: H.obj.matrixWorld.clone().invert(), whole: true }; } } } if (u) return skGrabStart(H, u); }
   const o = objAt(lp, rad); if (o) s2 = { kind: 'obj', id: o.id };
   else if (scn.sk && SKF && EW) { const u = skNear(lp, rad); if (u) return skGrabStart(H, u); }
   if (!s2) return null;
@@ -938,11 +959,15 @@ function grabShapeAt(H) {
 const skHi = new THREE.Mesh(DOT, new THREE.MeshBasicMaterial({ color: 0xFFD400, depthTest: false })); skHi.renderOrder = 29; skHi.visible = false; world.add(skHi);
 const skHiE = new THREE.Mesh(ROD, skHi.material); skHiE.renderOrder = 29; skHiE.visible = false; world.add(skHiE);
 const skHiF = new THREE.Mesh(new THREE.BufferGeometry(), new THREE.MeshBasicMaterial({ color: 0xFFD400, transparent: true, opacity: 0.45, side: THREE.DoubleSide, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); skHiF.renderOrder = 28; skHiF.visible = false; world.add(skHiF);
-const objHi = new THREE.BoxHelper(undefined, 0xFFD400); objHi.material.depthTest = false; objHi.material.transparent = true; objHi.renderOrder = 29; objHi.visible = false; scene.add(objHi);
+const objHi = new THREE.Mesh(GEO.box, new THREE.MeshBasicMaterial({ color: 0xFFD400, transparent: true, opacity: 0.4, depthWrite: false, polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2 })); objHi.renderOrder = 29; objHi.visible = false; world.add(objHi);   // the whole shape, lit up yellow
 function skHiFace(loop) { const g = loop && faceGeom(loop); if (!g) { skHiF.visible = false; return; } skHiF.geometry.dispose(); skHiF.geometry = g; skHiF.visible = true; }
-function objHilite(o) { const m = o && meshes.get(o.id); objHi.visible = !!m; if (m) { m.updateMatrixWorld(true); objHi.setFromObject(m); } }
-function skHilite(h) {   // what the grip would take: a yellow corner, line or face
+function objHilite(o) { const m = o && meshes.get(o.id); objHi.visible = !!m; if (m) { objHi.geometry = m.geometry; objHi.position.copy(m.position); objHi.quaternion.copy(m.quaternion); objHi.scale.copy(m.scale).multiplyScalar(1.012); } }
+function skHilite(h) {   // what the grip would take: a yellow corner, line or face (or the whole shape, lit up)
   skHi.visible = skHiE.visible = skHiF.visible = false; if (!h || !scn.sk) return; const ws = world.scale.x || 1;
+  if (S.grabWhat === 'whole') { const v0 = vertOf(h); if (v0 == null) return; const vs = new Set(bodyOf(v0)), fs = skFaces(), loops = skLoops(fs), gs = [];
+    fs.forEach((f, i) => { if (loops[i].every((id) => vs.has(id))) { const g = faceGeom(loops[i]); if (g) gs.push(g); } });
+    if (gs.length) { const g = !mergeGeometries ? gs[0] : gs.length === 1 ? gs[0] : mergeGeometries(gs.map((x) => x.index ? x.toNonIndexed() : x)); if (g) { skHiF.geometry.dispose(); skHiF.geometry = g; skHiF.visible = true; } }
+    return; }
   if (h.face) { skHiFace(h.loop); return; }
   if (h.vert != null && h.edge == null && !h.face) { const q = SKX[h.vert]; if (q) { skHi.position.set(...q); skHi.scale.setScalar(0.011 / ws); skHi.visible = true; } }
   else if (h.edge != null) { const e = scn.sk.e.find((x) => x.id === h.edge); if (e && SKX[e.a] && SKX[e.b]) { const m = rodMesh(SKX[e.a], SKX[e.b], 0.006 / ws, skHi.material); skHiE.position.copy(m.position); skHiE.quaternion.copy(m.quaternion); skHiE.scale.copy(m.scale); skHiE.visible = true; } }
@@ -1054,7 +1079,7 @@ function skStrokePreview(pts) {
 }
 // Headset, Draw by tapping corners: the same chain as clicking on screens. A corner lands where you let go of the trigger,
 // snapped onto a corner or a line that's near; each new corner adds a line from the last one straight away.
-const vrDraw = { a: null, ids: null };
+var vrDraw = { a: null, ids: null };
 function vrSnap(tipL, ws) {
   let p = tipL.toArray(), vert = null; const sr = 0.035 / ws;
   try { const sn = EW.snapEnd(scn.sk, p, SKX, sr, undefined, SKF && SKF.faces); if (sn && sn.at) { p = sn.at.slice(); if (sn.kind === 'vert') vert = sn.id; } } catch (e) { /* free */ }
@@ -1064,15 +1089,17 @@ function vrSnap(tipL, ws) {
   }
   return { p: p.map(r4), vert };
 }
-function vrDrawEnd() { vrDraw.a = null; vrDraw.ids = null; strokeShow(null); }
+function vrDrawEnd() { const was = !!vrDraw.a; vrDraw.a = null; vrDraw.ids = null; strokeShow(null); if (was) refreshButtons(); }
 function vrTapFrame(pl, overUI, trig, tipL, ws) {
   const on = pl && S.tool === 'place' && S.drawBy !== 'stroke' && !paintMode() && !xs.place && EW && scn.sk;
   if (!on) { if (vrDraw.a || xs.tap) { xs.tap = false; vrDrawEnd(); } return; }
   const s = overUI && !xs.tap ? null : vrSnap(tipL, ws);
   if (s) strokeShow(vrDraw.a ? [vrDraw.a, s.p] : [s.p]); else strokeShow(vrDraw.a ? [vrDraw.a] : null);
+  if (xs.tap && trig && xs.tapAt && tipL.distanceTo(xs.tapAt) > 0.03 / ws) {   // held and moved: a freehand line, its corners guessed (a quick tap is one corner)
+    xs.tap = false; vrDrawEnd(); xs.stroke = [xs.tapAt.toArray().map(r4), tipL.toArray().map(r4)]; refreshButtons(); return; }
   if (!xs.tap || trig) return;
   xs.tap = false; if (!s) return;
-  if (!vrDraw.a) { vrDraw.a = s.p; vrDraw.ids = new Set(s.vert != null ? [s.vert] : []); buzz(0.3, 15); return; }
+  if (!vrDraw.a) { vrDraw.a = s.p; vrDraw.ids = new Set(s.vert != null ? [s.vert] : []); buzz(0.3, 15); refreshButtons(); return; }
   if (v3.len(v3.sub(s.p, vrDraw.a)) < 0.012 / ws) { vrDrawEnd(); buzz(0.2, 10); return; }   // the same spot twice: stop
   const closes = s.vert != null && vrDraw.ids.has(s.vert), r = skAddLine([vrDraw.a, s.p], 0.035 / ws);
   if (!r) return;
@@ -1183,6 +1210,7 @@ function fitView(rec) {
   const v = rec.view; if (!v) return; world.updateMatrixWorld(true);
   const paper = rec.type === 'build' || seamOn(), box = new THREE.Box3(), add = (o) => { o.updateMatrixWorld(true); box.expandByObject(o); };
   if (paper && asmGroup.children.length) add(asmGroup);
+  if (rec.type === 'build' && assembleOn() && foldA.bench) for (const m of asmAnim.children) { const b = foldA.bench[m.userData.net]; if (b && asm.step <= m.userData.lastK) for (const [dx, dz] of [[-1, -1], [1, 1]]) box.expandByPoint(world.localToWorld(new THREE.Vector3(b[0] + dx * b[2], 0, b[1] + dz * b[2]))); }   // and the spot beside it where this part is being folded
   else { if (skGroup.children.length) add(skGroup); for (const m of meshes.values()) add(m); }
   if (box.isEmpty()) { v.orbit.r = 2.2; v.target.set(0, 0.3, 0); applyOrbit(v); spinHold = performance.now() + 800; return; }
   const sph = box.getBoundingSphere(new THREE.Sphere()), a = rec.rect.w / Math.max(1, rec.rect.h), fv = (v.cam.fov * Math.PI) / 180, fh = 2 * Math.atan(Math.tan(fv / 2) * a);
@@ -1588,4 +1616,4 @@ renderer.setAnimationLoop((t) => {
   renderPhonePreview(); if (shotXR && renderer.xr.isPresenting) shotFrameXR(); renderAll();
 });
 // handle for tests and tinkering
-window.KIT = { CL, facetResult, facetCount, clayClear, claySeed, clayOp, skFaces, makeFacets, sculptStart, sculptTo, sculptEnd, clayEmpty, clayData, clayMesh, decimate, planarize, pictureBlob, tipWorld: () => hands.right && TIP_LOCAL.clone().applyMatrix4(hands.right.obj.matrixWorld), strokeGroup, skX: () => SKX, skDraw, beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
+window.KIT = { get asm() { return asm; }, asmAnim, boxGhost, vrDraw, get bDial() { return bDial; }, CL, facetResult, facetCount, clayClear, claySeed, clayOp, skFaces, makeFacets, sculptStart, sculptTo, sculptEnd, clayEmpty, clayData, clayMesh, decimate, planarize, pictureBlob, tipWorld: () => hands.right && TIP_LOCAL.clone().applyMatrix4(hands.right.obj.matrixWorld), strokeGroup, skX: () => SKX, skDraw, beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
