@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { zlibSync, unzlibSync } from 'fflate';
 let GLTFLoader = null;
 try { ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')); } catch (e) { /* stand-in controllers only */ }
 let TransformControls = null;
@@ -25,7 +26,7 @@ function applyFonts() {
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);   // sentences and lists: a plain font, easiest to read (Shawn's fonts are for headers, buttons, names and links)
 // the panels are drawn on canvases, which don't wait for fonts: once Shawn's fonts are in, draw everything again
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); refreshButtons(); skDraw(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.41', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
+const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.42', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -42,25 +43,34 @@ const where = () => (inXR ? 'vr' : platform);
 //   heavy        -> what the headset does differently for speed (a different starting value or a cap), tagged and explained
 // =====================================================================================================
 const LEN = (cm) => (S.units === 'imperial' ? (cm / 2.54).toFixed(cm < 25 ? 1 : 0) + ' in' : Math.round(cm) + ' cm');
-const planes = () => S.method === 'planes' || !S.experimental;   // Solids is an experimental feature
+const planes = () => S.method !== 'solids' || !S.experimental;   // Solids and Sculpt are experimental (Sculpt's clay becomes a Planes drawing, so it counts as Planes)
+const drawOn = () => planes() && !sculptOn();   // drawing lines by hand (not while sculpting)
 const showColour = () => !planes() && S.tool === 'place';   // colour shows when it is used
 const THICK = { paper: [0.1], card: [0.25, 0.3, 0.4], chipboard: [0.5, 1, 1.5, 2], cardboard: [1.6, 3.2, 4] };   // mm: everyday cardstock and chipboard (0.02" to 0.08"), single-wall corrugated cardboard (1/16", 1/8", 5/32")
 const INCH = { 1.6: '1/16"', 3.2: '1/8"', 4: '5/32"' };
 const sheetT = () => (S.material === 'paper' || !THICK[S.material] ? 0 : +S.thick || 0);   // the thickness the parts allow for, in mm
 const SETTINGS = [
-  { id: 'method', page: 'design', sec: 'How you model', label: 'How you model', type: 'choice', def: 'planes', opts: [['planes', 'Planes'], ['solids', 'Solids']], show: () => !!S.experimental, help: () => (planes() ? 'Draw straight lines. Closed flat loops become faces, and faces that close up become solids.' : 'Place blocks, balls, tubes and cones. Cut ones carve into the others.') },
-  { id: 'tool', page: 'design', sec: 'Tool', label: 'Tool', type: 'choice', def: 'place', icons: true,
+  { id: 'method', page: 'design', sec: 'How you model', label: 'How you model', type: 'choice', def: 'planes', opts: [['planes', 'Planes'], ['solids', 'Solids'], ['sculpt', 'Sculpt']], show: () => !!S.experimental, help: () => (sculptOn() ? 'Sculpt smooth clay, then Make facets turns it into flat faces you can fold from paper. The clay stays: sculpt more and make facets again.' : planes() ? 'Draw straight lines. Closed flat loops become faces, and faces that close up become solids.' : 'Place blocks, balls, tubes and cones. Cut ones carve into the others.') },
+  { id: 'ctool', page: 'design', sec: 'Sculpt', label: 'Clay tool', type: 'choice', def: 'add', opts: [['add', 'Add'], ['carve', 'Carve'], ['smooth', 'Smooth'], ['inflate', 'Inflate'], ['deflate', 'Deflate'], ['pull', 'Pull']], show: sculptOn,
+    help: () => ({ add: 'Adds clay along your stroke.', carve: 'Scoops clay away.', smooth: 'Rubs bumps and creases soft.', inflate: 'Puffs the surface out where you hold it.', deflate: 'Shrinks the surface in where you hold it.', pull: 'Grabs the clay and drags it with you, fading out from where you grabbed.' })[S.ctool] },
+  { id: 'cshape', page: 'design', sec: 'Sculpt', label: 'Brush shape', type: 'choice', def: 'ball', opts: [['ball', 'Ball'], ['rbox', 'Rounded block']], show: () => sculptOn() && ['add', 'carve'].includes(S.ctool) },
+  { id: 'csize', page: 'design', sec: 'Sculpt', label: 'Brush size', type: 'slider', min: 2, max: 60, step: 1, def: 15, fmt: (v) => v + ' cm', show: sculptOn },
+  { id: 'cstrength', page: 'design', sec: 'Sculpt', label: 'Strength', type: 'slider', min: 5, max: 100, step: 5, def: 60, fmt: (v) => v + '%', show: sculptOn },
+  { id: 'cmirror', page: 'design', sec: 'Sculpt', label: 'Mirror left-right', type: 'toggle', def: false, show: sculptOn },
+  { id: 'facets', page: 'design', sec: 'Facets', label: 'Facets', type: 'slider', min: 20, max: 400, step: 10, def: 120, show: sculptOn, help: () => 'Roughly how many flat triangles the clay is cut down to before neighbours join. Fewer is quicker to build.' },
+  { id: 'facetJoin', page: 'design', sec: 'Facets', label: 'Join nearly flat', type: 'slider', min: 0, max: 25, step: 1, def: 8, fmt: (v) => v + '°', show: sculptOn, help: () => 'Neighbouring triangles that bend less than this join into one flat face (and are nudged until they really are flat).' },
+  { id: 'tool', page: 'design', sec: 'Tool', label: 'Tool', type: 'choice', def: 'place', icons: true, show: () => !sculptOn(),
     opts: () => [['place', planes() ? 'Draw' : 'Place', planes() ? 'pen' : 'place'], ['move', 'Select', 'move'], ['erase', 'Erase', 'erase'], ['seam', 'Seams', 'scissors']] },
   { id: 'seamKind', page: 'design', sec: 'Tool', label: 'Mark edges as', type: 'choice', def: 'cut', icons: true, opts: [['fold', 'Fold', 'fold'], ['cut', 'Tab', 'scissors'], ['clear', 'Auto', 'x']], show: () => S.tool === 'seam',
     help: () => 'Click an edge on the paper model (or on a sheet), or drag across edges. Fold always keeps the two faces joined on one part (even if it makes the part bigger than the paper); Tab always cuts them apart with a glue tab; Auto lets Prefab decide. Thick blue = fold, thick red = tab, thin lines = what Prefab chose.' },
   { id: 'shape', page: 'design', sec: 'Tool', label: 'Shape to place', type: 'choice', def: 'box', icons: true, opts: [['box', 'Block'], ['ball', 'Ball'], ['cyl', 'Tube'], ['cone', 'Cone']], show: () => !planes() && S.tool === 'place' },
   { id: 'cut', page: 'design', sec: 'Tool', label: 'New shapes', type: 'choice', def: 'add', opts: [['add', 'Add'], ['cut', 'Cut']], show: () => !planes() && S.tool === 'place' },
   { id: 'size', page: 'design', sec: 'Tool', label: 'Size', type: 'slider', min: 2, max: 60, step: 1, def: 12, fmt: LEN, show: () => !planes() && S.tool === 'place' },
-  { id: 'grabWhat', page: 'design', sec: 'Drawing', label: 'Grab picks up', type: 'choice', def: 'parts', opts: [['parts', 'Corners, lines, faces'], ['whole', 'Whole shapes']], show: planes,
+  { id: 'grabWhat', page: 'design', sec: 'Drawing', label: 'Grab picks up', type: 'choice', def: 'parts', opts: [['parts', 'Corners, lines, faces'], ['whole', 'Whole shapes']], show: drawOn,
     help: () => S.grabWhat === 'whole' ? 'Grip (or dragging on screens) carries the whole shape. Holding one, pull the trigger to take a copy and leave the first where it is (Ctrl+D or Copy on screens).' : 'Grip (or dragging on screens) moves just the corner, line or face you take hold of, and everything stays flat.' },
-  { id: 'drawBy', page: 'design', sec: 'Drawing', label: 'In the headset, draw by', type: 'choice', def: 'tap', opts: [['tap', 'Tapping corners'], ['stroke', 'Freehand']], show: planes,
+  { id: 'drawBy', page: 'design', sec: 'Drawing', label: 'In the headset, draw by', type: 'choice', def: 'tap', opts: [['tap', 'Tapping corners'], ['stroke', 'Freehand']], show: drawOn,
     help: () => S.drawBy === 'tap' ? 'Each trigger tap puts down a corner, and a line follows your hand from the last one. Tap back on a corner of the chain to close it, or tap the same spot twice to stop.' : 'Hold the trigger and draw. Straight runs become lines, and sharp turns become corners.' },
-  { id: 'square', page: 'design', sec: 'Drawing', label: 'Square up', type: 'toggle', def: true, show: planes, help: () => 'Nearly level or upright edges become exact.' },
+  { id: 'square', page: 'design', sec: 'Drawing', label: 'Square up', type: 'toggle', def: true, show: drawOn, help: () => 'Nearly level or upright edges become exact.' },
   { id: 'snap', page: 'design', sec: 'Placing', label: 'Snap to grid', type: 'toggle', def: false },
   { id: 'grid', page: 'design', sec: 'Placing', label: 'Grid step', type: 'slider', min: 1, max: 50, step: 1, def: 10, fmt: LEN },
   { id: 'upright', page: 'design', sec: 'Placing', label: 'Place shapes upright', type: 'toggle', def: true, show: () => !planes() },
@@ -241,7 +251,7 @@ const okSeams = (a) => (Array.isArray(a) ? a.filter((m) => m && okArr(m.p, 3) &&
 const HEX = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 const okObj = (o) => o && GEO[o.k] && okArr(o.p, 3) && okArr(o.q, 4) && okS(o.s) && HEX(o.c);
 function sceneData(o = {}) {   // o.sk: a sketch to send instead (live dragging), o.imgs: include the pictures (saved files carry them; multiplayer sends them on their own)
-  const d = { objs: scn.objs, sk: o.sk || scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf(), paint: scn.paint };
+  const d = { objs: scn.objs, sk: o.sk || scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf(), paint: scn.paint }, clay = clayData(); if (clay) d.clay = clay;
   if (o.imgs) d.imgs = scn.imgs; return d;
 }
 function applyScene(v) {   // checks everything that comes in; anything missing starts empty, a bad drawing or colour keeps what's there
@@ -250,7 +260,7 @@ function applyScene(v) {   // checks everything that comes in; anything missing 
   if (validSk(v.sk)) scn.sk = v.sk; else if (!v.sk && EW) scn.sk = EW.emptySketch();
   scn.fc = v.fc && typeof v.fc === 'object' ? Object.fromEntries(Object.entries(v.fc).filter(([k, c]) => typeof k === 'string' && HEX(c))) : {};
   scn.seams = okSeams(v.seams); if (HEX(v.sky)) scn.sky = v.sky; if (HEX(v.ground)) scn.ground = v.ground;
-  applyPf(v.pf); scn.paint = okPaint(v.paint); if (v.imgs && typeof v.imgs === 'object') Object.assign(scn.imgs, okImgs(v.imgs));
+  applyPf(v.pf); scn.paint = okPaint(v.paint); clayApply(v.clay); if (v.imgs && typeof v.imgs === 'object') Object.assign(scn.imgs, okImgs(v.imgs));
   return true;
 }
 const snap = () => JSON.stringify(sceneData());
@@ -658,7 +668,7 @@ addEventListener('keydown', (e) => { if (e.key === 'Shift' && draw.a && lastHove
 addEventListener('keyup', (e) => { if (e.key === 'Shift' && draw.a && lastHover) skHover(Object.assign({}, lastHover.e, { shiftKey: false }), lastHover.rec); });
 function skHover(e, rec) {
   lastHover = { e: { clientX: e.clientX, clientY: e.clientY, shiftKey: e.shiftKey }, rec };
-  if (!planes() || S.tool !== 'place' || !rec || !is3D(rec.type)) { snapDot.visible = false; if (!draw.a) strokePreview(null); return; }
+  if (!drawOn() || S.tool !== 'place' || !rec || !is3D(rec.type)) { snapDot.visible = false; if (!draw.a) strokePreview(null); return; }
   const s = skSnap(e, rec); snapDot.visible = !!s; if (!s) return;
   snapDot.position.set(...s.p); snapDot.scale.setScalar(snapRadius(rec, s.p) * 0.35); if (draw.a) strokePreview(draw.a, s.p);
 }
@@ -779,8 +789,13 @@ function xrFrame(dt, L, R) {
   }
   for (const c of gumHits()) for (const m of c.userData.show) m.scale.setScalar(gh && gh.object === c ? 1.35 : 1);
   if (xs.place) placingFrame(down, up, overUI, R, tipW, dt);
-  vrTapFrame(pl, overUI, trig, tipL, ws);
-  if (!xs.place && (!overUI || xs.held || xs.push || xs.trigSk || xs.brush || xs.gdrag || xs.stroke || xs.tap)) {
+  const sculptVR = sculptOn() && CLAY_PAGES.includes(phaseNow());   // Sculpt: hold the trigger to sculpt at your tip (the white ball is the brush)
+  if (sculptVR) {
+    brushShow(overUI && !clayStroke.on ? null : tipL);
+    if (clayStroke.on) { if (trig) sculptTo(tipL.clone()); else sculptEnd(); }
+    else if (down && !overUI && !xs.place && sculptStart(tipL.clone())) buzz(0.3, 15);
+  } else vrTapFrame(pl, overUI, trig, tipL, ws);
+  if (!sculptVR && !xs.place && (!overUI || xs.held || xs.push || xs.trigSk || xs.brush || xs.gdrag || xs.stroke || xs.tap)) {
     const skHeld = ['right', 'left'].map((h) => xs.use[h]).find((u) => u && u.type === 'skgrab');
     if (down && skHeld) { if (skHeld.kind === 'face') skExtrude(R, skHeld, 0, 0); }
     else if (down && seamOn() && !xs.dropper) {
@@ -830,7 +845,7 @@ function xrFrame(dt, L, R) {
   else {
     if (aDown && holdingSk()) { skDeleteHeld(); refreshButtons(); }                                                     // holding a corner, line or face: A deletes it
     else if (aDown && !xs.held) { const t = S.tool; set('tool', xs.lastTool); xs.lastTool = t; refreshButtons(); }             // A: swap with the last tool
-    if (bDown && planes()) { lkToggle(skNear(tipL, Math.max(handSize() / 2, 0.035) / (world.scale.x || 1))); buzz(0.5, 30); }     // B: lock / unlock what the tip is on
+    if (bDown && drawOn()) { lkToggle(skNear(tipL, Math.max(handSize() / 2, 0.035) / (world.scale.x || 1))); buzz(0.5, 30); }     // B: lock / unlock what the tip is on
     else if (bDown) set('shape', SHAPES[(SHAPES.indexOf(S.shape) + 1) % SHAPES.length]);                                // B (Solids): next shape
   }
   xs.pa = R.pad.a; xs.pb = R.pad.b;
@@ -892,7 +907,7 @@ function panelAt(H) {   // a popped-out panel the hand points at (within reach) 
 function grabShapeAt(H) {
   const ws = world.scale.x || 1, tip = TIP_LOCAL.clone().applyMatrix4(H.obj.matrixWorld), lp = world.worldToLocal(tip.clone()), rad = Math.max(handSize() / 2, 0.03) / ws;
   let s2 = null;
-  if (planes() && scn.sk && SKF && EW) { const u = skNear(lp, Math.max(rad, 0.035 / ws)); if (u && S.grabWhat === 'whole') { const v0 = vertOf(u); if (v0 != null) { setSel({ kind: 'body', verts: bodyOf(v0) }); const base = selBase(); if (base) { beginEdit(); return { type: 'obj', base, M0: H.obj.matrixWorld.clone().invert(), whole: true }; } } } if (u) return skGrabStart(H, u); }
+  if (drawOn() && scn.sk && SKF && EW) { const u = skNear(lp, Math.max(rad, 0.035 / ws)); if (u && S.grabWhat === 'whole') { const v0 = vertOf(u); if (v0 != null) { setSel({ kind: 'body', verts: bodyOf(v0) }); const base = selBase(); if (base) { beginEdit(); return { type: 'obj', base, M0: H.obj.matrixWorld.clone().invert(), whole: true }; } } } if (u) return skGrabStart(H, u); }
   const o = objAt(lp, rad); if (o) s2 = { kind: 'obj', id: o.id };
   else if (scn.sk && SKF && EW) { const u = skNear(lp, rad); if (u) return skGrabStart(H, u); }
   if (!s2) return null;
@@ -1190,6 +1205,8 @@ glCanvas.addEventListener('pointerdown', (e) => {
   if (gest.mode !== 'maybe') return;
   if (rec.type === 'build') { gest.paperPick = true; return; }   // the build view: drag orbits, a tap picks a face
   if (e.button === 2 && draw.a) { skCancel(); gest.mode = 'none'; return; }
+  if (sculptOn() && CLAY_PAGES.includes(phaseNow()) && isView(rec.type)) {   // Sculpt: a drag that starts on the clay sculpts it; off the clay, drag turns the view
+    const p = clayPick(e, rec); if (p && sculptStart(p)) { gest.mode = 'sculpt'; gest.at = gest.at0 = p; } return; }
   if (paintMode() && planes() && isView(rec.type)) {   // Paint: on a face, brush / fill / place; off the model, drag orbits as usual
     const h = paintPick(e, rec); if (h) { gest.mode = 'paint'; gest.pfirst = true; paintGest(h); return; } gest.sk = false; return; }
   if (seamOn()) { if (seamPick(e, rec)) { beginEdit(); gest.mode = 'brush'; gest.seam = true; gest.did = seamMark(seamPick(e, rec)); return; } gest.paperPick = true; }   // not on an edge: a tap picks a face, a drag still edits (Select) or orbits
@@ -1295,13 +1312,15 @@ glCanvas.addEventListener('pointermove', (e) => {
   else if (gest.mode === 'push') { const t = pushDist(e, gest.rec, gest.push.at, gest.push.n) - gest.push.t0; gest.push.face ? facePushApply(gest.push, t, false) : pushApply(gest.push, t, false); }
   else if (gest.mode === 'skgrab') skGrabMove(skScreenFrame(gest.d, e), gest.d);
   else if (gest.mode === 'paint') { const h = paintPick(e, gest.rec); if (h) paintGest(h); }
+  else if (gest.mode === 'sculpt') { const p = ['pull', 'add', 'carve'].includes(S.ctool) ? clayPick(e, gest.rec, gest.at0, true) : clayPick(e, gest.rec, gest.at); if (p) { gest.at = p; sculptTo(p); } }   // (Add and Carve stay at the depth you started, so the stroke doesn't climb up the clay it just made)
   else if (gest.mode === 'bodydrag') { const rc = screenRay(e, gest.rec), p = new THREE.Vector3(); if (rc && rc.ray.intersectPlane(gest.plane, p)) { const d = world.worldToLocal(p).sub(gest.start); applySel(new THREE.Matrix4().makeTranslation(d.x, d.y, d.z), gest.base, false); } }
   else if (gest.mode === 'brush') gest.seam ? (seamMark(seamPick(e, gest.rec)) && (gest.did = true)) : gest.sk ? skBrush(e, gest.rec) : brushAt(pickAt(e, gest.rec));
 });
-glCanvas.addEventListener('pointermove', (e) => { if (ptrs.size) return; const rec = areaAt(e.clientX, e.clientY); skHover(e, rec); if (seamOn()) seamHover(rec && isView(rec.type) ? seamPick(e, rec) : null); });
+glCanvas.addEventListener('pointermove', (e) => { if (ptrs.size) return; const rec = areaAt(e.clientX, e.clientY); if (sculptOn()) { brushShow(rec && isView(rec.type) ? clayPick(e, rec) : null); return; } skHover(e, rec); if (seamOn()) seamHover(rec && isView(rec.type) ? seamPick(e, rec) : null); });
 function endPtr(e) {
   if (!ptrs.delete(e.pointerId) || !gest) return;
   if (gest.mode === 'paint') { paintEnd(); if (S.ptool === 'image') paintChanged(false); gest = null; return; }
+  if (gest.mode === 'sculpt') { sculptEnd(); gest = null; return; }
   if (gest.mode === 'pinch') { if (ptrs.size === 0) gest = null; return; }
   if (gest.mode === 'maybe' && gest.paperPick) { const rc = screenRay(e, gest.rec); if (rc) pickPaper(paperFaceAt(rc.ray)); gest = null; return; }
   if (gest.mode === 'maybe' && gest.sk) {
@@ -1425,6 +1444,7 @@ function linesToSketch(sk, pts, lines) {
   return newV;
 }
 // @include import.js
+// @include sculpt.js
 // =====================================================================================================
 // KIT: keys. Every shortcut is an action with a key you can change on the App page. The set saves with the app,
 // copies out as JSON, and loads back from a .json file; on GitHub a keys.json next to the page is read at start.
@@ -1433,7 +1453,7 @@ const KEY_ACTIONS = [
   ['undo', 'Undo', 'ctrl+z'], ['redo', 'Redo', 'ctrl+y'], ['draw', 'Draw / place tool', '1'], ['select', 'Select tool', '2'], ['erase', 'Erase tool', '3'],
   ['move', 'Gumball: move', 'w'], ['rotate', 'Gumball: turn', 'e'], ['scale', 'Gumball: size', 'r'], ['axes', 'Gumball: world / local', 'l'],
   ['lockUp', 'Drawing: lock upright', 'arrowup'], ['lockX', 'Drawing: lock left-right', 'arrowright'], ['lockZ', 'Drawing: lock front-back', 'arrowleft'],
-  ['lock', 'Lock / unlock the face, line or corner under the pointer', 'b'], ['cancel', 'Stop drawing / deselect', 'escape'], ['delete', 'Delete selection', 'delete'], ['copy', 'Copy the selected shape', 'ctrl+d'], ['fill', '3D view fills the screen', 'm'], ['method', 'Planes / Solids (experimental)', 'tab'],
+  ['lock', 'Lock / unlock the face, line or corner under the pointer', 'b'], ['cancel', 'Stop drawing / deselect', 'escape'], ['delete', 'Delete selection', 'delete'], ['copy', 'Copy the selected shape', 'ctrl+d'], ['fill', '3D view fills the screen', 'm'], ['method', 'Planes / Solids / Sculpt (experimental)', 'tab'],
 ];
 const KEYS = Object.fromEntries(KEY_ACTIONS.map(([id, , k]) => [id, k]));
 let keyListen = null;   // the action waiting for its new key
@@ -1450,7 +1470,7 @@ function runKey(id) {
   else if (id === 'delete') { if (gest && gest.mode === 'skgrab') { xs.trigSk = gest.d; gest = null; skDeleteHeld(); } else if (!skDeleteHeld()) deleteSel(); }
   else if (id === 'copy') duplicateSel();
   else if (id === 'fill') { const v = [...recs.values()].find((r) => r.type === 'view3d'); maxArea = maxArea ? null : v ? v.id : null; applyLayout(); }
-  else if (id === 'method') { if (!S.experimental) toast('Solids is experimental: turn it on under App › Experimental'); else set('method', planes() ? 'solids' : 'planes'); }
+  else if (id === 'method') { if (!S.experimental) toast('Solids and Sculpt are experimental: turn them on under App › Experimental'); else set('method', { planes: 'solids', solids: 'sculpt', sculpt: 'planes' }[S.method] || 'planes'); }
   else return false;
   return true;
 }
@@ -1545,10 +1565,10 @@ let lastT = 0;
 renderer.setAnimationLoop((t) => {
   const dt = Math.min(0.05, Math.max(0.001, (t - lastT) / 1000)); lastT = t;
   if (renderer.xr.isPresenting) xrTick(dt);
-  syncViewports(); Net.frame(dt); hostFrame(); spectFrame(dt); avatarsFrame(); spinTick(dt); testFrame(); frustaFrame(); gumFrame(); gumVRFrame(); asmFrame();
+  syncViewports(); Net.frame(dt); hostFrame(); spectFrame(dt); avatarsFrame(); spinTick(dt); testFrame(); frustaFrame(); gumFrame(); gumVRFrame(); asmFrame(); clayTick();
   if (ui.toast && performance.now() > ui.toastUntil) { ui.toast = ''; dirtyAll(); }
   for (const w of wins) { if (w.dirty && (w.kind === 'area') !== inXR) drawWin(w); if (w.kind === 'vrpop' && w.mesh) w.mesh.visible = inXR; }
   renderPhonePreview(); if (shotXR && renderer.xr.isPresenting) shotFrameXR(); renderAll();
 });
 // handle for tests and tinkering
-window.KIT = { pictureBlob, tipWorld: () => hands.right && TIP_LOCAL.clone().applyMatrix4(hands.right.obj.matrixWorld), strokeGroup, skX: () => SKX, skDraw, beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
+window.KIT = { CL, skFaces, makeFacets, sculptStart, sculptTo, sculptEnd, clayEmpty, clayData, clayMesh, decimate, planarize, pictureBlob, tipWorld: () => hands.right && TIP_LOCAL.clone().applyMatrix4(hands.right.obj.matrixWorld), strokeGroup, skX: () => SKX, skDraw, beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };

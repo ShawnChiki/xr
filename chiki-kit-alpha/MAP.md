@@ -25,6 +25,7 @@ and push `index.html` together with the source files you changed.
 | `src/paint.js` | **Paint** (experimental): brush, fill and pictures on faces, one paint canvas per part, syncing pictures to other players |
 | `src/capture.js` | The yellow **Picture** button (screens and headset), the Assemble animation as a GLB and as a video, PNG export |
 | `src/import.js` | **Import a model** (experimental): OBJ / STL / GLB triangles joined into flat faces |
+| `src/sculpt.js` | **Sculpt** (experimental, Design › How you model): voxel clay from Puffery (surface nets, brushes, pull), packed with fflate into the scene data; **Make facets** = quadric decimation → join nearly flat neighbours → planarize → `linesToSketch`, so it becomes a Planes drawing. `planes()` is true while sculpting (the clay's output is Planes); `drawOn()` means hand-drawing lines |
 | `src/pages.js` | **What each menu page shows** (Design, Prefab, Assemble, Export, View, Players, App, About) and the About text |
 
 ## Sections still in `src/main.js`, top to bottom
