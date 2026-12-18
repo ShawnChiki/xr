@@ -17,6 +17,10 @@ and push `index.html` together with the source files you changed.
 | `../shared/fonts.css` | Shawn's own fonts (Font 1, Font 7 Bold, Clay Type), shared with other apps |
 | `src/main.js` | Everything not yet split out (sections below) |
 | `src/prefab.js` | **Prefab + Assemble**: unfolding into parts, thickness, glue tabs (fitted to the face they glue onto), sheets, SVG and DXF, the fold-up animation; the **Seams** tool |
+| `src/paint.js` | **Paint** (experimental): brush, fill and pictures on faces, one paint canvas per part, syncing pictures to other players |
+| `src/capture.js` | The yellow **Picture** button (screens and headset), the Assemble animation as a GLB and as a video, PNG export |
+| `src/import.js` | **Import a model** (experimental): OBJ / STL / GLB triangles joined into flat faces |
+| `src/pages.js` | **What each menu page shows** (Design, Prefab, Assemble, Export, View, Players, App, About) and the About text |
 
 ## Sections still in `src/main.js`, top to bottom
 
@@ -35,15 +39,14 @@ and push `index.html` together with the source files you changed.
 | KIT: phone + headset link, players | Multiplayer (PeerJS + TURN), room codes, other players' avatars |
 | KIT: phone camera view | Phone AR / webcam view |
 | KIT: rendering | Drawing the views each frame |
-| Paint | Experimental paint phase (brush, fill, pictures) |
-| EXPERIMENTAL: import a model | OBJ / STL / GLB import into flat faces |
+| (the update list, Bring back) | `changes.json` for About and the version label; the design from last time |
 | KIT: keys | Keyboard shortcuts |
-| PAGES, About | What each phase's menu shows; the About page and update list |
+| saving, start | Settings saved on this device; start-up |
 
-## Next to split out (stage 2)
+## Next (stage 3)
 
-Paint, import and pages into their own files, then the shared kit (menus, controllers, link, screens) into `../shared/`
-so Pentimento, Chiki Logs and the others can use the same code.
+The shared kit (menus and windows, Quest controllers and headset input, flat-screen controls, phone + headset link,
+players) out of `main.js` into `../shared/`, so Pentimento, Chiki Logs and the others can use the same code.
 
 ## Testing
 
