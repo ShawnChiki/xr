@@ -41,7 +41,7 @@ async def main():
             check(near(*r['under']), f"clay under the deck shows through {r['under']}")
             check(lum(r['shadow'][0]) < lum(r['shadow'][1])*0.85, f"no shadow on the ground {r['shadow']}")
             check(near(*r['sky']), f"the photo itself changed {r['sky']}")
-        check(await app.ev("PLACE.solids.every(m => m.material !== postDepthMat) && !sun.castShadow && !PLACE.catch.visible"), 'the picture left the scene changed')
+        check(await app.ev("PLACE.solids.every(m => m.material !== postDepthMat) && PLACE.catch.visible === sun.castShadow && !POST.busy"), 'the picture left the scene changed')
         # climbing and gravity, with pretend controllers
         m = await app.ev("""(() => { const out = {}; const mk = () => { const g = new THREE.Object3D(); rig.add(g); return {grip:g, prev:{}}; };
             ctrl.left = mk(); ctrl.right = mk(); rig.position.set(0,0,0); rig.scale.setScalar(1); rig.updateMatrixWorld(true);
@@ -62,6 +62,27 @@ async def main():
         check(ok, 'save / load lost the place or the clay')
         ok = await app.ev("(() => { setPhase('build'); toggleLock(); const a = canEdit(); toggleLock(); return a === false && canEdit() === true; })()")
         check(ok, 'the lock does not lock')
+        # figures: placing keeps bone lengths, a knee swings out of clay, undo, save / load, the live shadow and the preview
+        f = await app.ev("""(() => { setPhase('build'); state.page = 'figures'; FIG.pose = 'stand'; FIG.h = 1.7;
+            const n0 = FIG.list.length, F = figPlace(new THREE.Vector3(5, 0, -10), new THREE.Vector3(0,0,1)), J = F.J, out = {};
+            out.thigh = Math.abs(J.iL.distanceTo(J.kL) - 0.25*1.7) < 1e-3 && Math.abs(J.kR.distanceTo(J.aR) - 0.25*1.7) < 1e-3 && Math.abs(J.sL.distanceTo(J.eL) - 0.175*1.7) < 1e-3;
+            out.top = Math.abs(J.Hd.y + 0.068*1.7 - 1.7) < 0.06 && Math.min(J.aL.y, J.aR.y) > 0 && Math.min(J.aL.y, J.aR.y) < 0.1;
+            figGrabStart(F, 'fl', F.J.aL.clone()); figGrabMove(F.J.iL.clone().add(new THREE.Vector3(0, -0.5, 0.42))); const kn = F.J.kL.clone();   // knee up and forward, nothing in the way
+            const L = activeLayer(); applyOp({t:'clay', L:L.id, p:kn.toArray(), r:0.16, s:1, col:[0,199,190]});
+            return {out, n0, kn:kn.toArray()}; })()""")
+        for _ in range(60):
+            if not await app.ev('dirty.size'): break
+            await app.wait(300)
+        g = await app.ev("""(() => { const F = FIG.list[FIG.list.length-1], kn = new THREE.Vector3().fromArray(%s), out = {};
+            out.wasIn = figSolid(kn); figGrabMove(F.J.aL.clone().sub(F.fl).add(F.fl)); figGrabEnd();
+            out.knee = F.J.kL.distanceTo(kn) > 0.05 && !figSolid(F.J.kL); out.skin = !!F.skin && F.skin.geometry.attributes.position.count > 500;
+            const d = JSON.parse(JSON.stringify(serialize())); deserialize(d); out.saved = FIG.list.length === %d + 1 && FIG.list[FIG.list.length-1].J.kL.distanceTo(kn) > 0.05;
+            undo(); undo(); out.undo = FIG.list.length <= %d + 1;
+            for (let i = 0; i < 25; i++) liveShadowTick(); out.shadow = sun.castShadow && PLACE.catch.visible;
+            out.prevOn = photoPrevOn(); renderPhotoPrev(); const px = new Uint8Array(4*64*64); renderer.readRenderTargetPixels(PREV.rt, 100, 200, 64, 64, px); let sum = 0; for (const v of px) sum += v; out.prev = sum > 64*64*4*20;
+            return out; })()""" % (f['kn'], f['n0'], f['n0']))
+        for k, v in {**f['out'], **g}.items():
+            check(v, f'figures: {k} failed ({f["out"]}, {g})')
         # syncing, with a pretend GitHub: this device saves, another device saves a newer one, this one takes it
         s = await app.ev("""(async () => { const store = {}; GHS.ok = true; GHS.login = 'test';
             GHS.readText = async p => store[p] ?? null; GHS.commit = async files => { for (const f of files) store[f.path] = new TextDecoder().decode(b64ToU8(f.b64)); };

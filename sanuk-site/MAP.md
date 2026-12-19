@@ -34,6 +34,16 @@ multiplayer, save format, and its list of traps. This file covers only what is n
 - **SYNC**: `SYNC`, `syncPush`, `syncPull`, `syncTake`, `syncTick`. Designs go to the `saves` branch of the xr repo
   (`GHS.sbranch`, folder `sanuk-site-saves/`), never to `main`, so saving does not rebuild the website.
   The token is the same one ChikiMovieMagic stores (`cmm-gh-token`).
+- **FIGURES** (before "views"): `FIG` (the figures, `FIG.group` the meshes, `FIG.handles` the coloured balls), `FIG_POSES` (the pose library,
+  height 1, facing +z, left at +x), `figSolve` (two-bone IK per limb; `figLimb` tries 24 swings of the knee / elbow and scores them with
+  `figPen`: place crossings by raycast, clay and blocks by `figSolid`), `figSkinGeo` (smooth union of capsules → surface nets), `figPlace`,
+  `figGrabStart / figGrabMove / figGrabEnd` (desktop handlers in the same section, capture phase), `figPlaceVR / figGripVR / figGrabMoveVR`,
+  `drawFigures`. Undo records `{type:'figs', snap}`; saved as `figs` in the design. Not sent to a second player yet.
+- **LIVE** (after FIGURES): `liveShadowTick()` turns the sun's shadow on while you build, fitted to your sculpture and figures, onto the
+  place through `PLACE.catch` (the solids themselves never receive shadows). Off with `setLiveShadows(false)`.
+- **PREVIEW**: `renderPhotoPrev()` draws the PHOTO picture small into `PREV.rt` with `postPass` (shared with `postcardRender`).
+  In the headset `previewWin` (ChikiMovieMagic's camera window) shows it, titled Photo, with ↻; on a screen `pipTick` blits it into a corner
+  beside the Layers panel (`#pip` is only its frame). `PREV.live` false = Still: it redraws only on ↻, after a stroke, a light or a figure.
 - **MOVE** (before `xrUpdate`): `moveMode()`, `setMoveMode`, `climbUpdate(pl, pr, dt, rightBusy, mode)`, `canHold`, `touchesPlace`, `groundUnder`.
   `xrUpdate` calls `climbUpdate` instead of `navUpdate` when the mode is not `fly`.
 
