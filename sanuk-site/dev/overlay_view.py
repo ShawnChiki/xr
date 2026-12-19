@@ -1,9 +1,11 @@
-"""edges of a place's set over its photo, clipped at the camera (so long beams that run past you still show)"""
+"""edges of a place's set over its photo, clipped at the camera (so long beams that run past you still show)
+    python3 dev/overlay_view.py place-id out.jpg [photo number, 0 = main] [name filters, or -] [near limit in metres]"""
 import json, sys, math
 import numpy as np
 from PIL import Image, ImageDraw
 pid, out = sys.argv[1], sys.argv[2]; vi = int(sys.argv[3]) if len(sys.argv) > 3 else 0
-only = sys.argv[4].split(',') if len(sys.argv) > 4 else None
+only = sys.argv[4].split(',') if len(sys.argv) > 4 and sys.argv[4] != '-' else None
+NEAR = -float(sys.argv[5]) if len(sys.argv) > 5 else -0.6   # how close to the camera edges are still drawn (metres)
 base = '/home/claude/xr/sanuk-site/places/' + pid + '/'
 d = json.load(open(base + 'place.json'))
 if vi: d.update(d['more'][vi-1])
@@ -23,7 +25,7 @@ for k, part in enumerate(d['parts']):
         for i in range(3):
             e = tuple(sorted((tri[i], tri[(i+1)%3])))
             if e in seen: continue
-            seen.add(e); p, q = C[e[0]].copy(), C[e[1]].copy(); n = -0.6
+            seen.add(e); p, q = C[e[0]].copy(), C[e[1]].copy(); n = NEAR
             if p[2] > n and q[2] > n: continue
             if p[2] > n: p = q + (p - q) * (n - q[2]) / (p[2] - q[2])
             if q[2] > n: q = p + (q - p) * (n - p[2]) / (q[2] - p[2])

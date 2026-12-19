@@ -152,3 +152,10 @@ with that same first line, push.
   things with nothing under 4 m float: lamp arms, billboards, wires). `align.py` only accepts a ground with nothing beneath it
   (a plane through awnings fooled it once: the blocks floated a storey up).
 - Photos from a lens that bends lines (k over 0.005) are straightened and zoomed 5 percent; the place's lens is that much longer.
+- **No ground in view** (ICONSIAM atrium, v0.24, `dev/places/iconsiam.py` is the example): `video/align_walk.py` finds up from the stacked
+  levels (the direction, square to the walk, that makes floors and railings pile into the thinnest layers) and takes the size as given.
+  `video/levels.py` turns each floor height into floor plates wherever something was measured on that floor; `video/voxels.py` makes
+  blocks for what hangs in between (escalators, trusses). `place.json` then has floors at minus heights: 0 is where he stood.
+- Things a hand's width from the phone (the railing he films over) are never measured, and the cameras are only good to a few cm, which
+  is a lot at half a metre: pick the thing's edges in several frames, fit a line per frame, and join them (that railing turned out bent).
+- A zoom change mid-clip puts those frames' cameras in the wrong place: leave them out.
