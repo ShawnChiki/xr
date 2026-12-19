@@ -24,7 +24,7 @@ APP = HERE.parent
 
 
 class Place:
-    def __init__(self, pid, name, size, f35=24.0, cam_h=1.5, pitch=0.0, where='', src=None):
+    def __init__(self, pid, name, size, f35=24.0, cam_h=1.5, pitch=0.0, where='', src=None, roll=0.0):
         self.id, self.name, self.where = pid, name, where
         self.gps, self.taken = photo_meta(src) if src else (None, None)   # from the original photo, when its GPS survived the trip
         if self.gps: print(f'{pid}: photo taken at {self.gps[0]:.5f}, {self.gps[1]:.5f}' + (f' on {self.taken}' if self.taken else ''))
@@ -35,6 +35,7 @@ class Place:
         self.cx, self.cy = self.W / 2, self.H / 2
         self.ch = cam_h
         self.pitch = math.radians(pitch)
+        self.roll = math.radians(roll)   # the phone tipped sideways (degrees, + = anticlockwise as you look through it)
         self.parts = []
         self.dir = APP / 'places' / pid
         self.photo = Image.open(self.dir / 'photo.jpg').convert('RGB')
@@ -50,6 +51,7 @@ class Place:
 
     def ray(self, u, v):
         x, y, z = (u - self.cx) / self.f, -(v - self.cy) / self.f, -1.0
+        cr, sr = math.cos(self.roll), math.sin(self.roll); x, y = x * cr - y * sr, x * sr + y * cr
         c, s = math.cos(self.pitch), math.sin(self.pitch)
         return (x, y * c - z * s, y * s + z * c)
 
@@ -78,6 +80,7 @@ class Place:
         x, y, z = p[0], p[1] - self.ch, p[2]
         c, s = math.cos(self.pitch), math.sin(self.pitch)
         yc, zc = y * c + z * s, -y * s + z * c
+        cr, sr = math.cos(self.roll), math.sin(self.roll); x, yc = x * cr + yc * sr, -x * sr + yc * cr
         if zc > -0.05: return None
         return (self.cx + self.f * x / -zc, self.cy - self.f * yc / -zc)
 
@@ -181,7 +184,7 @@ class Place:
     # ---- output ----
     def save(self):
         out = dict(id=self.id, name=self.name, where=self.where, photo='photo.jpg', w=self.W, h=self.H,
-                   cam=dict(h=self.ch, pitch=round(math.degrees(self.pitch), 3), fovy=round(self.fovy, 3)),
+                   cam=dict(h=self.ch, pitch=round(math.degrees(self.pitch), 3), fovy=round(self.fovy, 3), **({'roll': round(math.degrees(self.roll), 3)} if self.roll else {})),
                    sun=self.sun, sky=self.sky, hemi=self.hemi, parts=self.parts)
         if self.gps: out['gps'] = [round(self.gps[0], 5), round(self.gps[1], 5)]
         old = self.dir / 'place.json'

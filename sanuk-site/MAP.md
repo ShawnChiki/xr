@@ -99,6 +99,9 @@ multiplayer, save format, and its list of traps. This file covers only what is n
 3. Run it; look at the overlay it writes (the set's edges over the photo) and the plan view. Fix until the edges sit on the photo.
    A photo taken from up high (a balcony) sets `cam.stand` in place.json to the floor height there, and adds that floor as a solid,
    so the headset puts your feet on it (`placeFloor()`); `papaya_lot.py` is the example.
+   A photo tipped sideways: `Place(..., roll=)` (degrees). Get tilt and roll from where upright edges (doors, posts) meet above or below
+   the photo, not by eye; the overlay's long beams that run past the camera are not drawn, so check those with a clipped overlay.
+   `bus_stop.py` is the example (tipped 25 degrees up and 5 sideways, two track directions read off their vanishing points).
 4. More photos of the same site: `dev/view_tool.py` fits each one's camera to the set from pairs of matching spots (first photo pixel ↔ new
    photo pixel; spots on things the set has, not bushes). It writes `view<N>.jpg` and the `more` entry and a check picture; hold the height and
    lens (`fix=('h','lf')`) when the photo was taken from the same spot. Judge it with a filled view, not the wireframe (the wireframe's back
