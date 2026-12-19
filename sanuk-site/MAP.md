@@ -31,7 +31,8 @@ multiplayer, save format, and its list of traps. This file covers only what is n
   `stand`); `PLACE.views` holds them all (the first photo first) and `PLACE.vi` the one showing (remembered per site, `pcp.view.<id>`).
   `setPlaceView(i)` swaps `PLACE.data`'s `photo / w / h / cam` for that photo's, so everything reading `d.cam`, `d.w`, `d.h` follows; it
   renews the texture, `placeCamSetup()` (camera Euler order YXZ), `placeFrame()`, `placeDepth()`. `placeRigHome()` puts the headset at that
-  photo's spot, facing its way. Flip: PLACE page ◀ ▶ (headset too), the preview's `1/3 ▸`, the phone's 📷 button, the live picture's bar.
+  photo's spot, facing its way. `placeCamMarks()` draws a numbered camera with its view cone at each photo's spot (the one showing in
+  yellow; hidden in pictures, and when you stand in it; PLACE › Show where the photos were taken). Flip: PLACE page ◀ ▶ (headset too), the preview's `1/3 ▸`, the phone's 📷 button, the live picture's bar.
 - **LIVE PICTURE** (before MOVE IT ALL): `LP`, `livePic(on)`, `livePicFrame(W, H)`: the PHOTO picture filling the screen, drawn every frame by
   `postPass` instead of the main view (it draws the shadow map itself). `#lp` / `#lpBar` (tap to show, fades after 3.5 s), a screen wake lock,
   `LP.hands` shows the headset player's controllers (other players' avatars, heads and menus hidden). Opened from 📷 Live picture in the top
