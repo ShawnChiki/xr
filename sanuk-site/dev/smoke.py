@@ -22,7 +22,9 @@ async def main():
         check(abs(px[0] - 435) < 2 and abs(px[1] - 1825) < 2, f'the photo camera is off: {px}')
         for look in ('plain', 'photo'):
             await app.ev(f"setPlaceLook('{look}')"); await app.wait(150)
-            check(await app.ev(f"PLACE.solids.every(m => m.material === m.userData.{'wrap' if look == 'photo' else 'plain'})"), f'look {look} did not apply')
+            check(await app.ev(f"PLACE.solids.every(m => m.material === m.userData.{'lit' if look == 'photo' else 'plain'})"), f'look {look} did not apply')   # photo look: lit by the scene unless that's turned off
+        await app.ev("state.world.siteLit = false; placeSync()"); check(await app.ev("PLACE.solids.every(m => m.material === m.userData.wrap && !m.receiveShadow)"), 'unlit photo look did not apply')
+        await app.ev("delete state.world.siteLit; placeSync()")
         # clay: one ball on the plaza, one under the deck (hidden from the photo spot)
         await app.ev("""(() => { const L = activeLayer(); setPhase('build');
             applyOp({t:'clay', L:L.id, p:[0,1,-8], r:0.8, s:1, col:[255,45,149]}); applyOp({t:'clay', L:L.id, p:[3,-2,-8], r:0.7, s:1, col:[255,45,149]}); })()""")
@@ -41,7 +43,7 @@ async def main():
             check(near(*r['under']), f"clay under the deck shows through {r['under']}")
             check(lum(r['shadow'][0]) < lum(r['shadow'][1])*0.85, f"no shadow on the ground {r['shadow']}")
             check(near(*r['sky']), f"the photo itself changed {r['sky']}")
-        check(await app.ev("PLACE.solids.every(m => m.material !== postDepthMat) && PLACE.catch.visible === sun.castShadow && !POST.busy"), 'the picture left the scene changed')
+        check(await app.ev("PLACE.solids.every(m => m.material !== postDepthMat) && PLACE.catch.visible === (sun.castShadow && !siteLit()) && !POST.busy"), 'the picture left the scene changed')
         # climbing and gravity, with pretend controllers
         m = await app.ev("""(() => { const out = {}; const mk = () => { const g = new THREE.Object3D(); rig.add(g); return {grip:g, prev:{}}; };
             ctrl.left = mk(); ctrl.right = mk(); rig.position.set(0,0,0); rig.scale.setScalar(1); rig.updateMatrixWorld(true);
@@ -78,7 +80,7 @@ async def main():
             out.knee = F.J.kL.distanceTo(kn) > 0.05 && !figSolid(F.J.kL); out.skin = !!F.skin && F.skin.geometry.attributes.position.count > 500;
             const d = JSON.parse(JSON.stringify(serialize())); deserialize(d); out.saved = FIG.list.length === %d + 1 && FIG.list[FIG.list.length-1].J.kL.distanceTo(kn) > 0.05;
             undo(); undo(); out.undo = FIG.list.length <= %d + 1;
-            for (let i = 0; i < 25; i++) liveShadowTick(); out.shadow = sun.castShadow && PLACE.catch.visible;
+            for (let i = 0; i < 25; i++) liveShadowTick(); out.shadow = sun.castShadow && (PLACE.catch.visible || PLACE.solids.every(m => m.receiveShadow));
             out.prevOn = photoPrevOn(); renderPhotoPrev(); const px = new Uint8Array(4*64*64); renderer.readRenderTargetPixels(PREV.rt, 100, 200, 64, 64, px); let sum = 0; for (const v of px) sum += v; out.prev = sum > 64*64*4*20;
             return out; })()""" % (f['kn'], f['n0'], f['n0']))
         for k, v in {**f['out'], **g}.items():

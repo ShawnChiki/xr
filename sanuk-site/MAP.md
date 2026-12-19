@@ -165,3 +165,14 @@ with that same first line, push.
 - **Thin smooth things in water** (the pool's bronze pieces) never show up in the point cloud. `video/stems.py` finds them in the frames:
   the pixel where a stem meets the water, on the level water plane, is where the piece stands. `dev/places/bronze_pool.py` is the example;
   three of its pieces were picked by hand in the main photo (`by_hand`), the rest were found in several frames.
+
+## Added Dec 19, late (v0.26)
+- **The site in your light** (`siteLit`, `PLACE_REF`, `placeLitMat`, `placeTintTick`): on unless Places › Look › "The sun and lamps light the site"
+  is off (`state.world.siteLit === false`). Each photo-wrapped piece swaps its unlit `wrap` shader for a Lambert material that divides the
+  photo by the light the photo was taken in (the place's own sun and sky from place.json) and lets three.js light it again. With the
+  place's default light it matches the photo; shadows land on the site itself (so the shadow-catcher overlay is hidden while it's on);
+  the far backdrop only takes an overall tint. The PHOTO picture (sculpture put into the real photo) is unchanged by this.
+- **Photo arrows**: ◀ n/N ▶ on the desktop preview (`pipPrev`/`pipNext`), the phone bar (`pbPrev`/`pbNext`), the full-screen live
+  picture (`lpPrev`/`lpNext`) and the headset photo window's title bar (`drawPreviewHead`).
+- **Sites page scrolls** (`pageScroll('places', …)`).
+- **Timelapse head**: `TL.head` = solid / glass (see-through, default) / none, saved as `pcp.tlhead`; the controllers stay solid.
