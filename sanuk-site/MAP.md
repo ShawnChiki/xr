@@ -51,6 +51,19 @@ multiplayer, save format, and its list of traps. This file covers only what is n
   `figPen`: place crossings by raycast, clay and blocks by `figSolid`), `figSkinGeo` (smooth union of capsules → surface nets), `figPlace`,
   `figGrabStart / figGrabMove / figGrabEnd` (desktop handlers in the same section, capture phase), `figPlaceVR / figGripVR / figGrabMoveVR`,
   `drawFigures`. Undo records `{type:'figs', snap}`; saved as `figs` in the design. Not sent to a second player yet.
+  Styles (`FIG_STYLES`, `FIG_STYLE`, `figStyle`, saved per figure as `style`): radius multipliers per part (`FIG_PART`), how much the parts
+  melt (`k`), or `prims` (Wooden, Stick: the parts without a skin). The white `all` handle over the head lifts the whole figure (grabs as
+  `body`). While one limb is held `F.only` keeps the other limbs' bends exactly (no re-snapping).
+- **SELECT** (before LIVE PICTURE): `SEL.map` (stroke → `{L, idx}`; `idx` a Set of block numbers or null for the whole stroke),
+  `selSweep` (headset: hold the trigger and sweep), `selAddItem` (a grouped stroke brings its whole group), `selSplit` (picked blocks get
+  their own blocks stroke so everything moves as whole strokes), `selGrabStart/Move/End` (the meshes ride on `matrix`, baked by `selBake`
+  on release), `selGrabCopy` (trigger while holding), `selGroup`, `selDuplicate`, `selDelete`; groups are `stroke.grp` (saved by
+  `strokeData`). Yellow boxes: `SEL.box` (`selBoxes`, hidden in pictures). Clay isn't selectable.
+- **EYEDROPPER** (before `addRecent`): `setDropper`, `dropperPick(o, d)`: on the site in its photo look it reads `PLACE.img` through
+  `PLACE.pv` (if the photo spot saw that point), else the part's plain colour; clay by vertex colour, blocks by instance colour.
+  BUILD › Color 💧, the I key; the headset laser shows where it'll pick.
+- **The site as a layer**: Layers shows a SITE row (look, hide). `state.world.siteOff` hides `PLACE.group` (climbing and figures ignore
+  it too); `postPass` always shows it, so the picture still uses the site.
 - **LIVE** (after FIGURES): `liveShadowTick()` turns the sun's shadow on while you build, fitted to your sculpture and figures, onto the
   place through `PLACE.catch` (the solids themselves never receive shadows). Off with `setLiveShadows(false)`.
 - **PREVIEW**: `renderPhotoPrev()` draws the PHOTO picture small into `PREV.rt` with `postPass` (shared with `postcardRender`).
@@ -90,7 +103,9 @@ multiplayer, save format, and its list of traps. This file covers only what is n
    photo pixel; spots on things the set has, not bushes). It writes `view<N>.jpg` and the `more` entry and a check picture; hold the height and
    lens (`fix=('h','lf')`) when the photo was taken from the same spot. Judge it with a filled view, not the wireframe (the wireframe's back
    edges look wrong when it isn't). Keep the pairs in `dev/places/<id>_views.py`. `place_tool.save()` keeps `more` when the set is rebuilt.
-5. Add the place to `places/index.json`. Bump `VERSION`, run the smoke test, commit.
+5. Blur faces: `python3 dev/blur_faces.py places/<id>/*.jpg --check /tmp/x.jpg` to look, then without `--check` to blur in place
+   (YuNet in `dev/models/`; `--add x,y,w,h` for a missed face, `--skip x,y` for a false one).
+6. Add the place to `places/index.json`. Bump `VERSION`, run the smoke test, commit.
 
 ## Traps
 
