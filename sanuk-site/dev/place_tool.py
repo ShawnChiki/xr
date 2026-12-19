@@ -24,8 +24,10 @@ APP = HERE.parent
 
 
 class Place:
-    def __init__(self, pid, name, size, f35=24.0, cam_h=1.5, pitch=0.0, where=''):
+    def __init__(self, pid, name, size, f35=24.0, cam_h=1.5, pitch=0.0, where='', src=None):
         self.id, self.name, self.where = pid, name, where
+        self.gps, self.taken = photo_meta(src) if src else (None, None)   # from the original photo, when its GPS survived the trip
+        if self.gps: print(f'{pid}: photo taken at {self.gps[0]:.5f}, {self.gps[1]:.5f}' + (f' on {self.taken}' if self.taken else ''))
         self.W, self.H = size
         long_side = max(size)                                  # 35 mm-equivalent focal length → pixels (by the diagonal, 4:3 sensor)
         diag35 = math.hypot(36, 24)
@@ -181,6 +183,8 @@ class Place:
         out = dict(id=self.id, name=self.name, where=self.where, photo='photo.jpg', w=self.W, h=self.H,
                    cam=dict(h=self.ch, pitch=round(math.degrees(self.pitch), 3), fovy=round(self.fovy, 3)),
                    sun=self.sun, sky=self.sky, hemi=self.hemi, parts=self.parts)
+        if self.gps: out['gps'] = [round(self.gps[0], 5), round(self.gps[1], 5)]
+        if self.taken: out['taken'] = self.taken
         (self.dir / 'place.json').write_text(json.dumps(out, separators=(',', ':')) + '\n')
         th = self.photo.copy(); th.thumbnail((240, 320)); th.save(self.dir / 'thumb.jpg', quality=78)
         ntri = sum(len(p['i']) // 3 for p in self.parts)
@@ -219,6 +223,16 @@ class Place:
         for sgn in (-1, 1): d.line([o, XY((sgn * math.tan(hf) * 60, 0, -60))], fill=(230, 30, 30))
         im.save(path)
 
+
+def photo_meta(path):
+    """(lat, lon) and the date the photo was taken, from its EXIF, or (None, None). Chat uploads and shared photos often lose both."""
+    try:
+        ex = Image.open(path).getexif(); g = ex.get_ifd(0x8825); d = ex.get_ifd(0x8769).get(0x9003)
+        def deg(v, ref): x = float(v[0]) + float(v[1])/60 + float(v[2])/3600; return -x if ref in ('S', 'W') else x
+        gps = (deg(g[2], g.get(1, 'N')), deg(g[4], g.get(3, 'E'))) if g and 2 in g and 4 in g else None
+        return gps, (d.replace(':', '-', 2) if d else None)
+    except Exception:
+        return None, None
 
 def _cross(a, b): return (a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0])
 def _norm(a):

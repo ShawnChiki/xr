@@ -61,6 +61,8 @@ multiplayer, save format, and its list of traps. This file covers only what is n
 1. `mkdir places/<id>`, save the upright photo there as `photo.jpg`.
 2. Write `dev/places/<id>.py` with `dev/place_tool.py`: point at pixels, say how high or how far they are, and it puts geometry behind them
    (`bts_plaza.py` is the worked example, with what was measured and what was guessed).
+   Pass `src=` the original upload: if its EXIF still has GPS, the place records `gps` and `taken`, and the site can be named from it
+   (chat uploads usually lose it; ask Shawn where it was). Sites group his designs in APP › Files.
 3. Run it; look at the overlay it writes (the set's edges over the photo) and the plan view. Fix until the edges sit on the photo.
 4. Add the place to `places/index.json`. Bump `VERSION`, run the smoke test, commit.
 
