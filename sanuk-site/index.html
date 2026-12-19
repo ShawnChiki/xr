@@ -255,7 +255,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '0.19';
+const VERSION = '0.20';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -284,7 +284,7 @@ const RAILS = {
   characters: [['chars','Puppet'],['charlist','All'],['clook','Look'],['cvoice','Voice'],['cface','Face'],['layers','Parts'],['cpanel','Tools']],
   perform:    [['perform','Puppets'],['cast','On stage'],['tracks','Motion'],['audio','Voices'],['captions','Captions'],['music','Music'],['takes','Camera'],['lens','Lens']],
   shoot:      [['perform','Puppets'],['cast','On stage'],['tracks','Motion'],['audio','Voices'],['music','Music'],['takes','Camera'],['lens','Lens']],
-  edit:       [['photo','Photo'],['timeline','Timeline'],['captions','Captions'],['facecam','Face cam'],['music','Music'],['export','Export']],
+  edit:       [['photo','Photo'],['timelapse','Timelapse'],['timeline','Timeline'],['captions','Captions'],['facecam','Face cam'],['music','Music'],['export','Export']],
   app:        [['files','Files'],['together','Together'],['settings','Settings'],['fonts','Fonts'],['updates','Updates']],
 };
 const FIRST_PAGE = {place:'places', photo:'photo', build:'tools', light:'lights', characters:'chars', perform:'perform', shoot:'takes', edit:'timeline', app:'files'};
@@ -698,7 +698,7 @@ function netControlled(set){   // the host leaves puppets that players are in al
 }
 
 // ---- together: a partner sees every panel; taps on the shared ones run on the host (with the partner's own selections), so the world stays one
-const LOCAL_PAGES = new Set(['places','move','photo','figures','select','export','together','tools','color','doodle','blocks','dmotion','dedit','settings','updates','files','allworlds','ghworlds','soon']);
+const LOCAL_PAGES = new Set(['timelapse','places','move','photo','figures','select','export','together','tools','color','doodle','blocks','dmotion','dedit','settings','updates','files','allworlds','ghworlds','soon']);
 const SHARED_KEYS = new Set(['world','thirds','limit1']);   // one value for everyone
 const SKIP_CTX = new Set(['world','thirds','limit1','toastMsg','toastT','phase','labels','fov','flySpeed','mic','micGain','beeps','worldId','dialOpen','recent','_asGuest','gPick']);
 let remoteFrom = null, remoteDown = null; const remoteTaps = new Map(), scratchWins = {};
@@ -2188,6 +2188,7 @@ const EDGES = []; for (let n=0;n<8;n++) for (const b of [1,2,4]) if(!(n&b)) EDGE
 const cd = new Float32Array(8);
 function srgb2lin(c){ return c<=0.04045 ? c/12.92 : Math.pow((c+0.055)/1.055, 2.4); }
 function meshChunk(L, ch){
+  tlTouch(L, ch);   // (the timelapse keeps this chunk's change)
   if (L.lightMesh){ unlight(L); L._lightAt = performance.now() + 1500; }
   const VS = L.vs;
   const nbs = new Array(27);
@@ -9000,6 +9001,160 @@ function drawSelect(X, W){
   el.addEventListener('pointerup', up, {capture:true}); el.addEventListener('pointercancel', up, {capture:true});
 }
 
+
+/* ---------------- TIMELAPSE: your build, as it grew, made into a video (EDIT › Timelapse) ----------------
+   While you build, every few seconds that something changed, a step is kept on this device: only the clay chunks, doodles,
+   blocks and figures that changed since the last step, plus where your head and hands were. A long session is a few MB.
+   Making the video replays the steps on an empty site and films each one from the photo, circling round, or through your eyes. */
+const TL = {wid:null, n:0, bytes:0, t0:0, t1:0, touched:new Set(), lastLy:new Map(), lastFg:'', tm:0, busy:false, len:20, cam:'photo', me:true, prog:0, cancel:false};
+const tlKey = (wid, i) => 'tl:'+wid+(i == null ? '' : ':'+i);
+function tlTouch(L, ch){ if (!L.char && !TL.busy) TL.touched.add(L.id+'|'+ch.k); }
+async function tlOpen(){   // the steps kept for the design you're in
+  TL.wid = state.worldId; TL.touched.clear(); TL.lastLy.clear(); TL.lastFg = '';
+  for (const L of worldLayers()) for (const ch of L.chunks.values()) TL.touched.add(L.id+'|'+ch.k);   // the first step after opening holds everything
+  try { const m = await idbGet(tlKey(TL.wid)); Object.assign(TL, {n:0, bytes:0, t0:0, t1:0}, m || {}); } catch(e){ TL.n = 0; }
+  requestUI();
+}
+function tlChunkEnc(ch){ if (!ch || !ch.d || !ch.d.some(v => v > -DMAX + 0.01)) return 0;
+  const q = new Int8Array(CN3); for (let i = 0; i < CN3; i++) q[i] = Math.round(ch.d[i]/DMAX*127);
+  return {d:u8ToB64(rleEnc(new Uint8Array(q.buffer), 1)), c:u8ToB64(rleEnc(ch.c, 3)), ...(ch.m && ch.m.some(v => v) ? {m:u8ToB64(rleEnc(ch.m, 3))} : {}), ...(ch.f && ch.f.some(v => v) ? {f:u8ToB64(rleEnc(ch.f, 1))} : {})}; }
+function tlPoseNow(){ const s = rig.scale.x, a = o => { const p = o.getWorldPosition(V()), q = o.getWorldQuaternion(new THREE.Quaternion()); return [...p.toArray().map(v => +v.toFixed(3)), ...q.toArray().map(v => +v.toFixed(4))]; };
+  const xr = renderer.xr.isPresenting; return {s:+s.toFixed(3), h:a(camera), l: xr && ctrl.left ? a(ctrl.left.grip) : null, r: xr && ctrl.right ? a(ctrl.right.grip) : null}; }
+async function tlCapture(){
+  if (TL.busy || NET.guest) return;
+  if (TL.wid !== state.worldId){ await tlOpen(); }
+  const fr = {t:Date.now(), pose:tlPoseNow(), ch:{}, ly:{}}; let any = false;
+  for (const key of TL.touched){ const [id, k] = key.split('|'), L = layerById(id); fr.ch[key] = L && !L.char ? tlChunkEnc(L.chunks.get(k)) : 0; any = true; }
+  TL.touched.clear();
+  const seen = new Set();
+  for (const L of worldLayers()){ seen.add(L.id);
+    const s = JSON.stringify({name:L.name, vs:L.vs, visible:L.visible, rest:L.rest, mat:L.matProps, strokes:L.strokes.map(strokeData)});
+    if (TL.lastLy.get(L.id) !== s){ fr.ly[L.id] = JSON.parse(s); TL.lastLy.set(L.id, s); any = true; } }
+  for (const id of [...TL.lastLy.keys()]) if (!seen.has(id)){ fr.ly[id] = 0; TL.lastLy.delete(id); any = true; }
+  const fg = JSON.stringify(figSnap()); if (fg !== TL.lastFg){ fr.fg = JSON.parse(fg); TL.lastFg = fg; any = true; }
+  if (!any) return;
+  const js = JSON.stringify(fr), wid = TL.wid;
+  try { await idbSet(tlKey(wid, TL.n), js); TL.n++; TL.bytes += js.length; if (!TL.t0) TL.t0 = fr.t; TL.t1 = fr.t; await idbSet(tlKey(wid), {n:TL.n, bytes:TL.bytes, t0:TL.t0, t1:TL.t1}); } catch(e){ console.warn('timelapse step', e); }
+}
+function tlTick(dt){   // a step every 8 seconds that something changed (not mid-stroke)
+  TL.tm += dt; if (TL.tm < 8 || stroke || TL.busy || exporting) return; TL.tm = 0;
+  if (!['build','light','place'].includes(state.phase) && TL.wid === state.worldId) return;
+  tlCapture();
+}
+async function tlClear(){ if (!TL.wid) await tlOpen(); for (let i = 0; i < TL.n; i++) try { await idbSet(tlKey(TL.wid, i), null); } catch(e){}
+  Object.assign(TL, {n:0, bytes:0, t0:0, t1:0}); TL.lastLy.clear(); TL.lastFg = ''; for (const L of worldLayers()) for (const ch of L.chunks.values()) TL.touched.add(L.id+'|'+ch.k);
+  await idbSet(tlKey(TL.wid), {n:0, bytes:0, t0:0, t1:0}); toast('Timelapse cleared: it starts again from what is here now'); requestUI(); }
+function tlApply(fr){   // one step, onto the replay
+  for (const [id, m] of Object.entries(fr.ly || {})){
+    let L = layerById(id);
+    if (!m){ if (L && !L.char) removeLayer(L); continue; }
+    if (!L) L = makeLayer(m.name, m.vs, +id, world);
+    L.name = m.name; L.visible = m.visible; L.group.visible = m.visible; if (m.rest){ L.rest = m.rest; setPoseObj(L.group, m.rest); } if (m.mat) setLayerMat(L, m.mat);
+    for (const s of [...L.strokes]) dropStroke(L, s); L.strokes = [];
+    for (const s of m.strokes){ L.strokes.push(s); rebuildStroke(L, s); }
+  }
+  for (const [key, cd] of Object.entries(fr.ch || {})){
+    const [id, k] = key.split('|'), L = layerById(id); if (!L) continue; const [cx, cy, cz] = k.split(',').map(Number);
+    const ch = getChunk(L, cx, cy, cz, true);
+    if (!cd){ if (ch.d) ch.d.fill(-DMAX); }
+    else { const dq = rleDec(b64ToU8(cd.d), 1, CN3), q = new Int8Array(dq.buffer, dq.byteOffset, CN3); ch.d = new Float32Array(CN3); for (let i = 0; i < CN3; i++) ch.d[i] = q[i]/127*DMAX;
+      ch.c = rleDec(b64ToU8(cd.c), 3, CN3*3); ch.m = cd.m ? rleDec(b64ToU8(cd.m), 3, CN3*3) : null; if (ch.m) L._mt = true; ch.f = cd.f ? rleDec(b64ToU8(cd.f), 1, CN3) : null; }
+    markAround(L, cx-1, cy-1, cz-1, cx+1, cy+1, cz+1);
+  }
+  if (fr.fg) figRestore(fr.fg);
+}
+// you, in the video: a headset and two controllers where yours were
+const TL_ME = (() => { const g = new THREE.Group(), m = new THREE.MeshStandardMaterial({color:'#ffd400', roughness:0.5}), k = new THREE.MeshStandardMaterial({color:'#15151a', roughness:0.3});
+  const head = new THREE.Group(); head.add(new THREE.Mesh(new THREE.BoxGeometry(0.19, 0.11, 0.1), m)); const vis = new THREE.Mesh(new THREE.BoxGeometry(0.17, 0.07, 0.02), k); vis.position.z = -0.055; head.add(vis);
+  const hand = () => { const h = new THREE.Group(); const b = new THREE.Mesh(new THREE.CylinderGeometry(0.018, 0.022, 0.11, 10), m); b.rotation.x = -0.5; h.add(b); const r = new THREE.Mesh(new THREE.TorusGeometry(0.04, 0.008, 6, 20), m); r.position.set(0, 0.03, -0.04); r.rotation.x = 0.7; h.add(r); return h; };
+  const L = hand(), R = hand(); g.add(head, L, R); g.visible = false; scene.add(g); return {g, head, L, R}; })();
+function tlPoseLerp(a, b, u, key){ const A = a && a[key], B = b && b[key]; if (!A) return null; if (!B) return A;
+  const p = new THREE.Vector3().fromArray(A).lerp(new THREE.Vector3().fromArray(B), u), q = new THREE.Quaternion().fromArray(A, 3).slerp(new THREE.Quaternion().fromArray(B, 3), u); return [p, q]; }
+function tlShowMe(a, b, u){
+  const on = TL.me && a; TL_ME.g.visible = !!on; if (!on) return;
+  const s = (a.s || 1), put = (o, key) => { const P = tlPoseLerp(a, b, u, key); o.visible = !!P; if (P){ o.position.copy(P[0]); o.quaternion.copy(P[1]); o.scale.setScalar(s); } };
+  put(TL_ME.head, 'h'); put(TL_ME.L, 'l'); put(TL_ME.R, 'r');
+}
+async function tlMake(){
+  if (TL.busy) return; if (!('VideoEncoder' in window)){ toast('This browser can’t make videos. Try desktop Chrome or the Quest browser'); return; }
+  if (TL.wid !== state.worldId) await tlOpen(); await tlCapture();
+  const wid = TL.wid, N = TL.n; if (N < 2){ toast('Build a little first: the timelapse keeps a step every few seconds you change something'); return; }
+  const d = PLACE.data; if (!d){ toast('The place is still loading'); return; }
+  TL.busy = true; TL.cancel = false; TL.prog = 0; requestUI();
+  await saveLocal(true); const keep = await idbGet('world:'+state.worldId);   // the design as it is now: it comes back after
+  const camMode = TL.cam, fps = 30, frames = Math.max(fps*3, Math.round(TL.len*fps));
+  const k = Math.min(1, 1440/Math.max(d.w, d.h)), W = Math.round(d.w*k/2)*2, H = Math.round(d.h*k/2)*2;
+  let box = new THREE.Box3(); for (const L of worldLayers()) if (L.visible){ for (const ch of L.chunks.values()) if (ch.mesh) box.expandByObject(ch.mesh); for (const s of L.strokes) if (s._mesh) box.expandByObject(s._mesh); }
+  for (const F of FIG.list) if (F.skin) box.expandByObject(F.skin);   // what you made, for the circling camera
+  if (box.isEmpty()) box.setFromCenterAndSize(new THREE.Vector3(0, 1, -4), new THREE.Vector3(4, 2, 4));
+  const ctr = box.getCenter(V()), size = box.getSize(V()), rad = Math.max(size.x, size.z, size.y)*0.9 + 2.5;
+  const actV = actors.visible; let er = null, rtA = null, rtB = null, cv2 = null, ok = false, blob = null;
+  try {
+    const M = await import(MUXER_URL), {Muxer, ArrayBufferTarget} = M;
+    let config = null; for (const codec of ['avc1.640028', 'avc1.64002a', 'avc1.4d0028', 'avc1.42002a']){ const c = {codec, width:W, height:H, bitrate:Math.round(clamp(W*H*fps*0.15, 4e6, 30e6)), framerate:fps}; try { if ((await VideoEncoder.isConfigSupported(c)).supported){ config = c; break; } } catch(e){} }
+    if (!config) throw new Error('no video encoder for '+W+'×'+H);
+    const target = new ArrayBufferTarget(), muxer = new Muxer({target, video:{codec:'avc', width:W, height:H, frameRate:fps}, fastStart:'in-memory'});
+    let encErr = null; const enc = new VideoEncoder({output:(ch, m) => muxer.addVideoChunk(ch, m), error:e => { encErr = e; }}); enc.configure(config);
+    // the replay: the site empty of your work, then each step added back
+    for (const L of worldLayers()) removeLayer(L); figRestore([]); actors.visible = false;
+    const steps = []; for (let i = 0; i < N; i++){ const s = await idbGet(tlKey(wid, i)); if (s) steps.push(JSON.parse(s)); }
+    let at = -1; const cam = new THREE.PerspectiveCamera(60, W/H, 0.05, 3000);
+    if (camMode === 'photo'){ const hf = renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float');
+      rtA = new THREE.WebGLRenderTarget(W, H, {samples:4, type: hf ? THREE.HalfFloatType : THREE.UnsignedByteType}); rtB = new THREE.WebGLRenderTarget(W, H, {depthBuffer:false}); cv2 = document.createElement('canvas'); cv2.width = W; cv2.height = H; }
+    else { er = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true}); er.setPixelRatio(1); er.setSize(W, H, false); er.outputColorSpace = THREE.SRGBColorSpace; er.toneMapping = renderer.toneMapping; er.toneMappingExposure = renderer.toneMappingExposure; er.shadowMap.enabled = true; }
+    const buf = camMode === 'photo' ? new Uint8Array(W*H*4) : null, img = cv2 ? cv2.getContext('2d').createImageData(W, H) : null;
+    for (let f = 0; f < frames; f++){
+      if (encErr) throw encErr; if (TL.cancel) throw new Error('cancelled');
+      const u = f/(frames - 1), x = u*(steps.length - 1), i = Math.min(steps.length - 1, Math.floor(x)), fu = x - i;
+      while (at < i){ at++; tlApply(steps[at]); }
+      while (dirty.size) processRemesh(1e6);
+      tlShowMe(steps[i].pose, steps[Math.min(steps.length - 1, i + 1)].pose, fu);
+      let src;
+      if (camMode === 'photo'){
+        postCam.copy(PLACE.cam); postCam.near = 0.05; postCam.far = 3000; postCam.updateProjectionMatrix(); postCam.updateMatrixWorld(true);
+        postPass(rtA, rtB, postCam, sun.castShadow, false, false);
+        renderer.readRenderTargetPixels(rtB, 0, 0, W, H, buf);
+        for (let y = 0; y < H; y++) img.data.set(buf.subarray((H - 1 - y)*W*4, (H - y)*W*4), y*W*4);   // (GL rows run bottom-up)
+        cv2.getContext('2d').putImageData(img, 0, 0); src = cv2; renderer.setRenderTarget(null);
+      } else {
+        if (camMode === 'orbit'){ const a = -0.6 + u*Math.PI*0.9; cam.fov = 50; cam.position.set(ctr.x + Math.sin(a)*rad, ctr.y + rad*0.45, ctr.z + Math.cos(a)*rad); cam.lookAt(ctr); }
+        else { const P = tlPoseLerp(steps[i].pose, steps[Math.min(steps.length - 1, i + 1)].pose, fu, 'h'); cam.fov = 75; if (P){ cam.position.copy(P[0]); cam.quaternion.copy(P[1]); } TL_ME.head.visible = false; }
+        cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
+        withShotView(() => er.render(scene, cam)); src = er.domElement;
+      }
+      const vf = new VideoFrame(src, {timestamp:Math.round(f*1e6/fps), duration:Math.round(1e6/fps)}); enc.encode(vf, {keyFrame: f % (fps*2) === 0}); vf.close();
+      while (enc.encodeQueueSize > 4) await new Promise(r => { enc.addEventListener('dequeue', r, {once:true}); setTimeout(r, 20); });
+      TL.prog = (f + 1)/frames; if (f % 3 === 0){ requestUI(); await yieldNow(); }
+    }
+    await enc.flush(); enc.close(); muxer.finalize();
+    blob = new Blob([target.buffer], {type:'video/mp4'}); ok = true;
+  } catch(e){ console.error(e); toast(String(e.message||e) === 'cancelled' ? 'Timelapse cancelled' : 'Timelapse failed: '+(e.message||e)); }
+  finally {
+    TL_ME.g.visible = false; actors.visible = actV; if (er){ er.dispose(); er.forceContextLoss?.(); } if (rtA){ rtA.dispose(); rtB.dispose(); }
+    if (keep){ deserialize(JSON.parse(keep)); sceneDirty = false; } while (dirty.size) processRemesh(1e6);   // your design, back as it was
+    TL.touched.clear(); TL.busy = false; requestUI();
+  }
+  if (ok){ const dt = new Date(), p2 = n => String(n).padStart(2,'0'); lastSave = lastMP4 = {blob, name:`sanuk-site-timelapse-${state.world.place || 'place'}-${dt.getFullYear()}${p2(dt.getMonth()+1)}${p2(dt.getDate())}-${p2(dt.getHours())}${p2(dt.getMinutes())}.mp4`};
+    TL.ready = true; const mb = (blob.size/1e6).toFixed(1)+' MB';
+    if (renderer.xr.isPresenting || TOUCH()){ showSaveBtn(); toast(renderer.xr.isPresenting ? 'Timelapse ready ('+mb+'). Take the headset off and tap Save' : 'Timelapse ready ('+mb+'). Tap 📲 Save to Photos and pick "Save Video"'); }
+    else { saveMP4(); toast('Timelapse saved · '+W+'×'+H+' · '+mb); } requestUI(); }
+}
+function drawTimelapse(X, W){
+  txt('Timelapse', X, 100, 26);
+  if (TL.wid !== state.worldId && !TL.busy) tlOpen();
+  const mins = TL.t1 > TL.t0 ? Math.round((TL.t1 - TL.t0)/60000) : 0;
+  para([TL.n ? TL.n+' steps kept'+(mins ? ' over '+mins+' min' : '')+' · '+(TL.bytes/1e6).toFixed(1)+' MB on this device' : 'Nothing kept yet: build, and a step is kept every', TL.n ? 'A step every 8 seconds you change something.' : 'few seconds you change something.'], X, 128, 14);
+  let y = 178;
+  slider(X, y, W, 'Video length', TL.len, 5, 60, v => { TL.len = Math.round(v); }, UI.yellow, TL.len+' s'); y += 60;
+  txt('Camera', X, y + 10, 16, UI.label, 'left', 700); y += 24;
+  const t3 = (W - 16)/3; [['photo','📷 The photo'], ['orbit','🔄 Circling'], ['me','👀 My eyes']].forEach(([id, n], i) => button(X + i*(t3 + 8), y, t3, 42, n, TL.cam === id, () => { TL.cam = id; requestUI(); }, UI.pink)); y += 52;
+  toggle(X, y, W, 40, 'Show me (headset and controllers)', TL.me, () => { TL.me = !TL.me; requestUI(); }, UI.yellow); y += 52;
+  if (TL.busy){ button(X, y, W, 50, 'Making it… '+Math.round(TL.prog*100)+'%  (tap to stop)', true, () => { TL.cancel = true; }, UI.red); y += 60; }
+  else { button(X, y, W, 50, '🎬 Make the timelapse video', true, () => tlMake(), UI.green); y += 60; }
+  if (TL.ready && (lastSave || lastMP4)){ button(X, y, W, 44, TOUCH() ? '📲 Save to Photos' : '💾 Save the video again', false, () => saveMP4(), UI.blue); y += 52; }
+  button(X, y, W, 38, 'Start over (forget the steps)', state.confirm === 'tlclear', () => { if (state.confirm !== 'tlclear'){ state.confirm = 'tlclear'; toast('Tap again to forget the steps kept for this design'); requestUI(); return; } state.confirm = null; tlClear(); }, UI.off); y += 46;
+  para(['It replays your build on the empty site, then puts', 'everything back. My eyes: through your headset.'], X, y + 6, 13);
+}
 /* ---------------- LIVE PICTURE: the PHOTO picture filling the whole screen, redrawn every frame ----------------
    For watching (and screen-recording) from a phone while someone sculpts in the headset: join their room, tap 📷.
    Tap the screen for its buttons: flip the site's photos, show the headset player's controllers, close. The screen stays awake. */
@@ -9492,7 +9647,7 @@ function newScene(kind){
   if (NET.host) netResync();
 }
 let autosaveT = 0;
-function autosaveTick(dt){ if (NET.guest) return; autosaveT += dt; if (autosaveT > 20){ autosaveT = 0; if (sceneDirty && !stroke && !rec && !show.rec && !exporting) saveLocal(true); } }
+function autosaveTick(dt){ if (NET.guest || TL.busy) return; tlTick(dt); autosaveT += dt; if (autosaveT > 20){ autosaveT = 0; if (sceneDirty && !stroke && !rec && !show.rec && !exporting) saveLocal(true); } }
 addEventListener('visibilitychange', () => { if (document.hidden){ (sceneDirty ? saveLocal(true) : Promise.resolve()).then(() => syncPush(true)); } else syncPull(); });   // leaving: save and send; coming back: see what the other devices did
 
 /* ============================================================
@@ -9984,7 +10139,7 @@ const KEYS_DESK = {
   place: 'Pick a place and how it looks · WASD: fly · Right-drag: look around · Wheel: zoom · Tab: menu',
   photo: 'Your sculpture in the photo · Tab: menu',
 };
-const PAGE_DRAW = {select:drawSelect, figures:drawFigures, places:drawPlaces, move:drawMove, photo:drawPhoto, fonts:drawFontsPage, together:drawTogether, soon:drawSoon, tools:drawTools, color:drawColorTab, doodle:drawDoodle, blocks:drawBlocks, world:drawWorld, sky:drawSky, water:drawWater, terrain:drawTerrain,
+const PAGE_DRAW = {timelapse:drawTimelapse, select:drawSelect, figures:drawFigures, places:drawPlaces, move:drawMove, photo:drawPhoto, fonts:drawFontsPage, together:drawTogether, soon:drawSoon, tools:drawTools, color:drawColorTab, doodle:drawDoodle, blocks:drawBlocks, world:drawWorld, sky:drawSky, water:drawWater, terrain:drawTerrain,
   scene:drawSettings, dmotion:drawDMotion, cast:drawCast, files:drawFiles, allworlds:drawAllWorlds, settings:drawSettings, updates:drawUpdates, lights:drawLightsTab, charlist:drawCharList, materials:drawMaterials, sun:drawSun, fromlayer:drawFromLayer, takes:drawTakes, music:drawMusicPage, path:drawPath, keys:drawKeysPage, lens:drawLens, timeline:drawTimeline, filmsound:drawFilmSound, export:drawExport,
   chars:drawChars, clook:drawCLook, facecam:drawFaceCam, btex:drawBlockTex, mount:drawMount, captions:drawCaptions, capfont:drawCapFont, perform:drawPerform, tracks:drawTracks, audio:drawAudio, cvoice:drawCVoice, cface:drawCFace, charimport:drawCharImport, ghworlds:drawGHWorlds, dedit:drawDEdit, rename:drawRename};
 function drawPageWin(win){
