@@ -19,7 +19,7 @@ function makeWin(kind, page, uw, uh) {
 }
 function sizeWin(w, uw, uh, k) {   // uw x uh units, drawn at k canvas pixels per unit
   w.uw = Math.round(uw); w.uh = Math.round(uh); w.k = k; const pw = Math.max(1, Math.round(w.uw * k)), ph = Math.max(1, Math.round(w.uh * k));
-  if (w.cv.width !== pw || w.cv.height !== ph) { w.cv.width = pw; w.cv.height = ph; }
+  if (w.cv.width !== pw || w.cv.height !== ph) { w.cv.width = pw; w.cv.height = ph; if (w.tex) w.tex.dispose(); }   // a resized canvas needs a fresh texture (an old one keeps its first size and the panel looks stretched)
   w.dirty = true;
 }
 function dropWin(w) { const i = wins.indexOf(w); if (i >= 0) wins.splice(i, 1); if (w.tex) w.tex.dispose(); if (w.mesh) { w.mesh.parent && w.mesh.parent.remove(w.mesh); w.mesh.material.dispose(); } }
