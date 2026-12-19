@@ -255,7 +255,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '0.18';
+const VERSION = '0.19';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -305,7 +305,7 @@ const SKIES = {
   custom: {name:'Mine'},
 };
 const SHAPES = {cube:[1,1,1], brick:[1,0.5,0.5], plank:[2,0.125,0.5], pillar:[0.5,2,0.5]};
-const PART_NAMES = {head:'Head', lh:'Left hand', rh:'Right hand', body:'Body', eye:'Eye', mouth:'Mouth', mshape:'Mouth shape', hair:'Hair', leg:'Leg', extra:'Extra'};
+const PART_NAMES = {skin:'Sculpt', head:'Head', lh:'Left hand', rh:'Right hand', body:'Body', eye:'Eye', mouth:'Mouth', mshape:'Mouth shape', hair:'Hair', leg:'Leg', extra:'Extra'};
 const RIDERS = ['eye','mouth','mshape','hair','extra'];   // parts that sit on the head and go wherever it goes
 /* ============================================================
    PLAY TOGETHER: a room with a 4-digit code (PeerJS, like the other Chiki XR apps)
@@ -8358,6 +8358,123 @@ function figSkinGeo(F){
     quad(vid[I(x-1,y-1,z)], vid[I(x,y-1,z)], vid[I(x,y,z)], vid[I(x-1,y,z)], !s0); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere(); return g;
 }
+
+/* ---------------- BODY PUPPETS: sculpt a puppet around a see-through figure, and it bends like one ----------------
+   A body puppet is a puppet (c.guide.rig) with empty head, hand and body parts, driven as usual (step in, record, play),
+   and one Sculpt part you shape around the figure in PUPPETS. Outside the studio, the Sculpt part is baked into bending
+   meshes: every bit follows the figure bones nearest to it, and the figure follows the head, hands and body. */
+const RIG_BONES = ['torso','head','thighL','shinL','footL','thighR','shinR','footR','upperL','foreL','handL','upperR','foreR','handR'];
+const _rq = new THREE.Quaternion(), _rp = new THREE.Vector3(), _rs = new THREE.Vector3();
+function rigFigObj(H){ return {id:-1, style:'person', H, P:new THREE.Vector3(), t:new THREE.Vector3(0,1,0), f:new THREE.Vector3(0,0,1), hl:new THREE.Vector3(), hr:new THREE.Vector3(), fl:new THREE.Vector3(), fr:new THREE.Vector3(), sw:{}, ed:{}, J:{}, want:null, only:null}; }
+function rigLoad(F, d){ F.P.fromArray(d.P); F.t.fromArray(d.t); F.f.fromArray(d.f); for (const k of ['hl','hr','fl','fr']) F[k].fromArray(d[k]); }
+function rigRest(c){   // the figure standing where the guides are: eyes at the headset guide, wrists at the hand guides
+  const g = c.guide; if (c._rest && c._rest.key === JSON.stringify([g.head, g.lh, g.rh])) return c._rest;
+  const make = H => { const F = rigFigObj(H); rigLoad(F, figPoseData('stand', new THREE.Vector3(), new THREE.Vector3(0,0,1), H)); figSolve(F, false); return F; };
+  let F = make(1); const H = g.head[1]/(F.J.Hd.y + 0.012);
+  F = make(H); const eye = F.J.Hd.clone().addScaledVector(F.J.up, 0.012*H), sh = new THREE.Vector3(g.head[0] - eye.x, 0, g.head[2] - eye.z);
+  for (const k of ['P','fl','fr']) F[k].add(sh);
+  F.hl.fromArray(g.lh); F.hr.fromArray(g.rh); F.ed.hl = new THREE.Vector3(0, -0.35, 1).normalize(); F.ed.hr = F.ed.hl.clone();   // hands hold the controllers out in front
+  figSolve(F, false);
+  const R = {key:JSON.stringify([g.head, g.lh, g.rh]), F, H, eye:new THREE.Vector3().fromArray(g.head), len:new THREE.Vector3().fromArray(g.head).distanceTo(F.P), fl:F.fl.clone(), fr:F.fr.clone(),
+    hl:F.hl.clone(), hr:F.hr.clone(), hd:{l:F.J.hdL.clone(), r:F.J.hdR.clone()}};
+  R.M = rigFrames(F); R.inv = R.M.map(m => m.clone().invert()); R.q = R.M.map(m => new THREE.Quaternion().setFromRotationMatrix(m));
+  R.seg = rigSegs(F); c._rest = R; return R;
+}
+function rigFrame(o, u, ref){ const y = u.clone().normalize(), x = figOrth(ref.clone(), y), z = new THREE.Vector3().crossVectors(x, y); return new THREE.Matrix4().makeBasis(x, y, z).setPosition(o); }
+function rigFrames(F){ const J = F.J, s = F.sw;
+  return [rigFrame(J.P, J.up, J.fw), rigFrame(J.Hd, J.up, J.fw),
+    rigFrame(J.iL, J.kL.clone().sub(J.iL), s.fl), rigFrame(J.kL, J.aL.clone().sub(J.kL), s.fl), rigFrame(J.aL, J.fdL, J.fuL),
+    rigFrame(J.iR, J.kR.clone().sub(J.iR), s.fr), rigFrame(J.kR, J.aR.clone().sub(J.kR), s.fr), rigFrame(J.aR, J.fdR, J.fuR),
+    rigFrame(J.sL, J.eL.clone().sub(J.sL), s.hl), rigFrame(J.eL, J.wL.clone().sub(J.eL), s.hl), rigFrame(J.wL, J.hdL, J.pnL),
+    rigFrame(J.sR, J.eR.clone().sub(J.sR), s.hr), rigFrame(J.eR, J.wR.clone().sub(J.eR), s.hr), rigFrame(J.wR, J.hdR, J.pnR)]; }
+function rigSegs(F){ const J = F.J, H = F.H, up = J.up;   // [a, b, reach]: what each bone pulls on
+  return [[J.P.clone().addScaledVector(up, -0.09*H), J.N, 0.1*H], [J.N, J.Hd.clone().addScaledVector(up, 0.07*H), 0.065*H],
+    [J.iL, J.kL, 0.06*H], [J.kL, J.aL, 0.045*H], [J.aL, J.tL, 0.032*H], [J.iR, J.kR, 0.06*H], [J.kR, J.aR, 0.045*H], [J.aR, J.tR, 0.032*H],
+    [J.sL, J.eL, 0.038*H], [J.eL, J.wL, 0.03*H], [J.wL, J.hL, 0.03*H], [J.sR, J.eR, 0.038*H], [J.eR, J.wR, 0.03*H], [J.wR, J.hR, 0.03*H]]; }
+function rigSig(S){ let s = ''; S.group.traverse(o => { if (o.isMesh && o.geometry && !o.userData.isOutline) s += o.geometry.uuid.slice(0, 8) + (o.isInstancedMesh ? o.count : '') + o.visible[0] + ','; }); return s; }
+function rigDispose(c){ const r = c._rig; if (!r) return; for (const m of r.meshes){ c.root.remove(m); m.geometry.dispose(); if (m.userData.ownMat) m.material.dispose(); } for (const b of r.bones) c.root.remove(b); c._rig = null; }
+function rigBake(c, sig){   // the Sculpt part, as bending meshes (one per material)
+  const S = partLayer(c, 'skin'), R = rigRest(c); rigDispose(c);
+  c.root.updateMatrixWorld(true); const inv = c.root.matrixWorld.clone().invert(), G = new Map(), mp = S.matProps || {rough:0.85, metal:0, glow:0};
+  const M = new THREE.Matrix4(), N = new THREE.Matrix3(), IM = new THREE.Matrix4(), v = new THREE.Vector3(), n = new THREE.Vector3(), ic = new THREE.Color();
+  S.group.traverse(o => {
+    if (!o.isMesh || o.userData.isOutline || !o.geometry || !o.geometry.attributes.position || !o.visible) return;
+    const mat = Array.isArray(o.material) ? o.material[0] : o.material, inst = !!o.isInstancedMesh, key = mat.uuid + (inst ? 'i' : '');
+    if (!G.has(key)) G.set(key, {mat, inst, pos:[], nor:[], col:[], mtl:[], fin:[], hasCol:false, hasMtl:false, hasFin:false});
+    const B = G.get(key), geo = o.geometry; if (!geo.attributes.normal) geo.computeVertexNormals();
+    const P = geo.attributes.position, NO = geo.attributes.normal, CO = geo.attributes.color, MT = geo.attributes.mtl, FI = geo.attributes.fin, ix = geo.index;
+    const cnt = ix ? ix.count : P.count, base = new THREE.Matrix4().multiplyMatrices(inv, o.matrixWorld);
+    for (let k = 0; k < (inst ? o.count : 1); k++){
+      M.copy(base); if (inst){ o.getMatrixAt(k, IM); M.multiply(IM); } N.getNormalMatrix(M);
+      if (inst && o.instanceColor) o.getColorAt(k, ic); else ic.setRGB(1, 1, 1);
+      for (let q = 0; q < cnt; q++){ const i = ix ? ix.getX(q) : q;
+        v.fromBufferAttribute(P, i).applyMatrix4(M); n.fromBufferAttribute(NO, i).applyMatrix3(N).normalize(); B.pos.push(v.x, v.y, v.z); B.nor.push(n.x, n.y, n.z);
+        if (CO){ B.hasCol = true; B.col.push(CO.getX(i)*ic.r, CO.getY(i)*ic.g, CO.getZ(i)*ic.b); } else B.col.push(ic.r, ic.g, ic.b);
+        if (inst && o.instanceColor) B.hasCol = true;
+        if (MT){ B.hasMtl = true; B.mtl.push(MT.getX(i), MT.getY(i), MT.getZ(i)); } else B.mtl.push(mp.rough, mp.metal, mp.glow);
+        if (FI){ B.hasFin = true; B.fin.push(FI.getX(i)); } else B.fin.push(0); } }
+  });
+  const bones = RIG_BONES.map((nm, i) => { const b = new THREE.Bone(); b.name = nm; b.matrixAutoUpdate = false; b.matrix.copy(R.M[i]); c.root.add(b); return b; });
+  c.root.updateMatrixWorld(true); const skel = new THREE.Skeleton(bones), meshes = [];
+  const a = new THREE.Vector3(), ab = new THREE.Vector3(), d = new Array(R.seg.length), sg = R.seg, sig2 = 0.028*R.H;
+  for (const B of G.values()){
+    const nv = B.pos.length/3; if (!nv) continue;
+    const geo = new THREE.BufferGeometry(); geo.setAttribute('position', new THREE.Float32BufferAttribute(B.pos, 3)); geo.setAttribute('normal', new THREE.Float32BufferAttribute(B.nor, 3));
+    if (B.hasCol || !B.inst) geo.setAttribute('color', new THREE.Float32BufferAttribute(B.col, 3));
+    if (B.hasMtl) geo.setAttribute('mtl', new THREE.Float32BufferAttribute(B.mtl, 3)); if (B.hasFin) geo.setAttribute('fin', new THREE.Float32BufferAttribute(B.fin, 1));
+    const si = new Uint16Array(nv*4), sw = new Float32Array(nv*4);
+    for (let i = 0; i < nv; i++){ v.fromArray(B.pos, i*3);   // the four nearest bones, weighted by how much nearer the nearest is
+      for (let j = 0; j < sg.length; j++){ const [p, q, r] = sg[j]; ab.subVectors(q, p); const h = clamp(a.subVectors(v, p).dot(ab)/Math.max(1e-9, ab.lengthSq()), 0, 1); d[j] = a.copy(p).addScaledVector(ab, h).distanceTo(v) - r; }
+      const ord = d.map((x, j) => j).sort((x, y) => d[x] - d[y]).slice(0, 4), d0 = d[ord[0]]; let tot = 0;
+      for (let k = 0; k < 4; k++){ const w = Math.exp(-(d[ord[k]] - d0)/sig2); sw[i*4+k] = w < 0.02 ? 0 : w; si[i*4+k] = ord[k]; tot += sw[i*4+k]; }
+      for (let k = 0; k < 4; k++) sw[i*4+k] /= tot; }
+    geo.setAttribute('skinIndex', new THREE.Uint16BufferAttribute(si, 4)); geo.setAttribute('skinWeight', new THREE.Float32BufferAttribute(sw, 4)); geo.computeBoundingSphere();
+    let mat = B.mat, own = false; if (B.inst || (geo.attributes.color && !mat.vertexColors)){ mat = mat.clone(); mat.vertexColors = !!geo.attributes.color; own = true; }
+    const m = new THREE.SkinnedMesh(geo, mat); m.frustumCulled = false; m.castShadow = m.receiveShadow = true; m.userData.ownMat = own; m.userData.rigOf = c.id;
+    c.root.add(m); m.bind(skel); meshes.push(m);
+  }
+  c._rig = {bones, meshes, skel, sig};
+}
+function rigPose(c){   // the figure follows the head, hands and body parts; the bones follow the figure
+  const R = rigRest(c), F = c._pose || (c._pose = rigFigObj(R.H)), part = k => partLayer(c, k);
+  const D = k => { const L = part(k); if (!L) return new THREE.Matrix4(); L.group.updateMatrix(); return L.group.matrix.clone().multiply(restM(L).invert()); };
+  const Dh = D('head'), Dl = D('lh'), Dr = D('rh'), Db = D('body'), q = m => { m.decompose(_rp, _rq, _rs); return _rq.clone(); };
+  const qh = q(Dh), ql = q(Dl), qr = q(Dr), qb = q(Db);
+  const head = R.eye.clone().applyMatrix4(Dh), hips = R.F.P.clone().applyMatrix4(Db);
+  const tt = head.clone().sub(hips); if (tt.lengthSq() < 1e-6) tt.set(0, 1, 0); tt.normalize();
+  F.H = R.H; F.t.copy(tt); F.f.copy(R.F.f).applyQuaternion(qb); F.P.copy(head).addScaledVector(tt, -R.len);   // eyes right where the head is, the hips hang towards the body
+  F.hl.copy(R.hl).applyMatrix4(Dl); F.hr.copy(R.hr).applyMatrix4(Dr);
+  F.fl.copy(R.fl).applyMatrix4(Db); F.fl.y = R.fl.y; F.fr.copy(R.fr).applyMatrix4(Db); F.fr.y = R.fr.y;   // feet stay on its floor: crouch and the knees bend
+  F.ed.hl = R.hd.l.clone().applyQuaternion(ql); F.ed.hr = R.hd.r.clone().applyQuaternion(qr); delete F.ed.fl; delete F.ed.fr;
+  figSolve(F, false);
+  const Mc = rigFrames(F), b = c._rig.bones;
+  Mc[1] = new THREE.Matrix4().compose(F.J.Hd, qh.clone().multiply(R.q[1]), ONE);   // the head turns with yours; the hands with your controllers
+  Mc[10] = new THREE.Matrix4().compose(F.J.wL, ql.clone().multiply(R.q[10]), ONE); Mc[13] = new THREE.Matrix4().compose(F.J.wR, qr.clone().multiply(R.q[13]), ONE);
+  for (let i = 0; i < b.length; i++){ b[i].matrix.copy(Mc[i]); b[i].matrixWorldNeedsUpdate = true; }
+}
+const RIG_GHOST_MAT = new THREE.MeshBasicMaterial({color:'#00c7be', transparent:true, opacity:0.16, depthWrite:false});
+function rigGhost(c, on){
+  if (on && c._ghost && c._ghost.userData.key !== rigRest(c).key){ c.root.remove(c._ghost); c._ghost.geometry.dispose(); c._ghost = null; }   // (Pose my hands moved the guides: the figure follows)
+  if (on && !c._ghost){ const R = rigRest(c); c._ghost = new THREE.Mesh(figSkinGeo(R.F), RIG_GHOST_MAT); c._ghost.userData.key = R.key; c._ghost.renderOrder = 29; c._ghost.raycast = () => {}; c.root.add(c._ghost); shotHidden.push(c._ghost); }
+  if (c._ghost) c._ghost.visible = !!on && state.showGuides !== false;
+}
+function rigTick(){
+  for (const c of show.chars){
+    if (!c.guide || !c.guide.rig) continue; const S = partLayer(c, 'skin'); if (!S) continue;
+    const live = !inStudio() || (show.embodied && show.embodied.c === c);
+    rigGhost(c, inStudio() && !live && selChar() === c);
+    if (!live){ if (c._rig) for (const m of c._rig.meshes) m.visible = false; for (const o of S.group.children) o.visible = true; continue; }
+    const sig = rigSig(S) + rigRest(c).key; if (!c._rig || c._rig.sig !== sig){ for (const o of S.group.children) o.visible = true; rigBake(c, sig); }
+    rigPose(c);
+    for (const o of S.group.children) o.visible = false;   // (the bending copy shows instead)
+    for (const m of c._rig.meshes) m.visible = S.group.visible;
+  }
+}
+function newBodyPuppet(){
+  const c = newCharacter('puppet'); if (!c) return;
+  c.guide.rig = {v:1}; const S = addPart(c, 'skin', 0.0125); state.activePart = S.id;
+  toast(c.name+' is a body puppet: sculpt it around the see-through figure. It bends like a body in ACTION'); requestUI(); return c;
+}
 // cel shading: three flat bands of light, like a cartoon
 const FIG_TOON = (() => { const tx = new THREE.DataTexture(new Uint8Array([70, 160, 255]), 3, 1, THREE.RedFormat); tx.minFilter = tx.magFilter = THREE.NearestFilter; tx.generateMipmaps = false; tx.needsUpdate = true; return tx; })();
 function figMats(F){
@@ -11706,10 +11823,12 @@ function drawCLook(X,W){
 function drawChars(X,W){
   txt('Puppets', X, 100, 26); studioLightRow(X+130, 80, W-130);
   const hw=(W-8)/2, tw4=(W-24)/4, t3=(W-16)/3;
-  button(X,122,tw4,46,'+ Puppet',false,()=>newCharacter('puppet'),UI.green);
-  button(X+tw4+8,122,tw4,46,'+ Sock 🧦',false,()=>newCharacter('sock'),UI.pink);
-  button(X+2*(tw4+8),122,tw4,46,'+ Prop',false,()=>newCharacter('prop'),UI.orange);
-  button(X+3*(tw4+8),122,tw4,46,'Library',false,()=>{ state.page='charimport'; requestUI(); },UI.violet);
+  { const t5 = (W-32)/5;
+  button(X,122,t5,46,'+ Puppet',false,()=>newCharacter('puppet'),UI.green);
+  button(X+(t5+8),122,t5,46,'+ Body 🕺',false,()=>newBodyPuppet(),UI.teal);   // sculpt it around a figure: it bends like a body
+  button(X+2*(t5+8),122,t5,46,'+ Sock 🧦',false,()=>newCharacter('sock'),UI.pink);
+  button(X+3*(t5+8),122,t5,46,'+ Prop',false,()=>newCharacter('prop'),UI.orange);
+  button(X+4*(t5+8),122,t5,46,'Library',false,()=>{ state.page='charimport'; requestUI(); },UI.violet); }
   const pups = show.chars;   // puppets, socks and props: all of them edit here
   if (!pups.length){ para(['This is your character studio: it has','its own space and your own size here,','separate from the world.','','Puppet: a head, an eye and two hands you','can step inside. Other worlds: bring in','characters you made before.','','Prop: a thing to grab and move. Make one','here, or turn a BUILD layer into one.'], X, 196, 14); return; }
   let c = selChar(); if (!c){ state.selChar = pups[pups.length-1].id; c = selChar(); }   // which puppet: the bar above the menu picks it
@@ -18671,7 +18790,7 @@ renderer.setAnimationLoop(() => {
   updateSocks(tdt); updateRecBall(tdt); applyMounts(); if (chains.length || chainGroup.children.length) updateChains(tdt);
   netCaptureOwn();
   updateShow(tdt);
-  tickEyeX(); applyFace(tdt);
+  tickEyeX(); applyFace(tdt); rigTick();
   if (NET.guest) netApplyPoses();
   sockVisuals(tdt);
   animTime += tdt; animateDoodles(animTime); applyPulls();
