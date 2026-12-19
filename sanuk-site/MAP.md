@@ -44,6 +44,13 @@ multiplayer, save format, and its list of traps. This file covers only what is n
 - **PREVIEW**: `renderPhotoPrev()` draws the PHOTO picture small into `PREV.rt` with `postPass` (shared with `postcardRender`).
   In the headset `previewWin` (ChikiMovieMagic's camera window) shows it, titled Photo, with ↻; on a screen `pipTick` blits it into a corner
   beside the Layers panel (`#pip` is only its frame). `PREV.live` false = Still: it redraws only on ↻, after a stroke, a light or a figure.
+- **MOVE IT ALL** (after PREVIEW): `ALL`, `allStart / allApply(D) / allEnd` move every world layer (`L.rest`), the figures and the lights by one
+  upright matrix (`allUp`: translate, turn round y, uniform size); one `multi` undo (`rest` per layer, `figs`, `lightps`). Headset: grip with
+  Move it all on (`allGripVR`, right stick sizes); screen: drag on a level plane, buttons on BUILD › Move (`drawMoveAll`).
+- **The headset menu's size** (`MENU_VR`): point at any edge and drag (`vrMenuEdge`, `vrMenuDragStart/To/End`); `vrMenuApply` sets `uiSize`
+  and the menu mesh; saved as `pcp.vrmenu`; the desktop size comes back on sessionend.
+- Photo renders always run with the lights at their true strength (`postPass` undoes `lightViewScale`, which the headset view applies
+  for your size); the headset preview renders after `lightViewScale(1)`.
 - **MOVE** (before `xrUpdate`): `moveMode()`, `setMoveMode`, `climbUpdate(pl, pr, dt, rightBusy, mode)`, `canHold`, `touchesPlace`, `groundUnder`.
   `xrUpdate` calls `climbUpdate` instead of `navUpdate` when the mode is not `fly`.
 

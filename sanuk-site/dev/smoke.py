@@ -83,6 +83,29 @@ async def main():
             return out; })()""" % (f['kn'], f['n0'], f['n0']))
         for k, v in {**f['out'], **g}.items():
             check(v, f'figures: {k} failed ({f["out"]}, {g})')
+        # move it all: clay, a figure and a light turn and size together round their base, stay upright, and one undo puts them back
+        m = await app.ev("""(() => { setPhase('build'); state.page = 'tools'; const L = activeLayer(), out = {};
+            FIG.pose = 'stand'; const F = figPlace(new THREE.Vector3(1, 0, -8), new THREE.Vector3(0,0,1)); addLightAt(new THREE.Vector3(0, 2, -8)); const l = lights[lights.length-1];
+            const P0 = F.P.clone(), l0 = l.p.slice(), r0 = JSON.stringify(L.rest), H0 = F.H;
+            allStep(Math.PI/2, 1); out.turned = F.P.distanceTo(P0) > 0.3 && JSON.stringify(L.rest) !== r0 && Math.abs(l.p[0] - l0[0]) + Math.abs(l.p[2] - l0[2]) > 0.01;
+            out.upright = Math.abs(new THREE.Vector3(0,1,0).applyQuaternion(L.group.quaternion).y - 1) < 1e-6 && figFrame(F).t.y > 0.99;
+            allStep(0, 1.5); out.sized = Math.abs(F.H - H0*1.5) < 1e-6 && Math.abs(L.group.scale.x - 1.5) < 1e-6 && !!F.skin;
+            undo(); undo(); out.back = F.P.distanceTo(P0) < 1e-4 || figById(F.id).P.distanceTo(P0) < 1e-4; out.back = out.back && JSON.stringify(L.rest) === r0 && Math.abs(l.p[0] - l0[0]) < 1e-6 && Math.abs(figById(F.id).H - H0) < 1e-6;
+            const R = {grip:new THREE.Object3D()}; rig.add(R.grip); R.grip.position.set(0, 1, -3); rig.updateMatrixWorld(true); const t = new THREE.Vector3(0,-0.01,-0.07); R.grip.localToWorld(t);
+            const G = figById(F.id), g0 = G.P.clone(); state.moveAll = true; out.vrGrab = allGripVR(R, t); R.grip.position.x += 0.5; rig.updateMatrixWorld(true); allMoveVR(R); allEnd(); state.moveAll = false;
+            out.vrMoved = Math.abs(figById(F.id).P.x - g0.x - 0.5) < 1e-3; rig.remove(R.grip); undo();
+            return out; })()""")
+        for k, v in m.items():
+            check(v, f'move it all: {k} failed ({m})')
+        # a light looks the same in the photo however big or small you are
+        ls = await app.ev("""(() => { const L = activeLayer(); applyOp({t:'clay', L:L.id, p:[0, 1.2, -6], r:0.6, s:1, col:[240,240,240]}); addLightAt(new THREE.Vector3(0, 2.4, -5.2)); return true; })()""")
+        for _ in range(60):
+            if not await app.ev('dirty.size'): break
+            await app.wait(300)
+        lv = await app.ev("""(() => { const read = () => { renderPhotoPrev(); const q = new THREE.Vector3(0, 1.6, -5.5).project(PLACE.cam), w = PREV.rt.width, h = PREV.rt.height, px = new Uint8Array(4*9);
+              renderer.readRenderTargetPixels(PREV.rt, Math.round((q.x+1)/2*w) - 1, Math.round((q.y+1)/2*h) - 1, 3, 3, px); let s = 0; for (let i = 0; i < px.length; i += 4) s += px[i] + px[i+1] + px[i+2]; return s; };
+            lightViewScale(1); const a = read(); lightViewScale(0.05); const b = read(); lightViewScale(20); const c = read(); lightViewScale(1); return [a, b, c]; })()""")
+        check(abs(lv[1] - lv[0]) <= 30 and abs(lv[2] - lv[0]) <= 30, f'a light changes strength in the photo with your size {lv}')
         # syncing, with a pretend GitHub: this device saves, another device saves a newer one, this one takes it
         s = await app.ev("""(async () => { const store = {}; GHS.ok = true; GHS.login = 'test';
             GHS.readText = async p => store[p] ?? null; GHS.commit = async files => { for (const f of files) store[f.path] = new TextDecoder().decode(b64ToU8(f.b64)); };
