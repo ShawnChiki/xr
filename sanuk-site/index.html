@@ -255,7 +255,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '0.13';
+const VERSION = '0.14';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -8180,7 +8180,7 @@ const figStyle = F => FIG_STYLE[F && F.style] || FIG_STYLE.person;
 const FIG_COLS = ['#f2ede3', '#8e8e93', '#ff2d95', '#1e6bff', '#ffd400', '#34c759'];
 const FIG_HANDLE = {head:'#ffd400', hl:'#ff2d95', hr:'#ff2d95', fl:'#1e6bff', fr:'#1e6bff', hips:'#34c759', all:'#ffffff'};   // all: the white ball over the head picks up the whole figure
 const FIG = {list:[], group:new THREE.Group(), handles:new THREE.Group(), sel:null, grab:null, pose:'stand', h:1.7, col:FIG_COLS[0], style:'person', seq:0, ray:new THREE.Raycaster(),
-  cyl:new THREE.CylinderGeometry(1, 1, 1, 12, 1, true), sph:new THREE.SphereGeometry(1, 14, 10), hUndoT:0};
+  cyl:new THREE.CylinderGeometry(1, 1, 1, 12, 1, true), sph:new THREE.SphereGeometry(1, 14, 10), hUndoT:0, eyeMat:new THREE.MeshStandardMaterial({color:'#15151a', roughness:0.25})};
 FIG.group.name = 'figures'; FIG.handles.name = 'figure handles'; FIG.handles.visible = false; scene.add(FIG.group); scene.add(FIG.handles);
 try { const o = JSON.parse(localStorage.getItem('pcp.fig') || 'null'); if (o){ if (o.pose) FIG.pose = o.pose; if (o.h) FIG.h = o.h; if (o.col) FIG.col = o.col; if (o.style) FIG.style = o.style; } } catch(e){}
 const figKeep = () => { try { localStorage.setItem('pcp.fig', JSON.stringify({pose:FIG.pose, h:FIG.h, col:FIG.col, style:FIG.style})); } catch(e){} };
@@ -8212,25 +8212,33 @@ function figPen(a, m, e, H){
   return n;
 }
 const wrapA = a => Math.atan2(Math.sin(a), Math.cos(a));
-function figLimb(F, key, A, L1, L2, nat, collide, want){
+function figLimb(F, key, A, L1, L2, nat, collide, want, lim){   // lim: how far (radians) the knee or elbow may swing either side of its natural bend
   const d = F[key].clone().sub(A); let D = d.length(); const dn = D > 1e-6 ? d.divideScalar(D) : new THREE.Vector3(0,-1,0);
   D = clamp(D, Math.abs(L1 - L2) + 1e-3*F.H, (L1 + L2)*0.999);
   const E = A.clone().addScaledVector(dn, D), a = (L1*L1 - L2*L2 + D*D)/(2*D), hh = Math.sqrt(Math.max(0, L1*L1 - a*a));
-  const nn = want || nat; let e1 = nn.clone().addScaledVector(dn, -nn.dot(dn)); if (e1.lengthSq() < 1e-8) e1 = figPerp(dn); e1.normalize();
+  let e1 = nat.clone().addScaledVector(dn, -nat.dot(dn)); if (e1.lengthSq() < 1e-8) e1 = figPerp(dn); e1.normalize();
   const e2 = new THREE.Vector3().crossVectors(dn, e1), base = A.clone().addScaledVector(dn, a), prev = F.sw[key];
-  const pa = prev && !want ? Math.atan2(prev.dot(e2), prev.dot(e1)) : 0;
-  let best = prev && !want ? pa : 0;
+  const angOf = v => Math.atan2(v.dot(e2), v.dot(e1));
+  const goal = clamp(want ? angOf(want) : prev ? angOf(prev) : 0, -lim, lim);   // a knee never bends backwards, an elbow never inside out
+  let best = goal;
   if (collide && hh > 0.01*F.H){
     let bs = Infinity; const M = new THREE.Vector3();
-    for (let k = -12; k < 12; k++){ const ang = k*Math.PI/12;
+    for (let k = -10; k <= 10; k++){ const ang = k*lim/10;
       M.copy(base).addScaledVector(e1, Math.cos(ang)*hh).addScaledVector(e2, Math.sin(ang)*hh);
-      const s = figPen(A, M, E, F.H)*50 + ang*ang*(want ? 3 : 0.5) + (prev && !want ? wrapA(ang - pa)**2*0.8 : 0);
+      const s = figPen(A, M, E, F.H)*50 + (ang - goal)**2*(want ? 3 : 0.8) + (want ? 0 : ang*ang*0.4);
       if (s < bs){ bs = s; best = ang; } }
   }
   const dir = e1.clone().multiplyScalar(Math.cos(best)).addScaledVector(e2, Math.sin(best));
   F.sw[key] = dir;
   return [base.clone().addScaledVector(dir, hh), E];
 }
+// a direction kept inside a cone: al from axis u between aMin and aMax, turned round u no more than phMax from fr
+function figCone(d, u, fr, aMin, aMax, phMax){
+  const sd = new THREE.Vector3().crossVectors(u, fr), px = d.dot(fr), py = d.dot(sd);
+  const al = clamp(Math.acos(clamp(d.dot(u), -1, 1)), aMin, aMax), ph = clamp(px*px + py*py > 1e-8 ? Math.atan2(py, px) : 0, -phMax, phMax);
+  return u.clone().multiplyScalar(Math.cos(al)).add(fr.clone().multiplyScalar(Math.cos(ph)).addScaledVector(sd, Math.sin(ph)).multiplyScalar(Math.sin(al))).normalize();
+}
+const figOrth = (v, u) => { const o = v.clone().addScaledVector(u, -v.dot(u)); return o.lengthSq() > 1e-8 ? o.normalize() : figPerp(u); };
 function figSolve(F, collide){
   const H = F.H, J = F.J, {t, f, r} = figFrame(F), P = F.P;
   if (collide) FIG.cols = PLACE.group.visible ? PLACE.solids.filter(m => m.userData.kind !== 'far' && m.visible) : [];
@@ -8238,43 +8246,68 @@ function figSolve(F, collide){
   J.N = P.clone().addScaledVector(t, FB.neck0*H); J.N1 = P.clone().addScaledVector(t, FB.neck1*H); J.Hd = P.clone().addScaledVector(t, FB.head*H); J.fw = f.clone(); J.up = t.clone(); J.rt = r.clone();
   J.iL = P.clone().addScaledVector(r, -FB.hipW*H); J.iR = P.clone().addScaledVector(r, FB.hipW*H);
   J.sL = J.S.clone().addScaledVector(r, -FB.shW*H); J.sR = J.S.clone().addScaledVector(r, FB.shW*H);
-  const legNat = s => f.clone().addScaledVector(r, 0.12*s), armNat = s => f.clone().multiplyScalar(-0.6).addScaledVector(t, -0.35).addScaledVector(r, 0.55*s);
+  // the natural bend turns with the limb: a knee points ahead when the leg hangs, up when the thigh is raised; an elbow points back, down when the arm reaches forward
+  const swing = dn => { const th = Math.atan2(dn.dot(f), -dn.dot(t)); return f.clone().multiplyScalar(Math.cos(th)).addScaledVector(t, Math.sin(th)); };
+  const dnOf = (k, A) => F[k].clone().sub(A).normalize();
+  const legNat = (s, A) => swing(dnOf(s < 0 ? 'fl' : 'fr', A)).addScaledVector(r, 0.12*s), armNat = (s, A) => swing(dnOf(s < 0 ? 'hl' : 'hr', A)).multiplyScalar(-0.75).addScaledVector(t, -0.2).addScaledVector(r, 0.55*s);
   const cl = k => collide && (!F.only || F.only === k);   // while you hold one limb, the others keep their bend exactly (no re-snapping)
-  [J.kL, J.aL] = figLimb(F, 'fl', J.iL, FB.thigh*H, FB.shin*H, legNat(-1), cl('fl'), F.want && F.want.fl);
-  [J.kR, J.aR] = figLimb(F, 'fr', J.iR, FB.thigh*H, FB.shin*H, legNat(1), cl('fr'), F.want && F.want.fr);
-  [J.eL, J.wL] = figLimb(F, 'hl', J.sL, FB.upper*H, FB.fore*H, armNat(-1), cl('hl'), F.want && F.want.hl);
-  [J.eR, J.wR] = figLimb(F, 'hr', J.sR, FB.upper*H, FB.fore*H, armNat(1), cl('hr'), F.want && F.want.hr);
+  [J.kL, J.aL] = figLimb(F, 'fl', J.iL, FB.thigh*H, FB.shin*H, legNat(-1, J.iL), cl('fl'), F.want && F.want.fl, 0.75);   // knees: about 45 degrees of turn-out either way
+  [J.kR, J.aR] = figLimb(F, 'fr', J.iR, FB.thigh*H, FB.shin*H, legNat(1, J.iR), cl('fr'), F.want && F.want.fr, 0.75);
+  [J.eL, J.wL] = figLimb(F, 'hl', J.sL, FB.upper*H, FB.fore*H, armNat(-1, J.sL), cl('hl'), F.want && F.want.hl, 1.5);   // elbows: the shoulder turns them a long way
+  [J.eR, J.wR] = figLimb(F, 'hr', J.sR, FB.upper*H, FB.fore*H, armNat(1, J.sR), cl('hr'), F.want && F.want.hr, 1.5);
   let fh = new THREE.Vector3(f.x, 0, f.z); if (fh.lengthSq() < 1e-4) fh.set(-t.x, 0, -t.z); if (fh.lengthSq() < 1e-6) fh.set(0, 0, 1); fh.normalize();
-  const ed = F.ed || {}, fdir = fh.clone().add(new THREE.Vector3(0, -0.17, 0)).normalize();   // a foot points along the body's facing, a hand carries on from its forearm, unless you've turned them
-  J.tL = J.aL.clone().addScaledVector(ed.fl || fdir, FB.foot*H); J.tR = J.aR.clone().addScaledVector(ed.fr || fdir, FB.foot*H);
-  J.hL = J.wL.clone().addScaledVector(ed.hl || J.wL.clone().sub(J.eL).normalize(), FB.hand*H); J.hR = J.wR.clone().addScaledVector(ed.hr || J.wR.clone().sub(J.eR).normalize(), FB.hand*H);
+  F.ed = F.ed || {}; const ed = F.ed;
+  // feet: toes ahead of the shin, from 25 degrees pulled up to pointed straight like kneeling; turned in or out up to 40 degrees. With no turn of your own, the flattest foot that can face the way the body does
+  const foot = (k, a, kn) => { const u = kn.clone().sub(a).normalize(), fr = figOrth(F.sw[k], u);
+    if (ed[k]) return (ed[k] = figCone(ed[k], u, fr, 1.13, 2.88, 0.7));
+    let best = null, bs = Infinity; for (let al = 1.13; al <= 2.89; al += 0.087){ const dd = u.clone().multiplyScalar(Math.cos(al)).addScaledVector(fr, Math.sin(al)), s = Math.abs(dd.y) + 0.25*(1 - dd.dot(fh)); if (s < bs){ bs = s; best = dd; } }
+    return best; };
+  // hands: carry on from the forearm, bending at the wrist no more than 75 degrees
+  const hand = (k, e, w) => { const fa = w.clone().sub(e).normalize(); if (!ed[k]) return fa; return (ed[k] = figCone(ed[k], fa, figOrth(ed[k], fa), 0, 1.3, Math.PI)); };
+  J.fdL = foot('fl', J.aL, J.kL); J.fdR = foot('fr', J.aR, J.kR); J.hdL = hand('hl', J.eL, J.wL); J.hdR = hand('hr', J.eR, J.wR);
+  J.fuL = figOrth(J.kL.clone().sub(J.aL), J.fdL); J.fuR = figOrth(J.kR.clone().sub(J.aR), J.fdR);   // up from each sole
+  J.thL = figOrth(F.sw.hl.clone().negate(), J.hdL); J.thR = figOrth(F.sw.hr.clone().negate(), J.hdR);   // thumbs: away from where the elbow points
+  J.pnL = new THREE.Vector3().crossVectors(J.hdL, J.thL); J.pnR = new THREE.Vector3().crossVectors(J.thR, J.hdR);   // the way each palm faces
+  J.tL = J.aL.clone().addScaledVector(J.fdL, 0.105*H).addScaledVector(J.fuL, -0.025*H); J.tR = J.aR.clone().addScaledVector(J.fdR, 0.105*H).addScaledVector(J.fuR, -0.025*H);
+  J.hL = J.wL.clone().addScaledVector(J.hdL, 0.09*H); J.hR = J.wR.clone().addScaledVector(J.hdR, 0.09*H);
 }
 function figCaps(F){ const J = F.J, H = F.H, t = J.up, at = k => J.P.clone().addScaledVector(t, k*H), mid = (a, b, u) => a.clone().lerp(b, u);
-  const sh = (a, d) => a.clone().addScaledVector(t, d*H);   // nudged along the body
-  return [   // [a, b, radius at a, radius at b, front-to-back squash]
-  [J.iL, J.iR, 0.062, 0.062, 0.72],                       // pelvis
-  [at(0.04), at(0.13), 0.074, 0.07, 0.68],                // belly, waist
-  [at(0.15), at(0.215), 0.088, 0.085, 0.62],             // ribcage
-  [at(0.24), sh(J.sL, -0.01), 0.05, 0.042, 0.8], [at(0.24), sh(J.sR, -0.01), 0.05, 0.042, 0.8],   // out to each shoulder
-  [sh(J.N, -0.03), sh(J.sL, -0.004), 0.032, 0.03, 0.75], [sh(J.N, -0.03), sh(J.sR, -0.004), 0.032, 0.03, 0.75],   // sloping trapezius
-  [sh(J.N, -0.03), J.N1, 0.026, 0.024, 1],                // neck
-  [sh(J.Hd, -0.014), sh(J.Hd, 0.016), 0.056, 0.057, 1.14],// head: taller and deeper than it is wide
-  [J.iL, mid(J.iL, J.kL, 0.45), 0.06, 0.05, 1], [mid(J.iL, J.kL, 0.45), J.kL, 0.05, 0.038, 1], [J.kL, mid(J.kL, J.aL, 0.35), 0.039, 0.037, 1], [mid(J.kL, J.aL, 0.35), J.aL, 0.037, 0.024, 1], [J.aL, J.tL, 0.026, 0.022, 0.62],
-  [J.iR, mid(J.iR, J.kR, 0.45), 0.06, 0.05, 1], [mid(J.iR, J.kR, 0.45), J.kR, 0.05, 0.038, 1], [J.kR, mid(J.kR, J.aR, 0.35), 0.039, 0.037, 1], [mid(J.kR, J.aR, 0.35), J.aR, 0.037, 0.024, 1], [J.aR, J.tR, 0.026, 0.022, 0.62],
-  [J.sL, J.eL, 0.034, 0.027, 1], [J.eL, J.wL, 0.027, 0.02, 1], [J.wL, mid(J.wL, J.hL, 0.75), 0.023, 0.025, 0.72],   // hands: soft mittens
-  [J.sR, J.eR, 0.034, 0.027, 1], [J.eR, J.wR, 0.027, 0.02, 1], [J.wR, mid(J.wR, J.hR, 0.75), 0.023, 0.025, 0.72],
-].map((c, i) => { const st = figStyle(F), m = st[FIG_PART[i]] || 1; return [c[0], c[1], c[2]*H*m, c[3]*H*m, st.round ? Math.min(1, c[4] + 0.25) : c[4]]; }); }
-const FIG_PART = ['body','body','body','body','body','body','body','neck','head', 'limb','limb','limb','limb','foot', 'limb','limb','limb','limb','foot', 'limb','limb','hand', 'limb','limb','hand'];
+  const sh = (a, d) => a.clone().addScaledVector(t, d*H), st = figStyle(F), hm = st.head || 1;   // sh: nudged along the body
+  const off = (p, ...ds) => { const q = p.clone(); for (let i = 0; i < ds.length; i += 2) q.addScaledVector(ds[i], ds[i+1]*H); return q; };
+  const footC = (a, fd, fu) => [   // heel, sole to the ball of the foot, toes: wide, flat underneath
+    [a, off(a, fu, -0.016, fd, -0.022), 0.027, 0.026, 1, 'foot'],
+    [off(a, fu, -0.018, fd, -0.012), off(a, fu, -0.019, fd, 0.07), 0.029, 0.031, 0.55, 'foot', fu],
+    [off(a, fu, -0.019, fd, 0.07), off(a, fu, -0.021, fd, 0.1), 0.029, 0.021, 0.58, 'foot', fu]];
+  const handC = (w, hd, th, pn) => [   // palm, fingers curling a little towards the palm, thumb
+    [off(w, hd, 0.006), off(w, hd, 0.048), 0.021, 0.024, 0.48, 'hand', pn],
+    [off(w, hd, 0.05), off(w, hd, 0.086, pn, 0.014), 0.021, 0.015, 0.55, 'hand', pn],
+    [off(w, hd, 0.014, th, 0.014), off(w, hd, 0.046, th, 0.036, pn, 0.008), 0.0105, 0.0085, 1, 'hand']];
+  return [   // [a, b, radius at a, radius at b, squash, part, squash axis (the body's facing if none)]
+  [J.iL, J.iR, 0.062, 0.062, 0.72, 'body'],                       // pelvis
+  [at(0.04), at(0.13), 0.074, 0.07, 0.68, 'body'],                // belly, waist
+  [at(0.15), at(0.215), 0.088, 0.085, 0.62, 'body'],             // ribcage
+  [at(0.24), sh(J.sL, -0.01), 0.05, 0.042, 0.8, 'body'], [at(0.24), sh(J.sR, -0.01), 0.05, 0.042, 0.8, 'body'],   // out to each shoulder
+  [sh(J.N, -0.03), sh(J.sL, -0.004), 0.032, 0.03, 0.75, 'body'], [sh(J.N, -0.03), sh(J.sR, -0.004), 0.032, 0.03, 0.75, 'body'],   // sloping trapezius
+  [sh(J.N, -0.03), J.N1, 0.026, 0.024, 1, 'neck'],                // neck
+  [sh(J.Hd, -0.014), sh(J.Hd, 0.016), 0.056, 0.057, 1.14, 'head'],// head: taller and deeper than it is wide
+  [off(J.Hd, J.fw, 0.05*hm, t, -0.004*hm), off(J.Hd, J.fw, 0.066*hm, t, -0.012*hm), 0.011, 0.009, 1, 'head'],   // nose: which way they face
+  [J.iL, mid(J.iL, J.kL, 0.45), 0.06, 0.05, 1, 'limb'], [mid(J.iL, J.kL, 0.45), J.kL, 0.05, 0.038, 1, 'limb'], [J.kL, mid(J.kL, J.aL, 0.35), 0.039, 0.037, 1, 'limb'], [mid(J.kL, J.aL, 0.35), J.aL, 0.037, 0.024, 1, 'limb'],
+  ...footC(J.aL, J.fdL, J.fuL),
+  [J.iR, mid(J.iR, J.kR, 0.45), 0.06, 0.05, 1, 'limb'], [mid(J.iR, J.kR, 0.45), J.kR, 0.05, 0.038, 1, 'limb'], [J.kR, mid(J.kR, J.aR, 0.35), 0.039, 0.037, 1, 'limb'], [mid(J.kR, J.aR, 0.35), J.aR, 0.037, 0.024, 1, 'limb'],
+  ...footC(J.aR, J.fdR, J.fuR),
+  [J.sL, J.eL, 0.034, 0.027, 1, 'limb'], [J.eL, J.wL, 0.027, 0.02, 1, 'limb'], ...handC(J.wL, J.hdL, J.thL, J.pnL),
+  [J.sR, J.eR, 0.034, 0.027, 1, 'limb'], [J.eR, J.wR, 0.027, 0.02, 1, 'limb'], ...handC(J.wR, J.hdR, J.thR, J.pnR),
+].map(c => { const m = st[c[5]] || 1; return [c[0], c[1], c[2]*H*m, c[3]*H*m, st.round ? Math.min(1, c[4] + 0.25) : c[4], c[5], c[6]]; }); }
 // the smooth skin: a smooth union of the capsules, sampled on a grid and meshed with surface nets
 function figSkinGeo(F){
   const caps = figCaps(F), H = F.H, cs = 0.015*H, k = 0.014*H*figStyle(F).k, fw = F.J.fw, rt = F.J.rt, lo = new THREE.Vector3(1e9,1e9,1e9), hi = new THREE.Vector3(-1e9,-1e9,-1e9);
   for (const [a, b, ra, rb] of caps){ const m = Math.max(ra, rb) + k + 2*cs; lo.min(a.clone().subScalar(m)).min(b.clone().subScalar(m)); hi.max(a.clone().addScalar(m)).max(b.clone().addScalar(m)); }
   const nx = Math.ceil((hi.x - lo.x)/cs) + 1, ny = Math.ceil((hi.y - lo.y)/cs) + 1, nz = Math.ceil((hi.z - lo.z)/cs) + 1, f = new Float32Array(nx*ny*nz);
-  const C = caps.map(([a, b, ra, rb, sq]) => { const ba = b.clone().sub(a); return [a.x, a.y, a.z, ba.x, ba.y, ba.z, Math.max(1e-9, ba.lengthSq()), ra, rb, 1/sq - 1]; });   // sq < 1: thinner front to back (the body's facing)
+  const C = caps.map(([a, b, ra, rb, sq, part, ax]) => { const ba = b.clone().sub(a), w = ax || fw; return [a.x, a.y, a.z, ba.x, ba.y, ba.z, Math.max(1e-9, ba.lengthSq()), ra, rb, 1/sq - 1, w.x, w.y, w.z]; });   // sq < 1: thinner along its axis (the body's facing, or a sole's or palm's own)
   for (let z = 0; z < nz; z++){ const pz = lo.z + z*cs; for (let y = 0; y < ny; y++){ const py = lo.y + y*cs; for (let x = 0; x < nx; x++){ const px = lo.x + x*cs;
     let d = 1e9;
     for (const c of C){ const qx = px - c[0], qy = py - c[1], qz = pz - c[2]; let h = (qx*c[3] + qy*c[4] + qz*c[5])/c[6]; h = h < 0 ? 0 : h > 1 ? 1 : h;
-      let ex = qx - c[3]*h, ey = qy - c[4]*h, ez = qz - c[5]*h; if (c[9]){ const u = (ex*fw.x + ey*fw.y + ez*fw.z)*c[9]; ex += fw.x*u; ey += fw.y*u; ez += fw.z*u; }
+      let ex = qx - c[3]*h, ey = qy - c[4]*h, ez = qz - c[5]*h; if (c[9]){ const u = (ex*c[10] + ey*c[11] + ez*c[12])*c[9]; ex += c[10]*u; ey += c[11]*u; ez += c[12]*u; }
       const dc = Math.sqrt(ex*ex + ey*ey + ez*ez) - (c[7] + (c[8] - c[7])*h);
       if (dc - d >= k){ continue; } const hk = Math.max(k - Math.abs(d - dc), 0)/k; d = Math.min(d, dc) - hk*hk*k*0.25; }
     f[x + nx*(y + ny*z)] = d; } } }
@@ -8301,7 +8334,8 @@ function figMakeObj(F){
   F.mat = new THREE.MeshStandardMaterial({color:F.col, roughness:0.78, metalness:0});
   F.obj = new THREE.Group(); F.obj.userData.fig = F.id; FIG.group.add(F.obj);
   F.prims = new THREE.Group(); F.obj.add(F.prims);
-  for (let i = 0; i < 26; i++){ const c = new THREE.Mesh(FIG.cyl, F.mat), a = new THREE.Mesh(FIG.sph, F.mat), b = new THREE.Mesh(FIG.sph, F.mat); for (const m of [c, a, b]){ m.userData.fig = F.id; F.prims.add(m); } }
+  F.eyes = [0, 1].map(() => { const e = new THREE.Mesh(FIG.sph, FIG.eyeMat); e.userData.fig = F.id; F.obj.add(e); return e; });   // eyes: you can always tell which way they face
+  for (let i = 0; i < 40; i++){ const c = new THREE.Mesh(FIG.cyl, F.mat), a = new THREE.Mesh(FIG.sph, F.mat), b = new THREE.Mesh(FIG.sph, F.mat); for (const m of [c, a, b]){ m.userData.fig = F.id; F.prims.add(m); } }
   F.hd = new THREE.Group(); FIG.handles.add(F.hd); F.hm = {};
   for (const k of Object.keys(FIG_HANDLE)){ const m = new THREE.Mesh(FIG.sph, new THREE.MeshBasicMaterial({color:FIG_HANDLE[k], transparent:true, opacity:0.85, depthTest:false, depthWrite:false}));
     m.renderOrder = 940; m.userData = {fig:F.id, part:k}; F.hd.add(m); F.hm[k] = m; }
@@ -8310,12 +8344,14 @@ function figHandlePos(F, k){ const J = F.J; return k === 'all' ? J.Hd.clone().ad
 function figShow(F){   // primitives while you pose it, the smooth skin once you let go
   const caps = figCaps(F), dragging = !!(FIG.grab && FIG.grab.F === F);
   F.mat.color.set(F.col);
-  F.prims.visible = dragging || !F.skin || figStyle(F).prims;
+  F.prims.visible = !!(dragging || !F.skin || figStyle(F).prims);   // (exactly true or false: three.js draws anything not false, so the old pose's bones showed beside the skin)
   F.prims.children.forEach((m, i) => { if (i >= caps.length*3) m.visible = false; });
   if (F.prims.visible) caps.forEach(([a, b, ra, rb], i) => { const [c, s0, s1] = F.prims.children.slice(i*3, i*3 + 3), d = b.clone().sub(a), len = d.length();
     c.visible = len > 1e-5; if (c.visible){ c.position.copy(a).add(b).multiplyScalar(0.5); c.quaternion.setFromUnitVectors(UPY, d.divideScalar(len)); c.scale.set((ra + rb)/2, len, (ra + rb)/2); }
     s0.position.copy(a); s0.scale.setScalar(ra); s1.position.copy(b); s1.scale.setScalar(rb); });
   if (F.skin) F.skin.visible = !dragging && !figStyle(F).prims;
+  { const J = F.J, H = F.H, hm = figStyle(F).head || 1, er = 0.0085*H*Math.max(1, hm*0.9);
+    F.eyes.forEach((e, i) => { e.position.copy(J.Hd).addScaledVector(J.up, 0.012*H*hm).addScaledVector(J.fw, 0.057*H*hm).addScaledVector(J.rt, (i ? 0.021 : -0.021)*H*hm); e.scale.setScalar(er); }); }
   const hr = Math.max(0.03, 0.04*F.H);
   for (const k in F.hm){ const m = F.hm[k]; m.position.copy(figHandlePos(F, k)); m.scale.setScalar(k === 'hips' ? hr*1.25 : k === 'all' ? hr*1.1 : hr); m.material.opacity = F.id === FIG.sel ? 0.9 : 0.45; }
 }
@@ -8388,7 +8424,7 @@ function figGrabStart(F, part, at){
     sw0:F.sw[part] ? F.sw[part].clone() : null, ed0:figEndDir(F, part), t0:F.t.clone(), f0:F.f.clone()};
   figShow(F); requestUI(); return true;
 }
-function figEndDir(F, k){ const J = F.J, a = {fl:[J.aL, J.tL], fr:[J.aR, J.tR], hl:[J.wL, J.hL], hr:[J.wR, J.hR]}[k]; return a ? a[1].clone().sub(a[0]).normalize() : null; }
+function figEndDir(F, k){ const J = F.J, d = {fl:J.fdL, fr:J.fdR, hl:J.hdL, hr:J.hdR}[k]; return d ? d.clone() : null; }
 function figGrabMove(target, M, dq){   // target: where the grabbed part goes; M: for the body, the move since the grab began; dq: the controller's turn since the grab
   const g = FIG.grab; if (!g) return; const F = g.F;
   if (dq && g.part !== 'body'){
@@ -8421,8 +8457,8 @@ function figPlaceVR(tip){
   const s = rig.scale.x, gy = groundUnder(tip, 0.25*s, 40*s), base = tip.clone(); if (gy != null) base.y = gy;
   const head = camera.getWorldPosition(new THREE.Vector3()), F = figPlace(base, head.sub(base)); if (F){ pulse('right', 0.4, 30); toast(FIG_POSES.find(p => p[0] === FIG.pose)[1] + ', ' + FIG.h.toFixed(2) + ' m'); }
 }
-function figGripVR(tip, R){
-  const s = rig.scale.x, h = figNearest(tip, Math.max(0.07*s, 0.05*FIG.h));
+function figGripVR(tip, R, limbs = true){
+  const s = rig.scale.x, h = limbs ? figNearest(tip, Math.max(0.07*s, 0.05*FIG.h)) : null;
   if (h){ if (figGrabStart(h.F, h.part, tip)){ FIG.grab.q0inv = R.grip.getWorldQuaternion(new THREE.Quaternion()).invert(); pulse('right', 0.5, 30); return true; } return false; }
   const F = figBodyAt(tip, 0.03*s); if (!F) return false;
   if (!figGrabStart(F, 'body', tip)) return false; FIG.grab.M0inv = unscaled(R.grip).invert(); pulse('right', 0.5, 30); return true;
@@ -13251,7 +13287,7 @@ function xrUpdate(dt){
       else if (sculpt && state.editStroke && state.editPts && findHandle(tipW, Math.max(brushRW, 0.035*rig.scale.x))) startPtGrab(findHandle(tipW, Math.max(brushRW, 0.035*rig.scale.x)), tipW);
       else if (shoot && !keyGrab) tryGrabKey(R);
       else if (sculpt && state.moveAll && !ALL.grab && allGripVR(R, tipW)){}   // MOVE IT ALL: grip anywhere
-      else if (sculpt && state.page==='figures' && !FIG.grab && figGripVR(tipW, R)){}   // FIGURES: grip a hand, foot, head, hips or the body
+      else if (sculpt && !FIG.grab && FIG.list.length && figGripVR(tipW, R, state.page==='figures')){}   // FIGURES: grip a hand, foot, head, hips or the body; with any other tool, grip a person to pick them up whole
       else if (sculpt && state.moveLayer && !layerGrab && moveMode() === 'fly' && !state.world.locked){ const L2 = activeLayer();
         if (L2 && L2.locked) toast('"'+L2.name+'" is locked');
         else if (L2){ const bx = new THREE.Box3().setFromObject(L2.group); if (!bx.isEmpty() && bx.distanceToPoint(tipW) <= brushRW + 0.02*rig.scale.x) startLayerGrab(L2, unscaled(R.grip)); } }
