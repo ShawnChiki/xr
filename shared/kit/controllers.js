@@ -163,13 +163,24 @@ const panelGrip = new THREE.Group(); menuWin.mesh.add(panelGrip);
   const o = pill(0.07, 0.02, 0.01, 0x0b0b0b), i = pill(0.062, 0.013, 0.0065, 0xFFD400); i.position.z = 0.0004; panelGrip.add(o, i); panelGrip.userData.fill = i;
   for (const x of [-0.012, 0, 0.012]) { const d = new THREE.Mesh(new THREE.CircleGeometry(0.0022, 10), new THREE.MeshBasicMaterial({ color: 0x0b0b0b })); d.position.set(x, 0, 0.0008); panelGrip.add(d); }
   panelGrip.traverse((m) => { m.renderOrder = 21; }); }
-function sizePanel(uh) {   // the menu panel's height, in menu units (its width stays)
-  uh = clamp(Math.round(uh), 600, 1500); if (menuWin.uh === uh && menuWin.mesh.geometry.userData.uh === uh) return;
-  sizeWin(menuWin, UIW, uh, 1); const H = (PANEL_W * uh) / UIW, g = new THREE.PlaneGeometry(PANEL_W, H); g.translate(0, H / 2, 0); g.userData.uh = uh;
-  menuWin.mesh.geometry.dispose(); menuWin.mesh.geometry = g; panelGrip.position.set(0, H + 0.014, 0.001);
+// point at any edge of the panel and a yellow bar shows along it: pull the top to make it taller, either side to make it wider
+const panelEdgeBar = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.MeshBasicMaterial({ color: 0xFFD400, depthTest: false, depthWrite: false, transparent: true, toneMapped: false }));
+panelEdgeBar.renderOrder = 22; panelEdgeBar.visible = false; menuWin.mesh.add(panelEdgeBar);
+function panelEdge(z) {
+  panelEdge.z = z; const b = panelEdgeBar; if (!z) { b.visible = false; return; }
+  const gp = menuWin.mesh.geometry.parameters, Wm = gp.width, H = gp.height, t = 0.008; b.visible = true;
+  if (z === 'top') { b.scale.set(Wm, t, 1); b.position.set(0, H - t / 2, 0.0012); }
+  else { b.scale.set(t, H, 1); b.position.set((z === 'right' ? 1 : -1) * (Wm / 2 - t / 2), H / 2, 0.0012); }
 }
-sizePanel(S.vrPanelH || 880);
-onSet.vrPanelH = (v) => sizePanel(v);
+function sizePanel(uh, uw) {   // the menu panel's size, in menu units: it grows up from its bottom edge, and out to both sides
+  uh = clamp(Math.round(uh), 600, 1500); uw = clamp(Math.round(uw || S.vrPanelW || UIW), 700, 1500);
+  const gd = menuWin.mesh.geometry.userData; if (menuWin.uh === uh && menuWin.uw === uw && gd.uh === uh && gd.uw === uw) return;
+  sizeWin(menuWin, uw, uh, 1); const Wm = (PANEL_W * uw) / UIW, H = (PANEL_W * uh) / UIW, g = new THREE.PlaneGeometry(Wm, H); g.translate(0, H / 2, 0); g.userData.uh = uh; g.userData.uw = uw;
+  menuWin.mesh.geometry.dispose(); menuWin.mesh.geometry = g; panelGrip.position.set(0, H + 0.014, 0.001); panelEdge(panelEdge.z);
+}
+sizePanel(S.vrPanelH || 880, S.vrPanelW || UIW);
+onSet.vrPanelH = (v) => sizePanel(v, S.vrPanelW);
+onSet.vrPanelW = (v) => sizePanel(S.vrPanelH, v);
 // the pointer: a solid beam (a 1-pixel line vanishes in the headset) drawn over everything, and a landing mark you can't miss
 const cursorDot = new THREE.Group(); cursorDot.renderOrder = 32; cursorDot.visible = false; scene.add(cursorDot);
 for (const [r0, r1, col, z] of [[0.0075, 0.0125, 0x0b0b0b, 0], [0.0085, 0.0115, 0xFFD400, 0.0002], [0, 0.0035, 0xE8212B, 0.0004]]) { const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 28), new THREE.MeshBasicMaterial({ color: col, depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide })); m.position.z = z; m.renderOrder = 32; cursorDot.add(m); }

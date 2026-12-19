@@ -27,7 +27,7 @@ function applyFonts() {
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);   // sentences and lists: a plain font, easiest to read (Shawn's fonts are for headers, buttons, names and links)
 // the panels are drawn on canvases, which don't wait for fonts: once Shawn's fonts are in, draw everything again
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); refreshButtons(); skDraw(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.44', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
+const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.45', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -118,7 +118,8 @@ const SETTINGS = [
     help: () => (S.material === 'paper' ? 'Paper: folds are printed as dashed lines, thickness is ignored.' : 'The parts allow for the board’s thickness: folds and glued edges are pulled in so the outside comes out the size you modeled. For a laser, folds become score lines; the ones that bend the other way are perforated.' + (S.material === 'cardboard' ? ' Cardboard folds most cleanly along its ribs (the flutes), so lay parts with their folds running the same way as the ribs where you can.' : '')) },
   { id: 'thick', page: 'design', sec: 'Material', label: 'Thickness', type: 'choice', def: 0.1, show: () => S.material !== 'paper', opts: () => (THICK[S.material] || THICK.paper).map((t) => [t, t + ' mm' + (S.material === 'cardboard' && INCH[t] ? ' (' + INCH[t] + ')' : '')]) },
   { id: 'groundTrim', page: 'design', sec: 'Model', label: 'Cut flat at the ground', type: 'toggle', def: true, help: () => 'Anything pushed below the ground is cut off level with it, on screen and in the paper parts.' },
-  { id: 'vrPanelH', page: 'app', sec: 'Headset panels', label: 'Menu panel height', type: 'slider', min: 600, max: 1500, step: 20, def: 880, on: 'vr', fmt: (v) => Math.round((v / 900) * 30) + ' cm', help: () => 'Or pull the yellow handle on top of the panel up or down.' },
+  { id: 'vrPanelH', page: 'app', sec: 'Headset panels', label: 'Menu panel height', type: 'slider', min: 600, max: 1500, step: 20, def: 880, on: 'vr', fmt: (v) => Math.round((v / 900) * 30) + ' cm', help: () => 'Or pull the top edge of the panel (or the yellow handle on it) up or down.' },
+  { id: 'vrPanelW', page: 'app', sec: 'Headset panels', label: 'Menu panel width', type: 'slider', min: 700, max: 1500, step: 20, def: 900, on: 'vr', fmt: (v) => Math.round((v / 900) * 30) + ' cm', help: () => 'Or point at either side edge of the panel and pull it out or in.' },
   { id: 'panelsOnTop', page: 'app', sec: 'Headset panels', label: 'Panels show through the model', type: 'toggle', def: false, on: 'vr', help: () => 'Off: menus and popped-out panels sit in the room like real boards, so the model can pass in front of them. On: they always show on top.' },
   { id: 'avatarLook', page: 'app', sec: 'Players', label: 'Other players in headsets look like', type: 'choice', def: 'headset', opts: [['headset', 'Headset + controllers'], ['facectl', 'Block face + controllers'], ['face', 'Block face + hands']] },
   { id: 'ctrlCol', page: 'app', sec: 'Colours', label: 'Controller colour', type: 'choice', def: 'gold', opts: [['gold', 'Shiny gold'], ['#FFD400', 'Yellow'], ['#ffffff', 'White'], ['#FF6A00', 'Orange'], ['#FF0000', 'Red'], ['#FF0A8C', 'Pink'], ['#8A00FF', 'Purple'], ['#0047FF', 'Blue'], ['#00C2FF', 'Sky'], ['#00D23C', 'Green'], ['#1a1a1a', 'Black']] },
@@ -782,6 +783,10 @@ function xrFrame(dt, L, R) {
     vO.setFromMatrixPosition(R.obj.matrixWorld); vD.set(0, 0, -1).transformDirection(R.obj.matrixWorld); raycaster.set(vO, vD); raycaster.far = 1.2;
     for (const w of visibleWins()) { w.mesh.updateMatrixWorld(true); const h = raycaster.intersectObject(w.mesh, false)[0]; if (h && h.uv && (!hit || h.distance < hit.distance)) { hit = h; hitW = w; } }
   }
+  if (!xs.held && !xs.brush && !xs.moveWin && !xs.uiWin && !xs.panelDrag && hitW === menuWin && hit && hit.uv) {   // any edge of the menu panel: point at it (a yellow bar shows) and pull
+    const u = hit.uv, ex = 24 / menuWin.uw, ey = 24 / menuWin.uh, z = u.y > 1 - ey ? 'top' : u.x > 1 - ex ? 'right' : u.x < ex ? 'left' : null;
+    panelEdge(z); if (z) { if (down) { xs.panelDrag = z; buzz(0.3, 15); } hitW = null; }   // (the click is the edge's, not the menu's)
+  } else if (!xs.panelDrag) panelEdge(null);
   if (!xs.held && !xs.brush && !xs.moveWin && !xs.uiWin && menuWin.mesh.visible) {   // the yellow handle on top of the menu panel: pull it to make the panel taller or shorter
     panelGrip.updateMatrixWorld(true); const gh2 = raycaster.intersectObject(panelGrip, true)[0], over = !!gh2 && (!hit || gh2.distance < hit.distance + 0.01);
     panelGrip.userData.fill.material.color.set(over || xs.panelDrag ? '#FFE45C' : '#FFD400'); panelGrip.scale.setScalar(over || xs.panelDrag ? 1.25 : 1);
@@ -791,8 +796,11 @@ function xrFrame(dt, L, R) {
   if (xs.panelDrag) {
     if (trig) { const m = menuWin.mesh; m.updateMatrixWorld(true); const pn = new THREE.Plane().setFromNormalAndCoplanarPoint(new THREE.Vector3(0, 0, 1).transformDirection(m.matrixWorld), m.getWorldPosition(new THREE.Vector3())), p = new THREE.Vector3();
       vO.setFromMatrixPosition(R.obj.matrixWorld); vD.set(0, 0, -1).transformDirection(R.obj.matrixWorld);
-      if (new THREE.Ray(vO, vD).intersectPlane(pn, p)) { const y = m.worldToLocal(p).y; S.vrPanelH = clamp(((y - 0.014) / PANEL_W) * UIW, 600, 1500); sizePanel(S.vrPanelH); } }
-    else { xs.panelDrag = false; set('vrPanelH', Math.round(S.vrPanelH)); }
+      if (new THREE.Ray(vO, vD).intersectPlane(pn, p)) { const lp = m.worldToLocal(p);
+        if (xs.panelDrag === 'left' || xs.panelDrag === 'right') { S.vrPanelW = clamp(((2 * Math.abs(lp.x)) / PANEL_W) * UIW, 700, 1500); panelEdge(xs.panelDrag); }   // a side edge: wider or narrower, both sides together
+        else { S.vrPanelH = clamp(((lp.y - (xs.panelDrag === 'top' ? 0 : 0.014)) / PANEL_W) * UIW, 600, 1500); if (xs.panelDrag === 'top') panelEdge('top'); }
+        sizePanel(S.vrPanelH, S.vrPanelW); } }
+    else { const z = xs.panelDrag; xs.panelDrag = false; panelEdge(null); if (z === 'left' || z === 'right') set('vrPanelW', Math.round(S.vrPanelW)); else set('vrPanelH', Math.round(S.vrPanelH)); }
   } else if (xs.moveWin) {   // dragging a popped window by its title bar
     if (trig) { m1.copy(R.obj.matrixWorld).multiply(xs.moveWin.rel); m1.decompose(xs.moveWin.w.mesh.position, xs.moveWin.w.mesh.quaternion, xs.moveWin.w.mesh.scale); }
     else xs.moveWin = null;
