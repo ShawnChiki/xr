@@ -135,3 +135,15 @@ with that same first line, push.
 - **Body puppets** (`+ Body`): a puppet with `c.guide.rig`, empty head/lh/rh/body driver parts and a `skin` part. `rigRest` stands a figure in the guides; `rigBake` turns the skin part into SkinnedMeshes (4 nearest bones); `rigPose` solves the figure from the driver parts every frame (`rigTick`).
 - **Timelapse** (`TL`, EDIT › Timelapse): `meshChunk` calls `tlTouch`; every 8 s that something changed, `tlCapture` stores a step (changed chunks, layer strokes, figures, head/hand pose) in IndexedDB as `tl:<world>:<n>`. `tlMake` saves the design, replays the steps on an empty site, encodes MP4 (photo composite via `postPass`, circling or eye cameras), then loads the design back.
 - **Phone saving:** `postcardShare()` builds the JPEG inside the tap and opens the share sheet ("Save Image"); videos use `saveMP4()` ("Save Video").
+
+## A place from a walking video (v0.21, `yellow_alley.py` is the example)
+1. Frames: `ffmpeg -i clip.mov -vf fps=3 -q:v 2 work/images/f%03d.jpg` (iPhone video comes out upright, 1080 x 1920).
+2. `python3 dev/video/sfm_video.py work 1000` (pycolmap: one shared lens, sequential matching). Good run: every frame lined up, error under 1 px.
+3. `python3 dev/video/align.py work f049.jpg 1.45` levels it on the ground points, scales it from the phone's height, turns it so that
+   frame looks along -z, and writes `work/aligned.json` (every frame's camera in the place's frame, plus the point cloud).
+4. `python3 dev/video/planes.py work` finds the walls as straight lines in plan (`plan.png` to look at). Build the set in world metres from those.
+5. The main frame becomes `photo.jpg` with `Place(..., f35, cam_h, pitch, roll)` from its camera; other frames go in as `more` photos with
+   their cameras straight from `aligned.json` (`yellow_alley_views.py`). Check each with `python3 dev/overlay_view.py <place> out.jpg <photo number>`.
+- Live Photo clips (2 s or less, hardly any movement) are no better than a single photo: ask for the still or a walk.
+- `blur_faces.py` can blur a false face (it did on a bin): look at its report, and restore the frame if nobody is in it.
+- Chat uploads keep a video's date but not its GPS.
