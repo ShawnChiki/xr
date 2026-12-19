@@ -21,7 +21,7 @@ def _grow(M):
     G = M.copy(); G[1:] |= M[:-1]; G[:-1] |= M[1:]; G[:, 1:] |= M[:, :-1]; G[:, :-1] |= M[:, 1:]; return G
 
 
-def levels(pl, aligned, floors, cell=1.0, min_pts=2, thick=1.0, reach=80.0, skip=None, name='floor', below=BELOW, above=ABOVE, close=1):
+def levels(pl, aligned, floors, cell=1.0, min_pts=2, thick=1.0, reach=80.0, skip=None, name='floor', below=BELOW, above=ABOVE, close=1, min_cells=1):
     A = json.load(open(aligned)); P = np.array(A['pts']); xyz, col = P[:, :3], P[:, 3:]
     keep = np.linalg.norm(xyz, axis=1) < reach
     if skip is not None: keep &= ~skip(xyz)
@@ -35,6 +35,18 @@ def levels(pl, aligned, floors, cell=1.0, min_pts=2, thick=1.0, reach=80.0, skip
         M = ~M
         for _ in range(close): M = _grow(M)         # ...without growing the outline
         M = ~M
+        if min_cells > 1:                           # a real floor is a patch of some size; a blob of a few cells is something at floor height (a canopy, a table)
+            seen = np.zeros_like(M)
+            for i0, k0 in zip(*np.nonzero(M)):
+                if seen[i0, k0]: continue
+                stack, comp = [(i0, k0)], []; seen[i0, k0] = True
+                while stack:
+                    i, k = stack.pop(); comp.append((i, k))
+                    for di, dk in ((1, 0), (-1, 0), (0, 1), (0, -1)):
+                        a, b = i + di, k + dk
+                        if 0 <= a < size[0] and 0 <= b < size[1] and M[a, b] and not seen[a, b]: seen[a, b] = True; stack.append((a, b))
+                if len(comp) < min_cells:
+                    for i, k in comp: M[i, k] = False
         tone = np.median(c[q[:, 1] < f + 0.4], axis=0) if (q[:, 1] < f + 0.4).sum() > 5 else np.median(c, axis=0)
         hexc = '#%02x%02x%02x' % tuple(int(v) for v in tone)
         for k in range(size[1]):

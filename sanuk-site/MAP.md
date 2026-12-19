@@ -159,3 +159,9 @@ with that same first line, push.
 - Things a hand's width from the phone (the railing he films over) are never measured, and the cameras are only good to a few cm, which
   is a lot at half a metre: pick the thing's edges in several frames, fit a line per frame, and join them (that railing turned out bent).
 - A zoom change mid-clip puts those frames' cameras in the wrong place: leave them out.
+- **A phone tipped down** (filming a pool or a tabletop) has its own "up" tipped forward too, and the old levelling went 22 degrees wrong
+  on the Bronze pool (v0.25). `align.py` now takes up from the frames' sideways axes when he turned while filming (they stay level).
+  Add `sunk` when the floor he stood on is not the lowest thing in view. Check the size against a known object (a rope post is 0.95 m).
+- **Thin smooth things in water** (the pool's bronze pieces) never show up in the point cloud. `video/stems.py` finds them in the frames:
+  the pixel where a stem meets the water, on the level water plane, is where the piece stands. `dev/places/bronze_pool.py` is the example;
+  three of its pieces were picked by hand in the main photo (`by_hand`), the rest were found in several frames.
