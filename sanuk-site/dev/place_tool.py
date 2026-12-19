@@ -1,4 +1,4 @@
-"""Postcard Park place builder: turn one photo into a low-poly stage set that lines up with it.
+"""Sanuk Site place builder: turn one photo into a low-poly stage set that lines up with it.
 
 A place is a folder  places/<id>/  holding  photo.jpg  and  place.json  (the 3D set, in metres).
 The set is "anchored" to the photo: you point at a pixel and say how high (or how far) that spot is,

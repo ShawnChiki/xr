@@ -1,7 +1,7 @@
-"""Postcard Park test kit (the same kit as ChikiMovieMagic's): loads the real app in headless Chrome, with a hook into its insides.
+"""Sanuk Site test kit (the same kit as ChikiMovieMagic's): loads the real app in headless Chrome, with a hook into its insides.
 
     from kit import App
-    async with App() as app:                     # opens postcard-park/index.html (the working copy), with the first-time splash off
+    async with App() as app:                     # opens sanuk-site/index.html (the working copy), with the first-time splash off
         await app.ev("newCharacter('puppet')")    # any code, run INSIDE the app's module: every function and variable is reachable
         await app.ev("show.t")                     # returns JSON-able values
         await app.shot('x.png')                    # screenshot
@@ -16,11 +16,11 @@ import asyncio, base64, os, pathlib, subprocess, re
 from playwright.async_api import async_playwright
 
 HERE = pathlib.Path(__file__).resolve().parent
-APP = HERE.parent                      # postcard-park/
+APP = HERE.parent                      # sanuk-site/
 REPO = APP.parent                      # the xr repo
 THREE_VER = '0.170.0'
 THREE = pathlib.Path('/tmp/cmm-three/package')
-HOST = 'http://pcp.test/'
+HOST = 'http://sanuk.test/'
 
 def ensure_three():
     if (THREE / 'build' / 'three.module.js').exists(): return
@@ -57,14 +57,14 @@ class App:
                 return await r.fulfill(path=str(f), content_type='application/javascript') if f.exists() else await r.abort()
             if u.startswith(HOST):
                 rel = u[len(HOST):].split('?')[0].split('#')[0]
-                if rel == 'postcard-park/index.html': return await r.fulfill(body=html, content_type='text/html')
+                if rel == 'sanuk-site/index.html': return await r.fulfill(body=html, content_type='text/html')
                 f = REPO / rel
                 if f.is_file(): return await r.fulfill(path=str(f), content_type=MIME.get(f.suffix, 'application/octet-stream'))
                 return await r.fulfill(status=404, body='')
             return await r.abort()
         await self.page.route('**/*', route)
         self.page.on('pageerror', lambda e: self.errors.append(str(e)))
-        await self.page.goto(HOST + 'postcard-park/index.html?nosplash')
+        await self.page.goto(HOST + 'sanuk-site/index.html?nosplash')
         await self.page.wait_for_function('window.__cmmEval && window.__cmm', timeout=60000)
         await self.page.wait_for_timeout(1500)
         return self

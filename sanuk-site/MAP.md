@@ -1,4 +1,4 @@
-# Postcard Park: map of the code
+# Sanuk Site: map of the code
 
 Shawn's photos of real places become low-poly stage sets; he sculpts playgrounds into them in VR, climbs them,
 and puts the sculpture back into the photo. Read this before changing the app.
@@ -32,7 +32,7 @@ multiplayer, save format, and its list of traps. This file covers only what is n
   `postView()` (screen), `postcardSave()`.
 - **PLACE, MOVE and PHOTO pages**: `drawPlaces`, `drawMove`, `drawPhoto`, `pickPlace`.
 - **SYNC**: `SYNC`, `syncPush`, `syncPull`, `syncTake`, `syncTick`. Designs go to the `saves` branch of the xr repo
-  (`GHS.sbranch`, folder `postcard-park-saves/`), never to `main`, so saving does not rebuild the website.
+  (`GHS.sbranch`, folder `sanuk-site-saves/`), never to `main`, so saving does not rebuild the website.
   The token is the same one ChikiMovieMagic stores (`cmm-gh-token`).
 - **MOVE** (before `xrUpdate`): `moveMode()`, `setMoveMode`, `climbUpdate(pl, pr, dt, rightBusy, mode)`, `canHold`, `touchesPlace`, `groundUnder`.
   `xrUpdate` calls `climbUpdate` instead of `navUpdate` when the mode is not `fly`.
@@ -41,7 +41,8 @@ multiplayer, save format, and its list of traps. This file covers only what is n
 
 - `state.world.place` (place id), `.look` (`photo` | `plain`), `.placed` (the place whose light this design already took), `.locked`. All saved with the design.
 - `worldList` entries (My designs) also carry `gid`, `synced`, `place`, `cloud` (only on GitHub so far), `newer` (another device saved a newer copy).
-- IndexedDB is `postcardpark`; local settings share ChikiMovieMagic's `cmm.*` keys on purpose (same look, snap turn, fonts), plus `pcp-*` / `pcp.*`.
+- The app was first called Postcard Park: `postcard-park/` is now only a page that sends old links here and clears the old offline copy.
+- IndexedDB is still `postcardpark` (its first name, so designs saved before the rename stay); local settings share ChikiMovieMagic's `cmm.*` keys on purpose (same look, snap turn, fonts), plus `pcp-*` / `pcp.*`.
 - A place: `places/<id>/place.json` = `{cam:{h, pitch, fovy}, sun, sky, hemi, parts:[{name, kind, walk, col, v, i}]}`, metres, the ground under the
   photo spot at 0,0,0, the photo looking along -z. `kind`: `solid`, `ground`, `far` (flat cut-outs: not climbable, no shadows).
 
@@ -66,5 +67,5 @@ multiplayer, save format, and its list of traps. This file covers only what is n
 
 `python3 dev/smoke.py` must print OK (place lines up, both looks, the picture, climbing and gravity with pretend controllers, save / load,
 lock, sync with a pretend GitHub). `dev/kit.py` is the same headless kit as ChikiMovieMagic's.
-Ship: bump `VERSION`, smoke OK, `python3 dev/changes.py "Postcard Park vX.Y: <first line>" "- note"`, commit `index.html` + `changes.json`
+Ship: bump `VERSION`, smoke OK, `python3 dev/changes.py "Sanuk Site vX.Y: <first line>" "- note"`, commit `index.html` + `changes.json`
 with that same first line, push.

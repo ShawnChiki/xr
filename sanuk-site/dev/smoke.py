@@ -1,4 +1,4 @@
-"""Quick check after every change: Postcard Park loads with no errors and its own parts still work. Prints OK or what broke.
+"""Quick check after every change: Sanuk Site loads with no errors and its own parts still work. Prints OK or what broke.
 Covers: the place loads and lines up, both looks, clay, the picture (sculpture in, hidden behind the place, shadow on the ground,
 the rest untouched), climbing and gravity (with pretend controllers), save / load, the lock, and syncing (with a pretend GitHub)."""
 import asyncio, sys
