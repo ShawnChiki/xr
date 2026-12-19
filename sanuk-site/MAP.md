@@ -71,6 +71,8 @@ multiplayer, save format, and its list of traps. This file covers only what is n
    Pass `src=` the original upload: if its EXIF still has GPS, the place records `gps` and `taken`, and the site can be named from it
    (chat uploads usually lose it; ask Shawn where it was). Sites group his designs in APP › Files.
 3. Run it; look at the overlay it writes (the set's edges over the photo) and the plan view. Fix until the edges sit on the photo.
+   A photo taken from up high (a balcony) sets `cam.stand` in place.json to the floor height there, and adds that floor as a solid,
+   so the headset puts your feet on it (`placeFloor()`); `papaya_lot.py` is the example.
 4. Add the place to `places/index.json`. Bump `VERSION`, run the smoke test, commit.
 
 ## Traps
