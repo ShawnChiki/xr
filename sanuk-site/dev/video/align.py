@@ -18,6 +18,7 @@ for _ in range(3000):
     n /= nn; n = n if n @ up0 > 0 else -n
     if n @ up0 < math.cos(math.radians(25)): continue
     dist = np.abs((low - s[0]) @ n); thr = 0.02*np.linalg.norm(C.max(0) - C.min(0) + 1e-9) + 0.01*np.std(h)
+    if (((P - s[0]) @ n) < -4*thr).mean() > 0.015: continue   # the ground has (almost) nothing under it: a plane through awnings or car roofs does
     cnt = int((dist < thr).sum())
     if best is None or cnt > best[0]: best = (cnt, n, s[0], thr)
 cnt, n, p0, thr = best; inl = low[np.abs((low - p0) @ n) < thr]

@@ -147,3 +147,8 @@ with that same first line, push.
 - Live Photo clips (2 s or less, hardly any movement) are no better than a single photo: ask for the still or a walk.
 - `blur_faces.py` can blur a false face (it did on a bin): look at its report, and restore the frame if nobody is in it.
 - Chat uploads keep a video's date but not its GPS.
+- Timelapse clips work too, if he walked while filming (IMG_8133: 60 frames over 18 m; IMG_8135: 19 frames): use every frame.
+- Busy streets: `dev/video/site_from_video.py` builds the whole site in one go, with block massing from the points (`video/columns.py`;
+  things with nothing under 4 m float: lamp arms, billboards, wires). `align.py` only accepts a ground with nothing beneath it
+  (a plane through awnings fooled it once: the blocks floated a storey up).
+- Photos from a lens that bends lines (k over 0.005) are straightened and zoomed 5 percent; the place's lens is that much longer.
