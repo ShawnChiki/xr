@@ -127,3 +127,11 @@ multiplayer, save format, and its list of traps. This file covers only what is n
 lock, sync with a pretend GitHub). `dev/kit.py` is the same headless kit as ChikiMovieMagic's.
 Ship: bump `VERSION`, smoke OK, `python3 dev/changes.py "Sanuk Site vX.Y: <first line>" "- note"`, commit `index.html` + `changes.json`
 with that same first line, push.
+
+## Added Dec 19 (v0.13–v0.20)
+- **Phases:** PUPPETS, ACTION and EDIT (ChikiMovieMagic's code, always in this copy) are on the dial again. PHOTO is a page in EDIT (`goPhoto()`; `setPhase('photo')` redirects there). The edit timeline hides on the Photo page.
+- **VR trigger latch** (`VRT`): a stroke only starts from a press that began while aiming to draw (not on a menu, window edge, dice, 💧 eyedropper or ▦ texture button on the colour orb).
+- **Figures:** joint limits in `figLimb` (lim) and `figCone` (feet, wrists); shaped hands and feet in `figCaps` (each cap may carry its own squash axis); faces (`FIG_FACES`, `figFace`); paint dabs ride a cap's frame (`F.paint`, `figPaintAt`, `figPaintColors`); cel shading and outlines (`F.look`, `figMats`, `figOutline`). `F.prims.visible` must be a real boolean (three draws anything not `false`).
+- **Body puppets** (`+ Body`): a puppet with `c.guide.rig`, empty head/lh/rh/body driver parts and a `skin` part. `rigRest` stands a figure in the guides; `rigBake` turns the skin part into SkinnedMeshes (4 nearest bones); `rigPose` solves the figure from the driver parts every frame (`rigTick`).
+- **Timelapse** (`TL`, EDIT › Timelapse): `meshChunk` calls `tlTouch`; every 8 s that something changed, `tlCapture` stores a step (changed chunks, layer strokes, figures, head/hand pose) in IndexedDB as `tl:<world>:<n>`. `tlMake` saves the design, replays the steps on an empty site, encodes MP4 (photo composite via `postPass`, circling or eye cameras), then loads the design back.
+- **Phone saving:** `postcardShare()` builds the JPEG inside the tap and opens the share sheet ("Save Image"); videos use `saveMP4()` ("Save Video").
