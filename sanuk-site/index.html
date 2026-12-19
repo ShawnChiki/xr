@@ -255,7 +255,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '0.15';
+const VERSION = '0.16';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -4579,6 +4579,8 @@ function stamp(p, r, pressure){
   applyOp({t, L:stroke.L.id, p:[p.x,p.y,p.z], r: t==='spray' ? r*1.4 : r, s:clamp(0.35+0.65*pressure,0.02,1), col:(t==='paint' || t==='spray') && state.paintNoCol ? null : hexRgb(state.color), mt:brushMt(), fin:brushFin(), seed: t==='spray' ? Math.random()*1000 : 0}, stroke.map);
   if (t==='carve' && eraseInside(stroke.L, p, r)) stroke.strokesChanged = true;
   if ((t==='paint' || t==='spray') && recolorAt(stroke.L, p, r)) stroke.strokesChanged = true;
+  if ((t==='paint' || t==='spray') && !state.paintNoCol && FIG.list.length){ const L = stroke.L; L.group.updateMatrixWorld(true);
+    figPaintAt(L.group.localToWorld(p.clone()), (t==='spray' ? r*1.4 : r)*L.group.getWorldScale(V()).x, t==='spray'); }
 }
 function endStroke(cancel){
   PREV.want = true;
@@ -4588,6 +4590,7 @@ function endStroke(cancel){
     const parts = [];
     if (stroke.map.size) parts.push({type:'vox', L:L.id, map:stroke.map});
     if (stroke.strokesChanged) parts.push({type:'strokes', L:L.id, snap:stroke.snap});
+    if (stroke.figSnap) parts.push({type:'figs', snap:stroke.figSnap});   // paint on people
     if (parts.length) pushUndo(parts.length===1 ? parts[0] : {type:'multi', parts});
   } else if (stroke.kind==='doodle'){
     const s = stroke.s;
@@ -8186,11 +8189,11 @@ const FIG_STYLE = {   // radius times, per part; k: how much the parts melt toge
 const figStyle = F => FIG_STYLE[F && F.style] || FIG_STYLE.person;
 const FIG_COLS = ['#f2ede3', '#8e8e93', '#ff2d95', '#1e6bff', '#ffd400', '#34c759'];
 const FIG_HANDLE = {head:'#ffd400', hl:'#ff2d95', hr:'#ff2d95', fl:'#1e6bff', fr:'#1e6bff', hips:'#34c759', all:'#ffffff'};   // all: the white ball over the head picks up the whole figure
-const FIG = {list:[], group:new THREE.Group(), handles:new THREE.Group(), sel:null, grab:null, pose:'stand', h:1.7, col:FIG_COLS[0], style:'person', seq:0, ray:new THREE.Raycaster(),
+const FIG = {list:[], group:new THREE.Group(), handles:new THREE.Group(), sel:null, grab:null, pose:'stand', h:1.7, col:FIG_COLS[0], style:'person', look:{}, seq:0, ray:new THREE.Raycaster(),
   cyl:new THREE.CylinderGeometry(1, 1, 1, 12, 1, true), sph:new THREE.SphereGeometry(1, 14, 10), hUndoT:0, eyeMat:new THREE.MeshStandardMaterial({color:'#15151a', roughness:0.25})};
 FIG.group.name = 'figures'; FIG.handles.name = 'figure handles'; FIG.handles.visible = false; scene.add(FIG.group); scene.add(FIG.handles);
-try { const o = JSON.parse(localStorage.getItem('pcp.fig') || 'null'); if (o){ if (o.pose) FIG.pose = o.pose; if (o.h) FIG.h = o.h; if (o.col) FIG.col = o.col; if (o.style) FIG.style = o.style; } } catch(e){}
-const figKeep = () => { try { localStorage.setItem('pcp.fig', JSON.stringify({pose:FIG.pose, h:FIG.h, col:FIG.col, style:FIG.style})); } catch(e){} };
+try { const o = JSON.parse(localStorage.getItem('pcp.fig') || 'null'); if (o){ if (o.pose) FIG.pose = o.pose; if (o.h) FIG.h = o.h; if (o.col) FIG.col = o.col; if (o.style) FIG.style = o.style; if (o.look) FIG.look = o.look; } } catch(e){}
+const figKeep = () => { try { localStorage.setItem('pcp.fig', JSON.stringify({pose:FIG.pose, h:FIG.h, col:FIG.col, style:FIG.style, look:FIG.look})); } catch(e){} };
 const V3 = (a) => new THREE.Vector3().fromArray(a);
 const figById = id => FIG.list.find(F => F.id === id);
 const figSel = () => figById(FIG.sel);
@@ -8337,8 +8340,17 @@ function figSkinGeo(F){
     quad(vid[I(x-1,y-1,z)], vid[I(x,y-1,z)], vid[I(x,y,z)], vid[I(x-1,y,z)], !s0); }
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(pos, 3)); g.setIndex(idx); g.computeVertexNormals(); g.computeBoundingSphere(); return g;
 }
+// cel shading: three flat bands of light, like a cartoon
+const FIG_TOON = (() => { const tx = new THREE.DataTexture(new Uint8Array([70, 160, 255]), 3, 1, THREE.RedFormat); tx.minFilter = tx.magFilter = THREE.NearestFilter; tx.generateMipmaps = false; tx.needsUpdate = true; return tx; })();
+function figMats(F){
+  const cel = !!(F.look && F.look.cel); for (const m of [F.mat, F.skinMat]) if (m) m.dispose();
+  F.mat = cel ? new THREE.MeshToonMaterial({color:F.col, gradientMap:FIG_TOON}) : new THREE.MeshStandardMaterial({color:F.col, roughness:0.78, metalness:0});   // the posing bones
+  F.skinMat = cel ? new THREE.MeshToonMaterial({color:'#ffffff', vertexColors:true, gradientMap:FIG_TOON}) : new THREE.MeshStandardMaterial({color:'#ffffff', vertexColors:true, roughness:0.78, metalness:0});   // the skin: its colour and paint are in the mesh
+  if (F.prims) for (const m of F.prims.children) m.material = F.mat;
+  if (F.skin) F.skin.material = F.skinMat;
+}
 function figMakeObj(F){
-  F.mat = new THREE.MeshStandardMaterial({color:F.col, roughness:0.78, metalness:0});
+  figMats(F);
   F.obj = new THREE.Group(); F.obj.userData.fig = F.id; FIG.group.add(F.obj);
   F.prims = new THREE.Group(); F.obj.add(F.prims);
   F.eyes = [0, 1].map(() => { const e = new THREE.Mesh(FIG.sph, FIG.eyeMat); e.userData.fig = F.id; F.obj.add(e); return e; });   // eyes: you can always tell which way they face
@@ -8364,18 +8376,19 @@ function figShow(F){   // primitives while you pose it, the smooth skin once you
 }
 function figSkin(F){
   if (F.skin){ F.obj.remove(F.skin); F.skin.geometry.dispose(); }
-  F.skin = new THREE.Mesh(figStyle(F).prims ? new THREE.BufferGeometry() : figSkinGeo(F), F.mat); F.skin.userData.fig = F.id; F.obj.add(F.skin); figShow(F);
+  F.skin = new THREE.Mesh(figStyle(F).prims ? new THREE.BufferGeometry() : figSkinGeo(F), F.skinMat); F.skin.userData.fig = F.id; F.obj.add(F.skin);
+  figPaintColors(F); figOutline(F); figShow(F);
 }
-function figDispose(F){ if (F.skin) F.skin.geometry.dispose(); FIG.group.remove(F.obj); FIG.handles.remove(F.hd); F.mat.dispose(); for (const k in F.hm) F.hm[k].material.dispose(); }
+function figDispose(F){ if (F.skin) F.skin.geometry.dispose(); FIG.group.remove(F.obj); FIG.handles.remove(F.hd); F.mat.dispose(); F.skinMat.dispose(); if (F.olMat) F.olMat.dispose(); for (const k in F.hm) F.hm[k].material.dispose(); }
 function figBuild(o){   // from saved data (or a fresh pose): solve, make the meshes, wrap the skin
   const F = {id:o.id || ('f' + Date.now().toString(36) + (++FIG.seq)), H:o.H, col:o.col || FIG_COLS[0], style:o.style || 'person', pose:o.pose || 'stand', P:V3(o.P), t:V3(o.t), f:V3(o.f || [0,0,1]),
-    hl:V3(o.hl), hr:V3(o.hr), fl:V3(o.fl), fr:V3(o.fr), sw:{}, ed:{}, J:{}};
+    hl:V3(o.hl), hr:V3(o.hr), fl:V3(o.fl), fr:V3(o.fr), sw:{}, ed:{}, J:{}, paint:(o.paint || []).map(d => ({...d, l:[...d.l]})), look:{...(o.look || {})}};
   for (const k of ['hl','hr','fl','fr']){ if (o.sw && o.sw[k]) F.sw[k] = V3(o.sw[k]); if (o.ed && o.ed[k]) F.ed[k] = V3(o.ed[k]); }
   figMakeObj(F); figSolve(F, !o.sw); figSkin(F); FIG.list.push(F); return F;
 }
 const fr4 = v => +v.toFixed(4), a4 = v => [fr4(v.x), fr4(v.y), fr4(v.z)];
 function figData(F){ return {id:F.id, H:fr4(F.H), col:F.col, style:F.style, pose:F.pose, P:a4(F.P), t:a4(F.t), f:a4(F.f), hl:a4(F.hl), hr:a4(F.hr), fl:a4(F.fl), fr:a4(F.fr),
-  sw:Object.fromEntries(['hl','hr','fl','fr'].filter(k => F.sw[k]).map(k => [k, a4(F.sw[k])])), ed:Object.fromEntries(['hl','hr','fl','fr'].filter(k => F.ed && F.ed[k]).map(k => [k, a4(F.ed[k])]))}; }
+  sw:Object.fromEntries(['hl','hr','fl','fr'].filter(k => F.sw[k]).map(k => [k, a4(F.sw[k])])), ed:Object.fromEntries(['hl','hr','fl','fr'].filter(k => F.ed && F.ed[k]).map(k => [k, a4(F.ed[k])])), paint:(F.paint || []).map(d => ({...d, l:[...d.l]})), look:{...(F.look || {})}}; }
 function figSnap(){ return FIG.list.map(figData); }
 function figRestore(list){
   if (FIG.grab) FIG.grab = null;
@@ -8397,14 +8410,14 @@ function figFacing(F){ const f = figFrame(F).f; const h = new THREE.Vector3(f.x,
 function figPlace(base, toward){
   if (state.world.locked){ toast('This design is locked. APP › Files › Unlock'); return null; }
   figUndo();
-  const o = figPoseData(FIG.pose, base, toward, FIG.h); o.col = FIG.col; o.style = FIG.style;
+  const o = figPoseData(FIG.pose, base, toward, FIG.h); o.col = FIG.col; o.style = FIG.style; o.look = {...FIG.look};
   const F = figBuild(o); FIG.sel = F.id; sceneDirty = true; requestUI(); return F;
 }
 function figReplace(F, o){   // swap a figure for new data, same id, same spot in the list
   const i = FIG.list.indexOf(F); figDispose(F); FIG.list.splice(i, 1);
   const N = figBuild({...o, id:F.id}); FIG.list.splice(FIG.list.indexOf(N), 1); FIG.list.splice(i, 0, N); FIG.sel = N.id; sceneDirty = true; requestUI(); return N;
 }
-function figApplyPose(F, id){ figUndo(); figReplace(F, {...figPoseData(id, figBase(F), figFacing(F), F.H), col:F.col, style:F.style}); }
+function figApplyPose(F, id){ figUndo(); figReplace(F, {...figPoseData(id, figBase(F), figFacing(F), F.H), col:F.col, style:F.style, paint:F.paint, look:F.look}); }
 function figRestyle(F, st){ figUndo(); F.style = st; figSkin(F); sceneDirty = true; PREV.want = true; requestUI(); }
 function figResize(F, H){   // (keeps which way its feet and hands point)
   const now = performance.now(); if (now - FIG.hUndoT > 1200) figUndo(); FIG.hUndoT = now;
@@ -8422,7 +8435,52 @@ function figCopy(F){ figUndo(); const d = figData(F), side = figFrame(F).r.setY(
   const N = figBuild({...d, id:null, P:mv(d.P), hl:mv(d.hl), hr:mv(d.hr), fl:mv(d.fl), fr:mv(d.fr)}); FIG.sel = N.id; sceneDirty = true; requestUI(); }
 function figDelete(F){ if (!F) return; figUndo(); if (FIG.grab && FIG.grab.F === F) FIG.grab = null; figDispose(F); FIG.list.splice(FIG.list.indexOf(F), 1);
   FIG.sel = FIG.list.length ? FIG.list[FIG.list.length-1].id : null; sceneDirty = true; toast('Figure deleted'); requestUI(); }
-function figRecolor(F, col){ figUndo(); F.col = col; F.mat.color.set(col); sceneDirty = true; requestUI(); }
+function figRecolor(F, col){ figUndo(); F.col = col; F.mat.color.set(col); figPaintColors(F); sceneDirty = true; requestUI(); }
+function figSetLook(F, patch){ figUndo(); F.look = {...(F.look || {}), ...patch}; figMats(F); figOutline(F); figShow(F); sceneDirty = true; PREV.want = true; requestUI(); }
+
+// ---- paint on people: each dab rides the part it landed on (where along it, and which side), so it stays put through any pose
+function figCapFrame(c, fw){ const a = c[0], u = c[1].clone().sub(a), len = u.length(); if (len < 1e-6) u.set(0,1,0); else u.divideScalar(len);
+  const x1 = figOrth((c[6] || fw).clone(), u); return {a, u, x1, x2:new THREE.Vector3().crossVectors(u, x1)}; }
+function figDabW(F, d, caps){ const fr = figCapFrame(caps[d.c] || caps[0], F.J.fw), H = F.H; return fr.a.clone().addScaledVector(fr.u, d.l[0]*H).addScaledVector(fr.x1, d.l[1]*H).addScaledVector(fr.x2, d.l[2]*H); }
+function figPaintColors(F, from = 0){   // the skin's colours: the figure's colour with its paint on top (from: only the newest dabs, on what's there)
+  const sk = F.skin; if (!sk || !sk.geometry.attributes.position) return;
+  const pos = sk.geometry.attributes.position, n = pos.count; let ca = sk.geometry.attributes.color;
+  if (!ca || ca.count !== n){ ca = new THREE.BufferAttribute(new Float32Array(n*3), 3); sk.geometry.setAttribute('color', ca); from = 0; }
+  const caps = figCaps(F), base = new THREE.Color(F.col), v = new THREE.Vector3(), cur = new THREE.Color();
+  const P = (F.paint || []).slice(from).map(d => ({p:figDabW(F, d, caps), r:d.r*F.H, c:new THREE.Color(d.col), s:d.s}));
+  for (let i = 0; i < n; i++){ v.fromBufferAttribute(pos, i); if (from) cur.fromBufferAttribute(ca, i); else cur.copy(base);
+    for (const d of P){ const dist = v.distanceTo(d.p); if (dist >= d.r) continue; cur.lerp(d.c, d.s ? 0.5*(1 - dist/d.r)**2 : Math.min(1, (d.r - dist)/(0.3*d.r))); }
+    ca.setXYZ(i, cur.r, cur.g, cur.b); }
+  ca.needsUpdate = true;
+}
+function figPaintAt(p, r, soft){   // Paint (hard edge) or Spray (soft) on whoever the brush touches
+  let any = false;
+  for (const F of FIG.list){
+    if (!F.skin || figStyle(F).prims || !(F.skin.geometry.attributes.position)) continue;   // wooden and stick figures have no skin to paint
+    const caps = figCaps(F); let best = -1, bd = Infinity;
+    caps.forEach(([a, b, ra, rb], i) => { const ab = b.clone().sub(a), h = clamp(p.clone().sub(a).dot(ab)/Math.max(1e-9, ab.lengthSq()), 0, 1), d = a.clone().addScaledVector(ab, h).distanceTo(p) - (ra + (rb - ra)*h); if (d < bd){ bd = d; best = i; } });
+    if (bd > r) continue;
+    const fr = figCapFrame(caps[best], F.J.fw), q = p.clone().sub(fr.a), H = F.H, l = [q.dot(fr.u)/H, q.dot(fr.x1)/H, q.dot(fr.x2)/H], col = state.color;
+    F.paint = F.paint || []; const last = F.paint[F.paint.length - 1];
+    if (last && last.col === col && last.c === best && Math.hypot(last.l[0] - l[0], last.l[1] - l[1], last.l[2] - l[2])*H < 0.3*r) continue;   // (no dab right on top of the last one)
+    if (F.paint.length >= 1500){ if (!F._fullT || performance.now() - F._fullT > 4000){ F._fullT = performance.now(); toast('That figure is fully painted (1500 dabs). Undo some, or paint another one'); } continue; }
+    if (stroke && !stroke.figSnap) stroke.figSnap = figSnap();   // one undo takes the stroke's paint off
+    F.paint.push({c:best, l:l.map(fr4), r:fr4(r/H), col, s:soft ? 1 : 0});
+    figPaintColors(F, F.paint.length - 1); any = true;
+  }
+  if (any){ sceneDirty = true; PREV.want = true; } return any;
+}
+// ---- an ink line round a figure: every edge, or just the silhouette against what's behind it (like the puppets' outline)
+function figOutline(F){
+  const L = F.look || {}, on = (L.ol === 'line' || L.ol === 'sil') && F.skin && F.skin.geometry.attributes.normal && !figStyle(F).prims, sil = on && L.ol === 'sil', ref = sil ? (FIG.list.indexOf(F) % 250 + 250) % 250 + 1 : 0;
+  if (F.ol){ F.ol.parent && F.ol.parent.remove(F.ol); F.ol = null; }
+  const m = F.skinMat; m.stencilWrite = !!ref; m.stencilRef = ref; m.stencilFunc = THREE.AlwaysStencilFunc; m.stencilZPass = ref ? THREE.ReplaceStencilOp : THREE.KeepStencilOp;
+  if (!on) return;
+  const M = F.olMat || (F.olMat = outlineMat()); M.uniforms.uW.value = L.olW || 0.0035; M.uniforms.uCol.value.set(L.olCol || '#111111');
+  M.stencilWrite = sil; M.stencilRef = ref; M.stencilFunc = sil ? THREE.NotEqualStencilFunc : THREE.AlwaysStencilFunc;
+  const o = new THREE.Mesh(F.skin.geometry, M); o.userData.isOutline = true; o.userData.fig = F.id; o.raycast = () => {}; o.frustumCulled = false; o.renderOrder = sil ? 5 : 0;
+  F.skin.add(o); F.ol = o;
+}
 // grabbing: a hand, a foot, the head, the hips, or the whole body
 function figGrabStart(F, part, at){
   if (state.world.locked){ toast('This design is locked. APP › Files › Unlock'); return false; }
@@ -8466,13 +8524,13 @@ function figPlaceVR(tip){
 }
 function figGripVR(tip, R, limbs = true){
   const s = rig.scale.x, h = limbs ? figNearest(tip, Math.max(0.07*s, 0.05*FIG.h)) : null;
-  if (h){ if (figGrabStart(h.F, h.part, tip)){ FIG.grab.q0inv = R.grip.getWorldQuaternion(new THREE.Quaternion()).invert(); pulse('right', 0.5, 30); return true; } return false; }
+  if (h){ if (figGrabStart(h.F, h.part, tip)){ FIG.grab.q0inv = R.grip.getWorldQuaternion(new THREE.Quaternion()).invert(); if (FIG.grab.part === 'body') FIG.grab.M0inv = unscaled(R.grip).invert(); pulse('right', 0.5, 30); return true; } return false; }   // (the white ball lifts the whole body: it needs the hand's start too, or every frame after threw and the headset froze)
   const F = figBodyAt(tip, 0.03*s); if (!F) return false;
   if (!figGrabStart(F, 'body', tip)) return false; FIG.grab.M0inv = unscaled(R.grip).invert(); pulse('right', 0.5, 30); return true;
 }
 function figGrabMoveVR(R){
   const g = FIG.grab; if (!g) return;
-  if (g.part === 'body'){ figGrabMove(null, unscaled(R.grip).multiply(g.M0inv)); return; }
+  if (g.part === 'body'){ if (!g.M0inv) g.M0inv = unscaled(R.grip).invert(); figGrabMove(null, unscaled(R.grip).multiply(g.M0inv)); return; }
   const tip = new THREE.Vector3().set(0, -0.01, -0.07); R.grip.updateMatrixWorld(true); R.grip.localToWorld(tip);
   figGrabMove(tip, null, g.q0inv ? R.grip.getWorldQuaternion(new THREE.Quaternion()).multiply(g.q0inv) : null);
 }
@@ -8514,13 +8572,18 @@ function drawFigIcon(id, cx, by, sz, col){   // a little stick figure of the pos
 }
 function drawFigures(X, W){
   txt('Figures', X, 100, 26);
-  const F = figSel(), cw = (W - 24)/4, ch = 64;
+  const F = figSel(), cw = (W - 24)/4, ch = 56;
   FIG_POSES.forEach(([id, name], i) => { const x = X + (i%4)*(cw + 8), y = 116 + Math.floor(i/4)*(ch + 6), on = id === FIG.pose;
     rr(x, y, cw, ch, 10, on ? UI.yellow : UI.off); drawFigIcon(id, x + cw/2 - 5, y + ch - 18, 40, on ? '#111' : '#fff');
     uiNest++; txt(name, x + cw/2, y + ch - 8, 11, on ? '#111' : UI.hint, 'center', 700); uiNest--;
     hit(x, y, cw, ch, () => { FIG.pose = id; figKeep(); if (F) figApplyPose(F, id); requestUI(); }); });
   let y = 116 + Math.ceil(FIG_POSES.length/4)*(ch + 6) + 4;
   { const sw5 = (W - 4*6)/5; FIG_STYLES.forEach(([id, n], i) => button(X + i*(sw5 + 6), y, sw5, 34, n, (F ? F.style : FIG.style) === id, () => { FIG.style = id; figKeep(); const S = figSel(); if (S && S.style !== id) figRestyle(S, id); requestUI(); }, UI.teal)); y += 44; }
+  { const lk = (F ? F.look : FIG.look) || {}, set = patch => { FIG.look = {...FIG.look, ...patch}; figKeep(); const S = figSel(); if (S) figSetLook(S, patch); else requestUI(); };
+    const b5 = (W - 4*6 - 10)/5; let x = X;
+    [['Soft', !lk.cel, {cel:false}], ['Cel', !!lk.cel, {cel:true}]].forEach(([n, on, p]) => { button(x, y, b5, 34, n, on, () => set(p), UI.violet); x += b5 + 6; }); x += 10;
+    [['No line', !lk.ol || lk.ol === 'off', {ol:'off'}], ['Ink line', lk.ol === 'line', {ol:'line'}], ['Outline', lk.ol === 'sil', {ol:'sil'}]].forEach(([n, on, p]) => { button(x, y, b5, 34, n, on, () => set(p), UI.pink); x += b5 + 6; });
+    y += 44; }
   slider(X, y, W, 'Height  ' + FIG.h.toFixed(2) + ' m', FIG.h, 0.8, 2.1, v => { FIG.h = Math.round(v*20)/20; figKeep(); const S = figSel(); if (S && Math.abs(S.H - FIG.h) > 1e-3) figResize(S, FIG.h); }, UI.orange); y += 52;
   const t3 = (W - 16)/3;
   [['Kid', 1.2], ['Teen', 1.55], ['Adult', 1.75]].forEach(([n, h], i) => button(X + i*(t3 + 8), y, t3, 34, n + ' ' + h.toFixed(2), Math.abs(FIG.h - h) < 0.01, () => { FIG.h = h; figKeep(); const S = figSel(); if (S) figResize(S, h); requestUI(); }, UI.orange)); y += 46;
@@ -8530,8 +8593,8 @@ function drawFigures(X, W){
     button(X, y, q, 40, '⟲ Turn', false, () => figTurn(F, 20), UI.blue); button(X + q + 8, y, q, 40, 'Turn ⟳', false, () => figTurn(F, -20), UI.blue);
     button(X + 2*(q + 8), y, q, 40, 'Copy', false, () => figCopy(F), UI.violet); button(X + 3*(q + 8), y, q, 40, 'Delete', false, () => figDelete(F), UI.red); y += 52; }
   const vr = renderer.xr.isPresenting;
-  para(vr ? ['Trigger: put one down. Grip a ball to pose it:', 'yellow head, pink hands, blue feet, green hips.', 'The white ball over the head picks it all up.', 'B while holding one deletes it.']
-          : ['Click: put one down. Drag a ball to pose it:', 'yellow head, pink hands, blue feet, green hips.', 'The white ball over the head moves it all.', 'Pose, style, colour: the one you touched last.'], X, y + 4, 13);
+  para(vr ? ['Trigger: put one down. Grip a ball to pose it (white', 'ball: the whole figure). B while holding deletes it.', 'Sculpt › Paint or Spray paints on people.']
+          : ['Click: put one down. Drag a ball to pose it (white', 'ball: the whole figure). Sculpt › Paint or Spray', 'paints on people. Changes go to the last one touched.'], X, y + 4, 13);
 }
 
 // a design's little preview for Files: its PHOTO picture, 150 px wide, as a JPEG
@@ -18535,6 +18598,10 @@ function setAspect(a){
   sizeBigScreen(true); sizePreview(); requestUI();
 }
 let previewFlip = false, prevN = 0, lastUIDraw = 0;
+// a mistake in the headset's hand handling must never freeze the headset: let go of whatever was held, say so once, keep drawing frames
+let xrFaultT = 0;
+function xrFault(e){ console.error('xr', e); try { if (FIG.grab){ const g = FIG.grab; FIG.grab = null; g.F.only = null; figReplace(g.F, g.snap); } } catch(e2){}
+  if (performance.now() - xrFaultT > 5000){ xrFaultT = performance.now(); toast('Something went wrong with that grab, so it was let go. Tell Claude what you were doing'); } }
 renderer.setAnimationLoop(() => {
   wobbleRestore(); for (const o of thirdsOn) o.visible = !!state.thirds; if (guides.visible) sizeGuides(selChar());
   for (let i=0;i<xrRays.length;i++) if (xrRays[i].userData.bare){ xrRays[i].visible = false; xrGrips[i].visible = false; }   // a bare hand stands in for a resting controller: keep its pose off everything
@@ -18544,7 +18611,7 @@ renderer.setAnimationLoop(() => {
   const tdt = Math.min(raw, 0.25);
   if (state.toastT > 0){ state.toastT -= tdt; if (state.toastT <= 0) requestUI(); }
   const xr = renderer.xr.isPresenting;
-  if (xr){ sheetViz.visible = false; netFollowHost(); xrCameraUpdate(); xrUpdate(dt); btnColorT += raw; if (btnColorT > 0.5){ btnColorT = 0; for (const h of ['left','right']) if (ctrl[h]) colorButtons(ctrl[h].grip); } } else desktopUpdate(dt);
+  if (xr){ sheetViz.visible = false; netFollowHost(); xrCameraUpdate(); try { xrUpdate(dt); } catch(e){ xrFault(e); } btnColorT += raw; if (btnColorT > 0.5){ btnColorT = 0; for (const h of ['left','right']) if (ctrl[h]) colorButtons(ctrl[h].grip); } } else desktopUpdate(dt);
   updateRecording(tdt); updatePlay(tdt); audioPendingTick(); tickPulls(tdt);
   if (show.music && show.music.song >= 0 && !songBufs.has(show.music.song)) songBuf(show.music.song);   // have it ready before you press play
   if (state.warmSongs && !songBusy.size && !show.rec && !rec && !exporting && !show.playing && !play){ const j = SONGS.findIndex((S, k) => S.compose && !songKept.has(k) && !songBufs.has(k)); if (j >= 0) songBuf(j, true); else state.warmSongs = false; }   // after you open Music: compose the rest quietly, once
