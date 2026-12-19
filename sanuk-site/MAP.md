@@ -27,6 +27,17 @@ multiplayer, save format, and its list of traps. This file covers only what is n
   design's place if needed, applies the look), `placeDefaults()` (a fresh design takes the place's sun and sky), `placeHome()` (the photo spot),
   `placeDepth()` (what the photo spot can see), `placeTick()`. The wrap look is one shader (`PLACE_VERT` / `PLACE_FRAG`): it projects the photo
   from the photo camera `PLACE.cam`, and anything the photo spot could not see keeps its plain colour.
+- **A site's photos**: `place.json` `more` lists its other photos (`photo`, `w`, `h`, `cam` with `x`, `h`, `z`, `yaw`, `pitch`, `roll`, `fovy`,
+  `stand`); `PLACE.views` holds them all (the first photo first) and `PLACE.vi` the one showing (remembered per site, `pcp.view.<id>`).
+  `setPlaceView(i)` swaps `PLACE.data`'s `photo / w / h / cam` for that photo's, so everything reading `d.cam`, `d.w`, `d.h` follows; it
+  renews the texture, `placeCamSetup()` (camera Euler order YXZ), `placeFrame()`, `placeDepth()`. `placeRigHome()` puts the headset at that
+  photo's spot, facing its way. Flip: PLACE page ◀ ▶ (headset too), the preview's `1/3 ▸`, the phone's 📷 button, the live picture's bar.
+- **LIVE PICTURE** (before MOVE IT ALL): `LP`, `livePic(on)`, `livePicFrame(W, H)`: the PHOTO picture filling the screen, drawn every frame by
+  `postPass` instead of the main view (it draws the shadow map itself). `#lp` / `#lpBar` (tap to show, fades after 3.5 s), a screen wake lock,
+  `LP.hands` shows the headset player's controllers (other players' avatars, heads and menus hidden). Opened from 📷 Live picture in the top
+  bar or ⛶ under the preview. `updPhoneBits()` keeps the photo counters and toggles current.
+- **Phone layout** (`PHONE`): top bar (name, 📷 Live, ☁), `#phtabs` (the phases as tabs, like Chiki Kit), the view, `#split` (drag: view ↔ menu,
+  `phoneUI.view`, saved as `pcp.phoneview`; double-tap flips big / half), `#sheet` (the menus). `#phonebar` sits at the view's bottom left.
 - **PHOTO** (before "views"): `postcardRender()` returns a canvas. One render from `PLACE.cam`: the place as depth only, the sculpture lit by
   the sun, `PLACE.catch` (shadow catchers, `postShadowMat`) for its shadow, then laid over the photo by `postQuad`. `postcard()`, `postBoard()` (VR),
   `postView()` (screen), `postcardSave()`.
@@ -48,7 +59,8 @@ multiplayer, save format, and its list of traps. This file covers only what is n
   upright matrix (`allUp`: translate, turn round y, uniform size); one `multi` undo (`rest` per layer, `figs`, `lightps`). Headset: grip with
   Move it all on (`allGripVR`, right stick sizes); screen: drag on a level plane, buttons on BUILD › Move (`drawMoveAll`).
 - **The headset menu's size** (`MENU_VR`): point at any edge and drag (`vrMenuEdge`, `vrMenuDragStart/To/End`); `vrMenuApply` sets `uiSize`
-  and the menu mesh; saved as `pcp.vrmenu`; the desktop size comes back on sessionend.
+  and the menu mesh; saved as `pcp.vrmenu`; the desktop size comes back on sessionend. A bigger menu means more room, same text size.
+  While dragging, `onPanel` stays true so the trigger doesn't also draw.
 - Photo renders always run with the lights at their true strength (`postPass` undoes `lightViewScale`, which the headset view applies
   for your size); the headset preview renders after `lightViewScale(1)`.
 - **MOVE** (before `xrUpdate`): `moveMode()`, `setMoveMode`, `climbUpdate(pl, pr, dt, rightBusy, mode)`, `canHold`, `touchesPlace`, `groundUnder`.
@@ -73,7 +85,11 @@ multiplayer, save format, and its list of traps. This file covers only what is n
 3. Run it; look at the overlay it writes (the set's edges over the photo) and the plan view. Fix until the edges sit on the photo.
    A photo taken from up high (a balcony) sets `cam.stand` in place.json to the floor height there, and adds that floor as a solid,
    so the headset puts your feet on it (`placeFloor()`); `papaya_lot.py` is the example.
-4. Add the place to `places/index.json`. Bump `VERSION`, run the smoke test, commit.
+4. More photos of the same site: `dev/view_tool.py` fits each one's camera to the set from pairs of matching spots (first photo pixel ↔ new
+   photo pixel; spots on things the set has, not bushes). It writes `view<N>.jpg` and the `more` entry and a check picture; hold the height and
+   lens (`fix=('h','lf')`) when the photo was taken from the same spot. Judge it with a filled view, not the wireframe (the wireframe's back
+   edges look wrong when it isn't). Keep the pairs in `dev/places/<id>_views.py`. `place_tool.save()` keeps `more` when the set is rebuilt.
+5. Add the place to `places/index.json`. Bump `VERSION`, run the smoke test, commit.
 
 ## Traps
 
@@ -82,6 +98,8 @@ multiplayer, save format, and its list of traps. This file covers only what is n
 - The backdrop sphere shows the photo only where the photo spot saw no set piece; give it the depth map (`placeDepth`) or it vanishes.
 - Shadows are on in the renderer but nothing casts or receives except during `postcardRender` (which sets and clears the flags).
 - The three movement ways only apply in the headset; `moveMode()` is always `fly` on a screen. In climb and gravity the hands hold on, so grip does not pick up blocks or doodles.
+- A canvas texture keeps the size of its first upload: when a window's canvas changes size, `dispose()` its texture (`uiSize` does) or it
+  just stretches the old picture.
 - Everything in ChikiMovieMagic's trap list still applies.
 
 ## Testing and shipping

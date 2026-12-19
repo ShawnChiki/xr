@@ -184,6 +184,10 @@ class Place:
                    cam=dict(h=self.ch, pitch=round(math.degrees(self.pitch), 3), fovy=round(self.fovy, 3)),
                    sun=self.sun, sky=self.sky, hemi=self.hemi, parts=self.parts)
         if self.gps: out['gps'] = [round(self.gps[0], 5), round(self.gps[1], 5)]
+        old = self.dir / 'place.json'
+        if old.exists():   # the site's other photos (added by view_tool.py) stay with it when the set is rebuilt
+            more = json.loads(old.read_text()).get('more')
+            if more: out['more'] = more
         if self.taken: out['taken'] = self.taken
         (self.dir / 'place.json').write_text(json.dumps(out, separators=(',', ':')) + '\n')
         th = self.photo.copy(); th.thumbnail((240, 320)); th.save(self.dir / 'thumb.jpg', quality=78)
