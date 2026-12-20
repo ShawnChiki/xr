@@ -75,6 +75,11 @@ self.addEventListener('fetch', e => {
     e.respondWith(fetch(req).then(r => { if (r.ok) caches.open(CACHE).then(c => c.put(req, r.clone())); return r; }).catch(() => caches.match(req, {ignoreSearch:true, ignoreVary:true}).then(r => r || Response.error())));
     return;
   }
+  // the brush pictures in the Doodle menu: online first, the saved copy when offline
+  if (url.origin === location.origin && /\/brushes\/[\w-]+\.jpg$/.test(url.pathname)){
+    e.respondWith(fetch(req).then(r => { if (r.ok){ const cp = r.clone(); caches.open(CACHE).then(c => c.put(req, cp)); } return r; }).catch(() => caches.match(req, {ignoreSearch:true, ignoreVary:true}).then(r => r || Response.error())));
+    return;
+  }
   // three.js, the video muxers, controller models: versioned, never change, so the saved copy is used first
   if (req.url.startsWith(CDN)){
     e.respondWith(caches.match(req.url, {ignoreSearch:true, ignoreVary:true}).then(hit => hit || fetch(req).then(r => {

@@ -85,3 +85,7 @@ Add a check to `smoke.py` whenever you fix a bug, so it stays fixed.
 3. `python3 dev/changes.py "ChikiMovieMagic vNNN: <first line>" "- <note>" "- <note>"` adds the version to the in-app Updates list
    (with no arguments it fills in any committed versions it's missing).
 4. Commit index.html + changes.json with that same message, then push.
+
+## Doodle menu families with pictures (v665)
+- `DOODLE_CATS` = Shawn's families from the brush library artifact (same as Sanuk Site's, minus Sanuk-only brushes); `OLD_CATS` only picks quips.
+- `brushTile()` / `brushImg(id)`: brush buttons with pictures from `brushes/<id>.jpg` (240×180). Make them with `python3 dev/brush_shots.py out/ [ids]` then resize. sw.js keeps them for offline.
