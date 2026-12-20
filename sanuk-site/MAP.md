@@ -223,3 +223,7 @@ with that same first line, push.
 - New `inflate` brush (`buildInflate`): one custom mesh, rings from pathFrames, segments of r*4.4 pinched at the joins, 6 gores (bold colour / white, or your colour / lighter with tint), seams darkened in vertex colour, rounded closed ends. In Lines, TINTABLE.
 - `mergeColored(parts)` merges geometries with position/normal/color into one.
 - Fries: no red cartons. Dream clouds: 3 puffs, ico detail 1, flat shaded. Vines: no tendrils, fewer leaves, lower poly. Gummy: no sugar, end balls merged (1 draw call).
+
+## v0.34 photo size/format, timelapse sync
+- `POST.size` '2k'|'4k' (pcp.postsize), `POST.fmt` 'jpg'|'png' (pcp.postfmt), `postMime()`. 4K = long side 3840, upscaling the site photo if smaller; Quest stays 2K. File name carries the pixel size.
+- Timelapse steps ride along with sync: `tlPack(wid)` gzips all steps (CompressionStream) into `sanuk-site-saves/timelapse/<gid>.gz`; the index entry gets `tl:<steps>`. syncPush adds it when the local count grew by 8+ (or on a forced push) and is not shorter than the cloud's. `tlFromCloud(wid)` (called by `tlOpen` when this device has 0 steps) downloads and unpacks it once per session (`TLC.tried`). `GHS.api(..., {bytes:true})` returns raw bytes. syncTick also asks for a push when the timelapse grew.
