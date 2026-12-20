@@ -260,3 +260,7 @@ with that same first line, push.
 
 ## v0.43 ambient occlusion in the picture
 - `aoPass(cam, W, H)` inside `postPass`: depth + view normals (MeshNormalMaterial override) twice, site only (layer 8, far pieces added for the pass) and everything, into `AOK.rtS` / `AOK.rtAll`; `aoMat` (16-sample hemisphere SSAO, radius `POST.aoR` metres) at half size, 5×5 blur (`aoBlur`), then `postQuad` multiplies the picture by AO^`POST.aoS`. A photo pixel counts only occluders nearer than the site there (your sculpture), so the photo's own corners never get darker. Skipped for the headset's small live preview on Quest. Settings pcp.ao / pcp.aor / pcp.aos; Photo page "Ambient occlusion" + Radius + Strength.
+
+## v0.44 timelapse matches the picture
+- Photo-spot timelapse frames: `postPass(..., enc=true)` (they were linear, so too dark); picture-style sun shadows framed on the finished design (`shd`, casters marked on layer 7 every frame, `shdRender`; `POST.busy` holds the live shadow off meanwhile); `TL.grade` (pcp.tlgrade, on) runs the Mix's adjustment layers over every frame (`adjCanvas`, any camera); `TL.hold` (pcp.tlhold, 0–10 s, default 1) repeats the last frame at the end.
+- Headless Chromium has no VideoEncoder: the test stubs VideoEncoder/VideoFrame and the muxer import to catch the frames.
