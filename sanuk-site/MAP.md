@@ -275,3 +275,10 @@ with that same first line, push.
 
 ## v0.48 About page
 - APP › About (`drawAbout`): `ABOUT_INTRO` and `ABOUT` (per part: how it works, built with, based on; based-on items carry a Wikipedia page, opened with `window.open` on a screen). Lines are wrapped once per width (`aboutBuild`). Keep it in plain words about methods and people; update it when a big feature lands.
+
+## v0.49 Title card (PHOTO › Timelapse › Title card ▸)
+- `TC` (saved as pcp.tc), per-place number pcp.tlnum.<place> (`tcNum`/`tcSetNum`; a new place gets lastNum+1, kept when exported). Location is still pcp.tlloc.<place> (`tlLoc`).
+- `tcDraw(c, W, H, {t, rem, fps, p})` draws one of `TC_DRAW[0..9]` (names in `TC_STYLES`); rem = frames left in the intro, null = the end card (no countdown). `tcCount` formats the countdown (sec / frames = s:ff / tenths / none, from `TC.from` s).
+- Text helpers: `tcText` (3D: outline, stacked side, face; the stippled fonts Chiki9/9G/5L/4B show the side through), `tcRainbow`, `tcTag`, `tcPill`, `tcBurst`, `tcBevel`. Shawn's fonts have no · • ★ –; Chiki6S has no punctuation (left out).
+- Export (`tlMake`): intro frames get the card; the hold fades (0.4 s) from the last frame into the Mix and shows the end card when `TC.end`.
+- Preview: `tcPreview` loops intro, a beat, end. Desktop: `#tcDoc` canvas in the middle while the section is open (`tcDeskOn`, `tcDeskLoop`); elsewhere a small canvas in the menu with ▶ (`TCP.play`). The picture is `tcBaseGet` (Mix, else the picture, else the photo).
