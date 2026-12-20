@@ -42,7 +42,7 @@ Some apps keep their code in small files under `<app>/src/` (plus shared pieces 
 - A push that changes nothing a visitor sees has no version in its first line (`<App name>: <what changed>`), so it
   doesn't appear as an update.
 
-Apps built this way: `chiki-kit-alpha`.
+Apps built this way: `chiki-kit-alpha` (its tests: `python3 chiki-kit-alpha/dev/smoke.py` after rebuilding, must print OK).
 **ChikiMovieMagic** is still one big `index.html` (edit it directly), but it has the same kind of map:
 read `chiki-movie-magic/MAP.md` first; it also covers its tests (`dev/smoke.py`) and its Updates list (`dev/changes.py`).
 **Sanuk Site** (first called Postcard Park) is a separate copy of ChikiMovieMagic (its Build phase plus places from Shawn's photos), also one big `index.html`
@@ -50,6 +50,23 @@ edited directly. The two are meant to drift: a change in one is never copied to 
 Read `sanuk-site/MAP.md` first; it covers adding a place from a photo (`dev/place_tool.py`), its tests (`dev/smoke.py`) and its Updates list.
 `shared/kit/` holds the menu, controller, link and players code those apps share (with the Classic and Bubbly looks);
 a change there reaches every app that includes it, so rebuild and check each of them.
+
+## What a change hits
+
+Check these before you push a change to a shared file (found by searching the repo, Dec 2026; search again if in doubt):
+
+| If you change | It reaches |
+|---|---|
+| `updated.js` | every app page and the launcher (38 pages) |
+| `turn-config.js` | every multiplayer app (22 pages); the `games` repo keeps a matching copy |
+| `suggest.js` | Chiki Kit, Chiki Logs, Puffery, Squiggle Bender |
+| `shared/kit/`, `shared/fonts.css`, `tools/build_app.py` | Chiki Kit only, for now (rebuild it and run its tests) |
+| `edgewise/core.js` | the Edgewise app and Chiki Kit (both load it live) |
+
+Copies that do **not** follow each other: Ply Grammar holds its own pasted copy of the Edgewise core; Puffery holds its own
+copy of the kit's menus and controllers; ChikiMovieMagic and Sanuk Site each have their own menus, and Sanuk Site is a copy of
+ChikiMovieMagic meant to drift. A fix in one of these reaches the others only if you make it there too (ask Shawn first for
+the ChikiMovieMagic / Sanuk Site pair). `postcard-park/` only sends old links on to `sanuk-site/`.
 
 ## Launcher look
 
