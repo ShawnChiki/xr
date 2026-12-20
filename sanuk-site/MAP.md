@@ -355,3 +355,23 @@ Place `neon-ceiling` (`dev/places/neon_ceiling.py` + `.json`; work scripts in `d
 - **No floor points on a shiny floor:** the lowest cameras (phone put down on the floor) give the floor; hand-held photo height (1.5–1.6 m)
   then gives the scale. Here that moved the floor 0.48 down and scaled everything by 0.77 (`export_neon.py`); say it is ±10 %.
 - YuNet false hits on bare ceiling blur the neon: check every box on night ceilings (three of six photos here had one).
+
+## v0.57 TRACE phase: Shawn marks the site's flat faces himself (computer screen only, for now)
+- Phase `trace` (TRACE, red, `desk:true`: `phaseShown` hides it on phones and in the headset), page `trace` (`drawTrace`: steps + Look in 3D).
+  The work happens in two DOM pieces shown by a 200 ms watcher while `trWanted()`: `#trDoc` (the photo, `#trCv`, between the menu and the
+  panel) and `#trPanel` (photo ◀ ▶, parallel sets, the selected plane, options, In the site: Original / Both / Traced, file buttons).
+- Data `TR.planes`: `{id, view, q:[[u,v]×4] (0..1 on that photo), set (0 = on its own, 1–5 colours), kind (set 0 only), stand, thick, push, glue:[{p,k}|null ×4]}`;
+  `TR.kinds[set]` (auto / floor / wall / slope). Saved per site in localStorage `pcp.trace.<id>`; else `places/<id>/trace.json` if the site ships one
+  (Save file writes that same format: when Shawn sends one, commit it as `places/<id>/trace.json`). `trLoadFor(id)` runs at the end of `setPlace`.
+- `trSolve()`: per plane, the rays of its 4 corners (`trCam(i)` = that photo's camera, built like `placeCamSetup`); the directions of its two
+  pairs of opposite sides (`d1`, `d2`: plane-of-two-rays crossings); facing = d1 × d2. Auto kind from the sides (an upright side → wall, both
+  level → floor), with Snap on. A set shares one direction (walls: level normals averaged in doubled angles). Depth: joined corner (glue,
+  several passes) › stands on the ground (bottom side's rays meet y = 0) › the site's own shapes (`PLACE.orig`, median of the corner rays' hits)
+  › 10 m guess; then `push` by hand. Corners = rays ∩ plane, so the outline matches the photo exactly. `trParts()` makes slabs (pushed away from the photo).
+- `placePartMesh(part)` is now the one builder of site pieces; `PLACE.orig` = the site's own, `PLACE.tr` = traced. `placeTraceApply()` rebuilds
+  `PLACE.tr`, hides the originals in Traced (keeps `kind:'ground'`), rebuilds `PLACE.solids/walk/catch`, `placeDepth`, `placeSync`.
+- Editing: drag empty photo = new box; corners drag with a magnifier; a corner dropped within 12 px of another plane's corner (this photo, or
+  another photo's plane put into this one) joins it; Alt-drag doesn't. Joined corners on the same photo move together (`trFollowers`).
+  Keys (capture listener, only while the photo shows): 0–5 set, G ground, Del, arrows nudge the last corner, F fit, , . photos, ⌘Z / ⌘⇧Z.
+- Checked on Yaowarat: three signs traced on photo 1 land on the same signs in photo 2. Corners picked by eye on a box-shaped sign give a
+  tilted plane (its side face crept in): the kind menu (Wall) fixes that.
