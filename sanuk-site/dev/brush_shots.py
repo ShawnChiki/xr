@@ -1,7 +1,7 @@
 """A picture of every doodle brush, each drawn along the same curve, for the brush library page (one 560x420 jpg per brush + meta.json).
     python3 dev/brush_shots.py out/"""
 import asyncio, sys, base64, json, os
-sys.path.insert(0, '/home/claude/xr/sanuk-site/dev')
+sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
 from kit import App
 O = sys.argv[1].rstrip('/') + '/'   # output folder: meta.json and img/<brush>.jpg
 ONLY = set(sys.argv[2].split(',')) if len(sys.argv) > 2 else None   # optional: only these brush ids, e.g. inflate,fries
@@ -26,7 +26,7 @@ async def main():
                 L.strokes.push(s); rebuildStroke(L, s); window.__s = s; })('%s')""" % bid)
             await app.wait(350)
             url = await app.ev("""(() => { const L = activeLayer(), s = window.__s; if (!s._mesh) return null;
-                const hid = []; scene.traverse(o => { if (o.isMesh || o.isLine || o.isPoints || o.isSprite){ let p = o, inL = false; while (p){ if (p === L.group){ inL = true; break; } p = p.parent; } if (!inL && o.visible){ o.visible = false; hid.push(o); } } });
+                const hid = []; scene.traverse(o => { if (o.isMesh || o.isLine || o.isPoints || o.isSprite){ let p = o, inL = false; while (p){ if (p === s._mesh){ inL = true; break; } p = p.parent; } if (!inL && o.visible){ o.visible = false; hid.push(o); } } });
                 const bg = scene.background, fog = scene.fog; scene.background = new THREE.Color('#8e94aa'); scene.fog = null;
                 const box = new THREE.Box3().setFromObject(s._mesh), sph = box.getBoundingSphere(new THREE.Sphere());
                 const cam = new THREE.PerspectiveCamera(30, 4/3, 0.01, 200), dir = new THREE.Vector3(0.35, 0.42, 1).normalize();

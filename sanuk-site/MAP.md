@@ -227,3 +227,8 @@ with that same first line, push.
 ## v0.34 photo size/format, timelapse sync
 - `POST.size` '2k'|'4k' (pcp.postsize), `POST.fmt` 'jpg'|'png' (pcp.postfmt), `postMime()`. 4K = long side 3840, upscaling the site photo if smaller; Quest stays 2K. File name carries the pixel size.
 - Timelapse steps ride along with sync: `tlPack(wid)` gzips all steps (CompressionStream) into `sanuk-site-saves/timelapse/<gid>.gz`; the index entry gets `tl:<steps>`. syncPush adds it when the local count grew by 8+ (or on a forced push) and is not shorter than the cloud's. `tlFromCloud(wid)` (called by `tlOpen` when this device has 0 steps) downloads and unpacks it once per session (`TLC.tried`). `GHS.api(..., {bytes:true})` returns raw bytes. syncTick also asks for a push when the timelapse grew.
+
+## v0.35 Doodle menu = Shawn's families, with pictures
+- `DOODLE_CATS` now holds Shawn's families from the brush library artifact (its `layout/mine` doc, `sorted` rows; ★ often first, ☆ sometimes next, by cost); `OLD_CATS` keeps the first families only to pick quips.
+- `brushTile()` draws a brush button with its picture `brushes/<id>.jpg` (240×180, from `dev/brush_shots.py`, resized); `brushImg(id)` loads them lazily. A saved `state.doodleCat` that no longer exists falls back to the brush's family.
+- New brush? Render its picture (`python3 dev/brush_shots.py out/ <id>`, resize to 240×180 into brushes/) and put it in a family.
