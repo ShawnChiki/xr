@@ -211,3 +211,7 @@ with that same first line, push.
   always hold the controllers), meshes from shared `ARM_GEO` (never dispose those; `armDispose` frees only its materials).
   `state.myArm` (localStorage `pcp.myarm`) is your body: Timelapse uses it, the 'me' message sends it as `as`, Together has a
   "Me: … ⇄" button. The brush library page also got a Free board (saved as `free` in `layout/mine`).
+
+## v0.31 Doodle ends
+- `tubeWithEnds(curve, TS, r, P, flat)` builds Doodle (`tube`) and Neon as ONE geometry: tube + 2 balls (round) or 2 lids fanned from the tube's own end rings (flat). Doodle = 1 draw call (was 3), Neon = 2 (core + glow, was 4).
+- Stroke field `ends:'flat'` (saved in strokeData); `state.doodleEnds` ('round'|'flat', localStorage pcp.ends); buttons on the Doodle page when `ENDS_BRUSH` has the brush.
