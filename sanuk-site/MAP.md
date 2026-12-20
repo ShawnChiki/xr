@@ -195,3 +195,12 @@ with that same first line, push.
   `convOctree` / `convLego` (while sculpting: at most every max(120 ms, 4× the last build)) into derived InstancedMeshes in `L._blk`
   (not strokes, not saved), and keeps the clay meshes on render layer `BLK_LAYER` (5) so cameras and shadows skip them. Too many blocks:
   `L._blkBig`, the clay shows. Page `convert` = BUILD › Sculpt › Look ▸. LEGO's stud size is fixed when you pick it.
+
+## Added Dec 20 (v0.29)
+- **Armature** (`armMake`, `armPose`, before TIMELAPSE): a wooden figure (figure code, kept out of `FIG.list`) posed from a head pose and
+  two hand poses plus the floor height: hips hang under the head, looking down leans it, feet on the floor (crouch bends the knees),
+  hands hold the controllers or hang. Timelapse: `TL.body` 'kit' | 'arm' (`TL_ARM`); poses now record `fy` (your floor). Rooms:
+  `state.avStyle` 'kit' | 'arm' (button at the top of Together, per viewer); the 'me' message sends `fy`; old senders get a guessed floor.
+  `dropAvatar` must take the armature out before `disposeMesh` (its parts share the figures' geometry).
+- **Timelapse lights**: steps record `lt` (state.world minus place/lock, and the lamps) when it changes (`tlLightNow`); `TL.lights`
+  'final' (default: today's light all the way through) or 'history' (`tlLight` at the first step, then each change). Page scrolls.
