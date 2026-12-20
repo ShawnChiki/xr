@@ -204,3 +204,10 @@ with that same first line, push.
   `dropAvatar` must take the armature out before `disposeMesh` (its parts share the figures' geometry).
 - **Timelapse lights**: steps record `lt` (state.world minus place/lock, and the lamps) when it changes (`tlLightNow`); `TL.lights`
   'final' (default: today's light all the way through) or 'history' (`tlLight` at the first step, then each change). Page scrolls.
+
+## Added Dec 20 (v0.30)
+- **Armature bodies** (replaces the figure-based armature): `BODY_STYLES` / `ARM_P` (mannequin `wood`, `toy`, `robot`, `ginger`, `poly`,
+  `plush`), own skeleton in units of standing eye height (`armPose`), two-bone `armIK` that stretches straight past full reach (so hands
+  always hold the controllers), meshes from shared `ARM_GEO` (never dispose those; `armDispose` frees only its materials).
+  `state.myArm` (localStorage `pcp.myarm`) is your body: Timelapse uses it, the 'me' message sends it as `as`, Together has a
+  "Me: … ⇄" button. The brush library page also got a Free board (saved as `free` in `layout/mine`).
