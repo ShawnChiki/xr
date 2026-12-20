@@ -43,7 +43,7 @@ async def main():
             check(near(*r['under']), f"clay under the deck shows through {r['under']}")
             check(lum(r['shadow'][0]) < lum(r['shadow'][1])*0.85, f"no shadow on the ground {r['shadow']}")
             check(near(*r['sky']), f"the photo itself changed {r['sky']}")
-        check(await app.ev("PLACE.solids.every(m => m.material !== postDepthMat) && PLACE.catch.visible === (sun.castShadow && !siteLit()) && !POST.busy"), 'the picture left the scene changed')
+        check(await app.ev("PLACE.solids.every(m => m.material !== postDepthMat) && PLACE.catch.visible === (sun.castShadow && placeLook() === 'photo') && !POST.busy"), 'the picture left the scene changed')
         # climbing and gravity, with pretend controllers
         m = await app.ev("""(() => { const out = {}; const mk = () => { const g = new THREE.Object3D(); rig.add(g); return {grip:g, prev:{}}; };
             ctrl.left = mk(); ctrl.right = mk(); rig.position.set(0,0,0); rig.scale.setScalar(1); rig.updateMatrixWorld(true);
