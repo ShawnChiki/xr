@@ -232,3 +232,7 @@ with that same first line, push.
 - `DOODLE_CATS` now holds Shawn's families from the brush library artifact (its `layout/mine` doc, `sorted` rows; ★ often first, ☆ sometimes next, by cost); `OLD_CATS` keeps the first families only to pick quips.
 - `brushTile()` draws a brush button with its picture `brushes/<id>.jpg` (240×180, from `dev/brush_shots.py`, resized); `brushImg(id)` loads them lazily. A saved `state.doodleCat` that no longer exists falls back to the brush's family.
 - New brush? Render its picture (`python3 dev/brush_shots.py out/ <id>`, resize to 240×180 into brushes/) and put it in a family.
+
+## v0.36 lights on the photo
+- The photo can't be lit, so `postPass` adds a light-ratio pass: the site's solids drawn white with `postRelightMat` (Lambert, current lights ÷ the photo's own light `PLACE_REF`, ×0.25) on render layer 6 (only solids + lights), into `POST.rtR`. `postQuad` multiplies the photo by mix(1, ratio×4, `uAmt`); where no set piece is, the backdrop's overall tint (`PLACE_REF.tint` when the site is lit). Solids don't take shadows in that pass (the shadow catchers already do).
+- `POST.relight` (pcp.postlit) and `POST.lightAmt` 0–2 (pcp.postlitamt): "Lights on the photo" + "How strong" on the Photo page. Reaches the picture, the preview window and photo-spot timelapses (all go through postPass).
