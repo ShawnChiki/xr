@@ -298,3 +298,17 @@ with that same first line, push.
 - `TC.showNum` (false: no number), `TC.bt` = {x, y (parts of the safe area), s, a (degrees)}; `tcBarGeo(W, H, R)` gives the bar's unmoved box and the maps `toScreen` / `toLocal`; `tcBar` draws with that transform (export and preview alike).
 - Desktop `#tcDoc`: pin buttons (`TCP.pin`: loop / title / bar / end), word inputs (`TC_WORDS`, `tcWordGet` / `tcWordSet`, kept in step each frame unless focused), drag handles (`tcBarHits`, `tcBarHit`, `tcBarHandles`; only while the preview shows the build).
 - Menu: Words come first in Title card ▸, then the bar sliders (the small preview shows the bar for 5 s after a change, `TCP.barEdit`).
+
+## v0.53 EmSphere letters: shapes fitted to the real thing (no grid boxes)
+Shawn: "I didn't like sites where everything became a box that was orthogonal to something that didn't make sense. Needs better matching."
+`columns.py` / `voxels.py` (cubes on the camera's grid) are for rough massing only; don't use them for the thing he'll build on.
+- **Flat-faced things (block letters, signs, panels): `dev/video/flat_shapes/`**, run from the work folder (`emsphere_letters.py` has the whole recipe):
+  `carve.py` (visual hull of what's bright, only to keep the 3D points on the objects) → `faces.py` (compact flat faces among those points)
+  → `planes_sheet.py` (merge co-planar faces; a gridded flat drawing of each plane: `ortho.py` warps every frame onto the plane and takes the
+  median, so what lies on the plane comes out sharp) → `lowp.py` + `outline.py` (how white each spot of the plane stays over all frames = that
+  face's true outline) → `letters.py` (thickness: slide the outline along the normal) → `build_letters.py` (prisms + a check: % of the frames'
+  white covered, % of each prism off white; drop shapes that add nothing). Trace by hand on `zoom.py`'s drawing when a neighbour is stuck to the outline.
+- **Levelling:** `align.py work frame 1.45 lines` takes "up" from the upright edges in the frames (LSD segments voting for one direction);
+  use it indoors and whenever he films tipped up. `ceiling` levels from the biggest high plane (only if the ceiling really is level: here it wasn't the right cue).
+- `still_pose.py` now searches lenses from 11 mm (the 0.5x lens is 13–14 mm; at 18+ it gave a wrong, weaker fit).
+- `dev/video/track_video.py`: a camera for EVERY video frame from a place's keyframe reconstruction (Yaowarat: 526 frames, 0.76 px) for the planned Video tab.

@@ -1,11 +1,14 @@
 """photogrammetry -> the place's frame: y up, ground at 0, the main frame's camera at x=z=0 looking along -z; metres from the camera's height
-    python3 dev/video/align.py work f049.jpg 1.45 [sunk]
+    python3 dev/video/align.py work f049.jpg 1.45 [sunk] [ceiling]
 1.45 = the phones' middle height over the floor in metres (check it against something of known size: a rope post is about 0.95 m).
-sunk = the floor he stood on is not the lowest thing (a pool below the walkway): take the biggest level plane anyway."""
+sunk = the floor he stood on is not the lowest thing (a pool below the walkway): take the biggest level plane anyway.
+ceiling = filmed looking up under a flat ceiling: up is the ceiling's normal (only if the ceiling really is flat and level).
+lines = up from the upright edges in the frames (door frames, mullions, screen sides): the one direction most straight edges in every
+        frame point along. The surest way indoors or when he filmed tipped up (the EmSphere letters: the phones' own up was 10 degrees out)."""
 import pycolmap, numpy as np, math, json, sys
 from scipy.spatial.transform import Rotation as Rot
 d, main, CAMH = sys.argv[1], sys.argv[2], float(sys.argv[3]) if len(sys.argv) > 3 else 1.45
-SUNK = len(sys.argv) > 4 and sys.argv[4] == 'sunk'   # 'sunk': the floor he stood on has something lower beside it (a sunken pool, a stairwell)
+SUNK = 'sunk' in sys.argv[4:]; LINES = 'lines' in sys.argv[4:]; CEIL = 'ceiling' in sys.argv[4:]   # 'ceiling': he filmed upward under a flat ceiling: level from the ceiling, not the phones   # 'sunk': the floor he stood on has something lower beside it (a sunken pool, a stairwell)
 r = pycolmap.Reconstruction(d + '/sparse/0'); ims = {im.name: im for im in r.images.values()}
 cam = list(r.cameras.values())[0]; f = cam.params[0]
 C = np.array([im.projection_center() for im in ims.values()])
@@ -19,6 +22,34 @@ if sv[1][1] > 0.35*sv[1][0]:   # he turned enough for that to pin it down
     u1 = sv[2][2] if sv[2][2] @ up0 > 0 else -sv[2][2]; print('up from the level sideways axes: %.1f deg from the phones\' own up' % math.degrees(math.acos(min(1, u1 @ up0)))); up0 = u1; TIGHT = 10
 else: TIGHT = 25
 h = P @ up0; ch = float(np.median(C @ up0))
+if LINES:
+    import cv2
+    lsd = cv2.createLineSegmentDetector(); Ns = []; names = sorted(ims)[::max(1, len(ims)//30)]
+    for nm in names:
+        g = cv2.imread(d + '/images/' + nm, cv2.IMREAD_GRAYSCALE); sg = lsd.detect(g)[0]
+        if sg is None: continue
+        sg = sg.reshape(-1, 4); sg = sg[np.hypot(sg[:, 2] - sg[:, 0], sg[:, 3] - sg[:, 1]) > 70]
+        r1 = np.stack([(sg[:, 0] - cam.width/2)/f, (sg[:, 1] - cam.height/2)/f, np.ones(len(sg))], 1); r2 = np.stack([(sg[:, 2] - cam.width/2)/f, (sg[:, 3] - cam.height/2)/f, np.ones(len(sg))], 1)
+        nc = np.cross(r1, r2); nc /= np.linalg.norm(nc, axis=1)[:, None]; Ns.append(nc @ ims[nm].cam_from_world().rotation.matrix())   # each edge's plane through the camera, in model coords
+    Ns = np.concatenate(Ns); rng = np.random.default_rng(3); bestu = None
+    e1 = np.cross(up0, [1, 0, 0.]); e1 /= np.linalg.norm(e1); e2 = np.cross(up0, e1)
+    for a_ in np.radians(np.arange(0, 35.01, 0.5)):
+        for b_ in np.radians(np.arange(0, 360, max(1.0, 28/(math.degrees(a_) + 0.5)))):
+            u = math.cos(a_)*up0 + math.sin(a_)*(math.cos(b_)*e1 + math.sin(b_)*e2); sc = int((np.abs(Ns @ u) < math.sin(math.radians(0.5))).sum())
+            if bestu is None or sc > bestu[0]: bestu = (sc, u)
+    inl = Ns[np.abs(Ns @ bestu[1]) < math.sin(math.radians(0.8))]; u = np.linalg.svd(inl)[2][2]; u = u if u @ up0 > 0 else -u
+    print('upright edges: %d of %d long edges in %d frames agree, %.1f deg from the first up' % (len(inl), len(Ns), len(names), math.degrees(math.acos(min(1, u @ up0))))); up0 = u; TIGHT = 4; h = P @ up0; ch = float(np.median(C @ up0))
+if CEIL:   # the biggest flat plane well above the cameras, within 30 deg of level
+    hi = P[h > ch + 0.8*np.std(h)]; rng = np.random.default_rng(2); bc = None; thr_c = 0.01*np.linalg.norm(P.max(0) - P.min(0))
+    for _ in range(4000):
+        s3 = hi[rng.choice(len(hi), 3, replace=False)]; nc = np.cross(s3[1]-s3[0], s3[2]-s3[0]); nn = np.linalg.norm(nc)
+        if nn < 1e-9: continue
+        nc /= nn; nc = nc if nc @ up0 > 0 else -nc
+        if nc @ up0 < math.cos(math.radians(30)): continue
+        cnt = int((np.abs((hi - s3[0]) @ nc) < thr_c).sum())
+        if bc is None or cnt > bc[0]: bc = (cnt, nc, s3[0])
+    inc = hi[np.abs((hi - bc[2]) @ bc[1]) < thr_c]; Vc = np.linalg.svd(inc - inc.mean(0))[2][2]; Vc = Vc if Vc @ up0 > 0 else -Vc
+    print('ceiling: %d of %d high points, %.1f deg from the first up' % (len(inc), len(hi), math.degrees(math.acos(min(1, Vc @ up0))))); up0 = Vc; TIGHT = 4; h = P @ up0; ch = float(np.median(C @ up0))
 # ground: points well below the cameras; RANSAC a plane whose normal is within 25 deg of up0 (10 when up came from the sideways axes)
 low = P[h < ch - 0.3*np.std(h)]
 rng = np.random.default_rng(1); best = None

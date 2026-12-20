@@ -33,7 +33,7 @@ for im in sorted(rec.images.values(), key=lambda i: i.name):
     print(im.name, 'matches', len(m), 'inliers', int(inl.sum()), 'with 3D', n)
 X3 = (s*(R @ np.array(X3).T)).T + t; UV = np.array(UV, np.float64); print('pairs', len(X3), 'still', SW, SH)
 best = None
-for f35 in np.arange(18, 60, 1.0):
+for f35 in np.arange(11, 60, 0.5):   # (an iPhone's 0.5x lens is 13 mm)
     f = math.hypot(SW, SH)/math.hypot(36, 24)*f35; K = np.array([[f, 0, SW/2], [0, f, SH/2], [0, 0, 1]])
     ok, rv, tv, inl = cv2.solvePnPRansac(X3, UV, K, None, reprojectionError=6, iterationsCount=3000, flags=cv2.SOLVEPNP_EPNP)
     if not ok or inl is None: continue
