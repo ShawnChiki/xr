@@ -282,3 +282,9 @@ with that same first line, push.
 - Text helpers: `tcText` (3D: outline, stacked side, face; the stippled fonts Chiki9/9G/5L/4B show the side through), `tcRainbow`, `tcTag`, `tcPill`, `tcBurst`, `tcBevel`. Shawn's fonts have no · • ★ –; Chiki6S has no punctuation (left out).
 - Export (`tlMake`): intro frames get the card; the hold fades (0.4 s) from the last frame into the Mix and shows the end card when `TC.end`.
 - Preview: `tcPreview` loops intro, a beat, end. Desktop: `#tcDoc` canvas in the middle while the section is open (`tcDeskOn`, `tcDeskLoop`); elsewhere a small canvas in the menu with ▶ (`TCP.play`). The picture is `tcBaseGet` (Mix, else the picture, else the photo).
+
+## v0.50 The reel order
+- `tlMake` now encodes: flash (`TL.flash`, pcp.tlflash, default 0.5 s, the Mix `ic`, no card) → title (`TL.title`, pcp.tltitle, default 2 s; the card on a frame of the empty site, `shoot(0, -1, …)`) → the build (`TL.len`, pcp.tllen, default 8 s; `tcBar` loading bar when `TC.bar`) → hold (`TL.hold`, default 5 s; 0.4 s fade into the Mix, card only if `TC.end`).
+- `emit(src)` encodes one frame (running timestamp `fi`); `shoot(u, i, fu, first)` renders one build frame; `lay(src, draw)` draws an overlay onto a copy.
+- One-time move to the new defaults on each device: pcp.tlv2 (hold 5, clock none, end off, lead "VR process"). `TL.intro` is no longer used.
+- `tcPreview` plays the same order; the build is shortened to 3 s in the preview.
