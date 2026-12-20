@@ -271,4 +271,4 @@ with that same first line, push.
 
 ## v0.46 reel timelapse: intro and captions
 - `TL.intro` (pcp.tlintro, 0–10 s, default 4): before the replay empties the site, `mixCompose` (or `postcardRender` with no Mix) makes the intro picture, cover-fitted to the video; its frames go first and every later timestamp is offset by `introN`.
-- `TL.cap` (pcp.tlcap, on): `tlCaption(ctx, W, H, ms, total)` draws "Location: …" (`tlLoc()`: per-place text, pcp.tlloc.<place>, default the place's name and where) and "VR process in m:ss" (`TL.clock` 'down' | 'up'); square boxes, no outlines, one font per line (fixed ff() seeds), box width from an all-8s template so it doesn't wobble. Real time per step: `cum[]` of step timestamps with gaps capped at 60 s; frames interpolate it.
+- `TL.cap` (pcp.tlcap, on; v0.47): on the intro only, `tlCaption(ctx, W, H, left)` draws "Location: …" (`tlLoc()`: per-place text, pcp.tlloc.<place>) and "VR process in N", N = whole seconds left of the intro (3, 2, 1), then the timelapse plays clean. Square boxes, no outlines, one font per line (fixed ff() seeds).
