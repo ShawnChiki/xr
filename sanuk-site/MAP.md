@@ -215,3 +215,6 @@ with that same first line, push.
 ## v0.31 Doodle ends
 - `tubeWithEnds(curve, TS, r, P, flat)` builds Doodle (`tube`) and Neon as ONE geometry: tube + 2 balls (round) or 2 lids fanned from the tube's own end rings (flat). Doodle = 1 draw call (was 3), Neon = 2 (core + glow, was 4).
 - Stroke field `ends:'flat'` (saved in strokeData); `state.doodleEnds` ('round'|'flat', localStorage pcp.ends); buttons on the Doodle page when `ENDS_BRUSH` has the brush.
+
+## v0.32 one-colour Confetti and Balls
+- `confetti` and `dots` (Balls) joined TINTABLE. `oneOrMany(s, k)` returns PALETTE[k] (unchanged mix) or, with `s.tint`, shades of `s.col`; R() is drawn the same either way, so old strokes look identical.
