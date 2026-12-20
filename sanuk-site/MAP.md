@@ -236,3 +236,8 @@ with that same first line, push.
 ## v0.36 lights on the photo
 - The photo can't be lit, so `postPass` adds a light-ratio pass: the site's solids drawn white with `postRelightMat` (Lambert, current lights ÷ the photo's own light `PLACE_REF`, ×0.25) on render layer 6 (only solids + lights), into `POST.rtR`. `postQuad` multiplies the photo by mix(1, ratio×4, `uAmt`); where no set piece is, the backdrop's overall tint (`PLACE_REF.tint` when the site is lit). Solids don't take shadows in that pass (the shadow catchers already do).
 - `POST.relight` (pcp.postlit) and `POST.lightAmt` 0–2 (pcp.postlitamt): "Lights on the photo" + "How strong" on the Photo page. Reaches the picture, the preview window and photo-spot timelapses (all go through postPass).
+
+## v0.37 Mix, timelapse fetch, preview match
+- **MIX** (PHOTO › Mix, `drawMix`): `MIX.layers` bottom→top `{id, name, op, blend, vis, w, h, img}`; kept per design in IndexedDB (`mix:<worldId>` list, `mixImg:<id>` blobs, JPG or PNG per POST.fmt). `mixAdd(cv, name)`, `mixAddNow()` (a fresh picture with the settings now, named by `postLabel()`), `mixAddPhoto()`, `mixCompose(maxSide)` (2D canvas globalCompositeOperation, `BLENDS`), `mixSave()`. Max 10 layers. Photo page has "➕ Add this picture to Mix". `postView(cv)`, `postcardSave(cv, tag)`, `postName(cv, tag)` take any picture; the viewer's Save uses `POST.viewing`.
+- Timelapse from GitHub: `TLC` (cloud step counts from the index, 30 s between tries), `tlCloudInfo()`, `tlFromCloud(wid, replace)`. The page shows "⬇ Get the timelapse from GitHub (N steps)" when GitHub has more, or lists other designs that have one.
+- Preview: `renderPhotoPrev` honours POST.shadows; 768 px on computers; the live shadow's normalBias scales with the scene like the picture's.
