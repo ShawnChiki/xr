@@ -3,7 +3,7 @@
 import sys, json, math, numpy as np, cv2, pycolmap
 from PIL import Image, ImageOps
 from scipy.spatial import cKDTree
-d = sys.argv[1]; still_path = sys.argv[2]
+d = sys.argv[1]; still_path = sys.argv[2]; STEP = int(sys.argv[3]) if len(sys.argv) > 3 else 1   # STEP: use every n-th frame (long videos)
 A = json.load(open(d + '/aligned.json')); rec = pycolmap.Reconstruction(d + '/sparse/0')
 names, P_col, P_al = [], [], []
 for im in rec.images.values():
@@ -15,11 +15,11 @@ def umeyama(X, Y):   # Y ≈ s R X + t
     if np.linalg.det(U @ Vt) < 0: D[2, 2] = -1
     R = U @ D @ Vt; s = np.trace(np.diag(S) @ D)/((Xc**2).sum()/len(X)); return s, R, my - s*R @ mx
 s, R, t = umeyama(P_col, P_al); res = np.linalg.norm((s*(R @ P_col.T)).T + t - P_al, axis=1); print('similarity residual (m): mean %.3f max %.3f' % (res.mean(), res.max()))
-still = ImageOps.exif_transpose(Image.open(still_path)).convert('RGB'); SW, SH = still.size; k = 1440/SH
-sg = cv2.cvtColor(np.asarray(still.resize((round(SW*k), 1440))), cv2.COLOR_RGB2GRAY)
+still = ImageOps.exif_transpose(Image.open(still_path)).convert('RGB'); SW, SH = still.size; k = 1440/max(SW, SH)
+sg = cv2.cvtColor(np.asarray(still.resize((round(SW*k), round(SH*k)))), cv2.COLOR_RGB2GRAY)
 sift = cv2.SIFT_create(8000); ks, ds = sift.detectAndCompute(sg, None); bf = cv2.BFMatcher()
 X3, UV = [], []
-for im in sorted(rec.images.values(), key=lambda i: i.name):
+for im in sorted(rec.images.values(), key=lambda i: i.name)[::STEP]:
     pts = [(p.xy, p.point3D_id) for p in im.points2D if p.has_point3D()]
     if len(pts) < 50: continue
     tree = cv2.imread(d + '/images/' + im.name, cv2.IMREAD_GRAYSCALE); kf, df = sift.detectAndCompute(tree, None)

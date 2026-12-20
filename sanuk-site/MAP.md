@@ -320,3 +320,25 @@ Shawn: "I didn't like sites where everything became a box that was orthogonal to
   DBSCAN; add the less-seen top by colour if the background is plainer. Check: the mesh's silhouette drawn over the still.
 - Stills placed by `still_pose.py` give roll with the opposite sign to `Place(roll=)` and to `more` cameras: negate it (checked on both new sites).
 - Night photos: YuNet finds "faces" on cartoon sculpture: look at every box (number them on the photo) and `--skip` the false ones.
+
+## v0.55 EmSphere giant letters: several videos + a LiDAR scan as one model
+Place `emsphere-atrium` (`dev/places/emsphere_atrium.py` + `.json`; the work scripts are kept in `dev/video/big_letters/`, run from the work folder).
+- **Several videos of one site: `dev/video/sfm_multi.py`** (frames in `images/v1..vN/`, a lens per folder; if it splits into several models use
+  every 2 fps frame and `resume`). **A Scaniverse scan: `dev/video/fit_scan.py`** moves the model onto the scan and writes `cams.json`
+  (every frame's own R, C, f, k in the scan's frame). Metres and "up" then come from the LiDAR; no camera-height guess.
+  `flat_shapes/cams.py` reads it (`project`, `white`); `flat_shapes/carve2.py` carves the white volume along a row (`hull.npz`).
+- **The letters are square tubes** (stroke about as wide as the letter is thick, 0.70 m). A plane fitted to the biggest flat face can be a side
+  face, and a plane a few degrees out makes a long letter look much too fat edge-on (7° on a 6 m letter = 0.7 m). `refit.py` therefore tries
+  two planes (first fit, and the flattest direction of the letter's carved volume) and outlines from the scan footprint, the carved volume and
+  the photo slice, and keeps what scores best (`tune.score`: white covered minus non-white covered over 40–80 frames), only if it beats the
+  old fit by 2 points and the face has not grown (a carved volume that merged two letters will otherwise win: "bowl" did).
+- **Check with the whole silhouette** (`sil.py name`), one red contour of the prism on the frames that see it best; `see.py`'s two face
+  outlines are easy to misread. `hsee.py`-style overlays of the carved volume show whether the volume or the prism is at fault.
+- **A 0.5x still bulges**: `still_world.py` places a still straight in the scan's frame (SIFT to chosen frames → their 3D points → PnP), then
+  refines pose + focal + k1, k2 together (1.31 → 0.77 px here) and writes `<still>_flat.jpg` with the bulge taken out; the app's camera is a
+  plain pinhole, so the place uses the flattened photo. Before this the nearest letter (4 m away, in a corner) sat 100 px off.
+- `place_tool.overlay` skips boxes that pass behind the camera, so a big room shows almost nothing: draw the edges yourself with near-plane
+  clipping (the railing was on the wrong side of the camera until this was drawn: he holds the phone out over the rail).
+- Order: run the place script (it copies the photos in), THEN `blur_faces.py`; rerunning the place script puts unblurred views back.
+- Building here is measured where points are dense (floor levels, railing line, truss, where he rode the escalators) and labelled rough
+  elsewhere (far wall is one flat wall; escalators are ramps; ends and shop side guessed).

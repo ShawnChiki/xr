@@ -37,7 +37,7 @@ if LINES:
         for b_ in np.radians(np.arange(0, 360, max(1.0, 28/(math.degrees(a_) + 0.5)))):
             u = math.cos(a_)*up0 + math.sin(a_)*(math.cos(b_)*e1 + math.sin(b_)*e2); sc = int((np.abs(Ns @ u) < math.sin(math.radians(0.5))).sum())
             if bestu is None or sc > bestu[0]: bestu = (sc, u)
-    inl = Ns[np.abs(Ns @ bestu[1]) < math.sin(math.radians(0.8))]; u = np.linalg.svd(inl)[2][2]; u = u if u @ up0 > 0 else -u
+    inl = Ns[np.abs(Ns @ bestu[1]) < math.sin(math.radians(0.8))]; u = np.linalg.svd(inl, full_matrices=False)[2][2]; u = u if u @ up0 > 0 else -u
     print('upright edges: %d of %d long edges in %d frames agree, %.1f deg from the first up' % (len(inl), len(Ns), len(names), math.degrees(math.acos(min(1, u @ up0))))); up0 = u; TIGHT = 4; h = P @ up0; ch = float(np.median(C @ up0))
 if CEIL:   # the biggest flat plane well above the cameras, within 30 deg of level
     hi = P[h > ch + 0.8*np.std(h)]; rng = np.random.default_rng(2); bc = None; thr_c = 0.01*np.linalg.norm(P.max(0) - P.min(0))
@@ -48,7 +48,7 @@ if CEIL:   # the biggest flat plane well above the cameras, within 30 deg of lev
         if nc @ up0 < math.cos(math.radians(30)): continue
         cnt = int((np.abs((hi - s3[0]) @ nc) < thr_c).sum())
         if bc is None or cnt > bc[0]: bc = (cnt, nc, s3[0])
-    inc = hi[np.abs((hi - bc[2]) @ bc[1]) < thr_c]; Vc = np.linalg.svd(inc - inc.mean(0))[2][2]; Vc = Vc if Vc @ up0 > 0 else -Vc
+    inc = hi[np.abs((hi - bc[2]) @ bc[1]) < thr_c]; Vc = np.linalg.svd(inc - inc.mean(0), full_matrices=False)[2][2]; Vc = Vc if Vc @ up0 > 0 else -Vc
     print('ceiling: %d of %d high points, %.1f deg from the first up' % (len(inc), len(hi), math.degrees(math.acos(min(1, Vc @ up0))))); up0 = Vc; TIGHT = 4; h = P @ up0; ch = float(np.median(C @ up0))
 # ground: points well below the cameras; RANSAC a plane whose normal is within 25 deg of up0 (10 when up came from the sideways axes)
 low = P[h < ch - 0.3*np.std(h)]
@@ -63,7 +63,7 @@ for _ in range(3000):
     cnt = int((dist < thr).sum())
     if best is None or cnt > best[0]: best = (cnt, n, s[0], thr)
 cnt, n, p0, thr = best; inl = low[np.abs((low - p0) @ n) < thr]
-c0 = inl.mean(0); U, S_, Vt = np.linalg.svd(inl - c0); n = Vt[2] if Vt[2] @ up0 > 0 else -Vt[2]
+c0 = inl.mean(0); U, S_, Vt = np.linalg.svd(inl - c0, full_matrices=False); n = Vt[2] if Vt[2] @ up0 > 0 else -Vt[2]
 print('ground: %d of %d low points, normal vs phone-up %.1f deg' % (len(inl), len(low), math.degrees(math.acos(min(1, n @ up0)))))
 hc = (C - c0) @ n; scale = CAMH/float(np.median(hc)); print('camera heights (model units) median %.3f spread %.3f -> scale %.3f' % (np.median(hc), np.std(hc), scale))
 # place frame
