@@ -293,3 +293,8 @@ with that same first line, push.
 - `tlOut(dw, dh)` gives the video size RW × RH and the picture's render size W × H and spot (px, py): `TL.shape` reel (1080 × 1920; `TL.fit` bands / fill, `TL.band` blur or a TCC colour) or photo (pcp.tlshape / tlfit / tlband). `tlFrame(c, src, L, k)` draws a frame (cheap blur: 27×48 → 108×192 → full).
 - `tlMake` renders at W × H as before, then `put(src, draw)` places each frame in the RW × RH video with words on top.
 - `IG` holds Meta's Reels margins on a 1080 × 1920 screen; `igMap` maps them into any video shape (a non-9:16 video sits centred). `tlSafe` is where words go (`TC.safe`); `igZones` shades Instagram's parts on the preview (`TC.zones`). `tcDraw(..., {safe})` translates into it; `tcBar(c, W, H, p, R)` sits at its bottom. Bubbly's lime frame still goes round the whole video.
+
+## v0.52 Editing the words and the loading bar
+- `TC.showNum` (false: no number), `TC.bt` = {x, y (parts of the safe area), s, a (degrees)}; `tcBarGeo(W, H, R)` gives the bar's unmoved box and the maps `toScreen` / `toLocal`; `tcBar` draws with that transform (export and preview alike).
+- Desktop `#tcDoc`: pin buttons (`TCP.pin`: loop / title / bar / end), word inputs (`TC_WORDS`, `tcWordGet` / `tcWordSet`, kept in step each frame unless focused), drag handles (`tcBarHits`, `tcBarHit`, `tcBarHandles`; only while the preview shows the build).
+- Menu: Words come first in Title card ▸, then the bar sliders (the small preview shows the bar for 5 s after a change, `TCP.barEdit`).
