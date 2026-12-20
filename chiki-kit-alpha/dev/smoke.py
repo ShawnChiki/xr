@@ -116,7 +116,23 @@ async def part_sculpt():
         check('#1e5bff' in [c.lower() for c in cols], f'the paper faces keep the clay colours {cols[:6]}')
         check(not app.errors, 'no page errors (sculpt) ' + ' | '.join(app.errors[:2]))
 
-PARTS = {'load': part_load, 'planes': part_planes, 'vr': part_vr, 'solids': part_solids, 'sculpt': part_sculpt}
+async def part_files():
+    async with App() as app:
+        await app.import_obj()
+        await app.ev("KIT.filesSave(false)"); await app.wait(1500)
+        await app.ev("KIT.scn.objs.push({ id: 'b1', k: 'box', p: [0.5, 0.1, 0], q: [0,0,0,1], s: [0.2,0.2,0.2], c: '#1E5BFF' }); KIT.changed()"); await app.wait(300)
+        await app.ev("KIT.filesSave(true)"); await app.wait(1500)
+        lst = await app.ev("KIT.FILES.list.map(d => [d.name, !!d.thumb])")
+        check(len(lst) == 2 and all(t for _, t in lst), f'Files: two saved designs, each with a picture {lst}')
+        await app.ev("KIT.filesOpenOne(KIT.FILES.list.find(d => d.name === 'Design 1').id)"); await app.wait(800)
+        check(await app.ev("KIT.scn.objs.length") == 0 and await app.ev("KIT.skFaces().length") == 6, 'Files: opening a design brings it back as it was')
+        await app.ev("KIT.set('lockDesign', true)"); await app.wait(300)
+        n0 = await app.ev("KIT.sceneData().sk.e.length")
+        await app.ev("KIT.beginEdit(); KIT.skAddLine([[0,0,0.6],[0.3,0,0.6]], 0.01); KIT.changed()"); await app.wait(300)
+        check(await app.ev("KIT.sceneData().sk.e.length") == n0, 'Files: Lock design puts an edit straight back')
+        check(not app.errors, 'no page errors (files) ' + ' | '.join(app.errors[:2]))
+
+PARTS = {'files': part_files, 'load': part_load, 'planes': part_planes, 'vr': part_vr, 'solids': part_solids, 'sculpt': part_sculpt}
 
 async def main():
     for name in sys.argv[1:] or PARTS:

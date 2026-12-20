@@ -159,6 +159,22 @@ function makeL(w, c, x, width) {
   L.help = (t) => { if (w.tips) L.text(t, { size: 22, col: '#444' }); };   // how-to notes: only when this window's ? is on
   L.settings = (page, only) => { let sec = null; for (const d of SETTINGS) if (d.page === page && !d.perView && (!only || d.sec === only) && (!d.show || d.show())) { if (d.sec !== sec) { sec = d.sec; if (!only) L.section(sec); } L.setting(d); } };
   // colour picker: bold chips, a saturation / brightness square with a hue bar, and recent colours
+  L.cards = (items, cols = 2) => {   // a grid of picture cards (a picture, a name and a line under it), e.g. saved designs
+    const gap = 14, cw = (width - gap * (cols - 1)) / cols, ih = Math.round(cw * 0.62), ch = ih + 62;
+    items.forEach((it, i) => {
+      const k = key(), bx = x + (i % cols) * (cw + gap), by = L.y + Math.floor(i / cols) * (ch + gap), act = it.active, hv = hot(k);
+      if (!BUB()) { rr(c, bx, by + 6, cw, ch - 6, 16); c.fillStyle = C.ink; c.fill(); }
+      rr(c, bx, by, cw, ch - 6, 16); c.fillStyle = hv ? C.hover : '#fff'; c.fill();
+      c.save(); rr(c, bx + 8, by + 8, cw - 16, ih - 8, 10); c.clip(); c.fillStyle = '#ddd'; c.fillRect(bx, by, cw, ih);
+      const im = it.img; if (im && im.complete && im.naturalWidth) { const s2 = Math.max((cw - 16) / im.naturalWidth, (ih - 8) / im.naturalHeight), iw = im.naturalWidth * s2, ihh = im.naturalHeight * s2; c.drawImage(im, bx + 8 + (cw - 16 - iw) / 2, by + 8 + (ih - 8 - ihh) / 2, iw, ihh); }
+      c.restore();
+      rr(c, bx, by, cw, ch - 6, 16); c.lineWidth = act ? 8 : 4; c.strokeStyle = act ? C.blue : C.ink; c.stroke();
+      const fam = labelFont(it.label), fs = textFit(c, it.label, cw - 24, 24, 800, fam); c.font = `800 ${fs}px ${fam}`; c.fillStyle = C.ink; c.textAlign = 'left'; c.textBaseline = 'middle'; c.fillText(it.label, bx + 12, by + ih + 18);
+      if (it.sub) { c.font = `600 19px ${BODY}`; c.fillStyle = '#555'; c.fillText(it.sub, bx + 12, by + ih + 42); }
+      L.hits.push({ k, x: bx, y: by, w: cw, h: ch, on: it.on });
+    });
+    L.y += Math.ceil(items.length / cols) * (ch + gap) + 4;
+  };
   L.color = () => {
     const cur = paintColor(), hsv = hexToHsv(cur); if ((hsv.s < 0.02 || hsv.v < 0.02) && pickHue !== null) hsv.h = pickHue;
     rr(c, x, L.y, 120, 84, 16); c.fillStyle = cur; c.fill(); c.lineWidth = 5; c.strokeStyle = C.ink; c.stroke();

@@ -4,6 +4,7 @@
 let keypad = null;
 const keyLabel = (id) => (KEYS[id] || '—').replace('arrow', '').replace('ctrl+', 'Ctrl+').replace(/^(.)/, (m) => m.toUpperCase());
 const PAGES = {
+  files(L) { filesPage(L); },
   view(L) {
     L.settings('view');
     if (inXR) L.text(renderer.xr.hasDepthSensing && renderer.xr.hasDepthSensing() ? 'Depth sensor is on for this session.' : 'This session has no depth sensor (it needs the passthrough session on a Quest 3 / 3S).', { size: 22, col: '#444' });

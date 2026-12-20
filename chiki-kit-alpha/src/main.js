@@ -27,7 +27,7 @@ function applyFonts() {
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);   // sentences and lists: a plain font, easiest to read (Shawn's fonts are for headers, buttons, names and links)
 // the panels are drawn on canvases, which don't wait for fonts: once Shawn's fonts are in, draw everything again
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); refreshButtons(); skDraw(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.47', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
+const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.48', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -119,6 +119,7 @@ const SETTINGS = [
     help: () => (S.material === 'paper' ? 'Paper: folds are printed as dashed lines, thickness is ignored.' : 'The parts allow for the board’s thickness: folds and glued edges are pulled in so the outside comes out the size you modeled. For a laser, folds become score lines; the ones that bend the other way are perforated.' + (S.material === 'cardboard' ? ' Cardboard folds most cleanly along its ribs (the flutes), so lay parts with their folds running the same way as the ribs where you can.' : '')) },
   { id: 'thick', page: 'design', sec: 'Material', label: 'Thickness', type: 'choice', def: 0.1, show: () => S.material !== 'paper', opts: () => (THICK[S.material] || THICK.paper).map((t) => [t, t + ' mm' + (S.material === 'cardboard' && INCH[t] ? ' (' + INCH[t] + ')' : '')]) },
   { id: 'groundTrim', page: 'design', sec: 'Model', label: 'Cut flat at the ground', type: 'toggle', def: true, help: () => 'Anything pushed below the ground is cut off level with it, on screen and in the paper parts.' },
+  { id: 'lockDesign', page: 'files', sec: 'Lock', label: 'Lock design', type: 'toggle', def: false, help: () => 'On: nothing in this design can be changed by accident (moving, drawing, sculpting all snap back). The lock is saved with the design.' },
   { id: 'vrPanelH', page: 'app', sec: 'Headset panels', label: 'Menu panel height', type: 'slider', min: 600, max: 1500, step: 20, def: 880, on: 'vr', fmt: (v) => Math.round((v / 900) * 30) + ' cm', help: () => 'Or pull the top edge of the panel (or the yellow handle on it) up or down.' },
   { id: 'vrPanelW', page: 'app', sec: 'Headset panels', label: 'Menu panel width', type: 'slider', min: 700, max: 1500, step: 20, def: 900, on: 'vr', fmt: (v) => Math.round((v / 900) * 30) + ' cm', help: () => 'Or point at either side edge of the panel and pull it out or in.' },
   { id: 'vrPanelDrop', page: 'app', sec: 'Headset panels', label: 'Menu panel reaches down', type: 'slider', min: 0, max: 0.3, step: 0.01, def: 0, on: 'vr', fmt: (v) => Math.round(v * 100) + ' cm', help: () => 'Or point at the bottom edge of the panel and pull it down.' },
@@ -183,6 +184,7 @@ const ALL_PHASES = [
   { id: 'assemble', name: 'Assemble', icon: 'stack', col: C.green },
   { id: 'test', name: 'Test', icon: 'test', col: C.purple },
   { id: 'export', name: 'Export', icon: 'save', col: C.pink },
+  { id: 'files', name: 'Files', icon: 'save', col: C.blue, set: true },
   { id: 'view', name: 'View', icon: 'eye', col: C.teal , set: true },
   { id: 'players', name: 'Players', icon: 'people', col: C.purple , set: true },
   { id: 'app', name: 'App', icon: 'gear', col: '#3A3A3A' , set: true },
@@ -271,7 +273,7 @@ function applyScene(v) {   // checks everything that comes in; anything missing 
 }
 const snap = () => JSON.stringify(sceneData());
 function restore(t) { applyScene(JSON.parse(t)); changed(); }
-function beginEdit() { hist.u.push(snap()); if (hist.u.length > 100) hist.u.shift(); hist.r.length = 0; }
+function beginEdit() { if (S.lockDesign && !filesLoading) lockPending = true; hist.u.push(snap()); if (hist.u.length > 100) hist.u.shift(); hist.r.length = 0; }
 function skTidy() {   // in Planes: dissolve corners that just sit in the middle of a straight line
   if (!EW || !scn.sk || !SKX) return; let n = 0;
   for (let pass = 0; pass < 4; pass++) { let did = false;
@@ -282,6 +284,7 @@ function skTidy() {   // in Planes: dissolve corners that just sit in the middle
   return n;
 }
 function changed(remote, built) {
+  if (!remote && lockPending) { lockPending = false; lockBlocks(); if (hist.u.length) restore(hist.u.pop()); return; }   // Files › Lock design: the edit is put straight back
   bumpPaint();   // (faces moved: the paint pictures are redrawn)
   if (!remote && planes() && skTidy()) built = false;   // tidied: work the drawing out again
   syncMeshes(); rebuildCSG(); asm.dirty = true; if (built) { skDraw(); } else skRebuild(); if (sel && !selValid()) sel = null; applyLook(); if (!remote) { scn.ov = Date.now(); Net.sceneChanged(); } scheduleSave(); dirtyAll(); }
@@ -1484,6 +1487,7 @@ function bringBack() {
   applyScene(d); changed(); toast('Your last design is back');
 }
 // @include capture.js
+// @include files.js
 const projectJSON = () => JSON.stringify({ app: APP.name, version: APP.version, saved: new Date().toISOString(), scene: sceneData({ imgs: true }) }, null, 1);
 const projectFile = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json', hidden: true }); document.body.appendChild(projectFile);
 projectFile.addEventListener('change', async () => {
@@ -1632,4 +1636,4 @@ renderer.setAnimationLoop((t) => {
   renderPhonePreview(); if (shotXR && renderer.xr.isPresenting) shotFrameXR(); renderAll();
 });
 // handle for tests and tinkering
-window.KIT = { get asm() { return asm; }, asmAnim, boxGhost, vrDraw, get bDial() { return bDial; }, CL, facetResult, facetCount, clayClear, claySeed, clayOp, skFaces, makeFacets, sculptStart, sculptTo, sculptEnd, clayEmpty, clayData, clayMesh, decimate, planarize, pictureBlob, tipWorld: () => hands.right && TIP_LOCAL.clone().applyMatrix4(hands.right.obj.matrixWorld), strokeGroup, skX: () => SKX, skDraw, beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
+window.KIT = { FILES, filesSave, filesOpenOne, filesDelete, get asm() { return asm; }, asmAnim, boxGhost, vrDraw, get bDial() { return bDial; }, CL, facetResult, facetCount, clayClear, claySeed, clayOp, skFaces, makeFacets, sculptStart, sculptTo, sculptEnd, clayEmpty, clayData, clayMesh, decimate, planarize, pictureBlob, tipWorld: () => hands.right && TIP_LOCAL.clone().applyMatrix4(hands.right.obj.matrixWorld), strokeGroup, skX: () => SKX, skDraw, beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
