@@ -34,6 +34,9 @@ async def main():
         # save / load round trip
         ok = await app.ev("(() => { const j = serialize(); deserialize(j); return show.chars.length === 1; })()")
         check(ok, 'serialize/deserialize lost the puppet')
+        # captions are off unless turned on: ACTION shows Mouths, EDIT has no Captions tab (v667)
+        r = await app.ev("[capsOn(), RAILS.perform.some(e => e[0]==='mouths'), RAILS.edit.some(e => e[0]==='captions')]")
+        check(r == [False, True, False], f'captions should start hidden {r}')
         for p in ['build', 'characters', 'perform', 'edit']:
             await app.ev(f"setPhase('{p}')"); await app.wait(250)
         check(not app.errors, 'page errors: ' + ' | '.join(app.errors[:3]))

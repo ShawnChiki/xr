@@ -43,7 +43,7 @@ Some apps keep their code in small files under `<app>/src/` (plus shared pieces 
   doesn't appear as an update.
 
 Apps built this way: `chiki-kit-alpha` (its tests: `python3 chiki-kit-alpha/dev/smoke.py` after rebuilding, must print OK).
-**ChikiMovieMagic** is still one big `index.html` (edit it directly), but it has the same kind of map:
+**ChikiMovieMagic** is built this way too (`src/page.html` plus `src/captions/`, which is switched off and can be skipped):
 read `chiki-movie-magic/MAP.md` first; it also covers its tests (`dev/smoke.py`) and its Updates list (`dev/changes.py`).
 **Sanuk Site** (first called Postcard Park) is a separate copy of ChikiMovieMagic (its Build phase plus places from Shawn's photos), also one big `index.html`
 edited directly. The two are meant to drift: a change in one is never copied to the other unless Shawn asks.

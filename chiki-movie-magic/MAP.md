@@ -3,10 +3,15 @@
 Read this before changing the app. It says where things live and which traps have already cost time.
 Keep it up to date: when you add a feature, a data field or hit a new trap, add a line here in the same commit.
 
-The whole app is one file, `index.html` (~17,700 lines): a `<script type="module">` with three.js 0.170 from jsdelivr.
+The app is served as one file, `index.html`, built from `src/` by `python3 tools/build_app.py chiki-movie-magic` (run from the repo root).
+**Edit `src/page.html` (and `src/captions/` only if asked), never `index.html`**; rebuild, then test. `src/page.html` (~16,750 lines) is a
+`<script type="module">` with three.js 0.170 from jsdelivr; `// @include captions/x.js` lines pull in the caption files at those spots, same scope.
+
+**Captions are switched off** (Shawn captions his films elsewhere). Their code is in `src/captions/` with its own README: skip it.
+`capsOn()` gates every caption page, lane and overlay; ACTION's Captions tab shows as Mouths (`drawMouthsPage`).
 Other files here: `sw.js` (offline cache), `capworker.js` (caption speech-to-text worker), `changes.json` (the in-app Updates list), `dev/` (tests and helpers, see below).
 
-**Find a section:** `python3 dev/map.py` prints every section heading with its current line number
+**Find a section:** `python3 dev/map.py` prints every section heading of `src/page.html` with its current line number
 (`python3 dev/map.py caption` filters). Line numbers drift, so this map names sections and functions, never lines.
 
 ## Phases and menus
@@ -21,7 +26,7 @@ Other files here: `sw.js` (offline cache), `capworker.js` (caption speech-to-tex
 
 `setPhase(id)` switches phase. `SCULPT_PHASES` = build, characters. `inStudio()` = in PUPPETS.
 
-## Where things are (section headings in index.html)
+## Where things are (section headings in src/page.html)
 
 - **Fonts, UI colours**: `UI` (the menu palette: yellow, pink, green, blue, teal, orange, red, violet, off, well, label, hint), then "Shawn's own fonts".
 - **Multiplayer (PeerJS)**: "the crown", "big transfers", "what gets sent", "what arrives", "seeing each other", "the Together page". `NET`, `netSend`, `bxOffer`/`bxFinish`.
@@ -37,7 +42,7 @@ Other files here: `sw.js` (offline cache), `capworker.js` (caption speech-to-tex
 - **Lights, motion paths, keyframes, seams, smoothing**: their own headings.
 - **Save / load**: "save / load" (`serialize`, `deserialize`).
 - **Menus**: `drawUI` (main menu), `drawCharsWin` (Tools window), `drawLayersWin` (Parts window), `PAGE_DRAW` (page id → draw function), "LOOKS" (Bubbly look).
-- **Captions**: "ACTION › Captions › Timeline", "CAPTIONS" (3D bubbles), "FILM CAPTIONS" (flat, `fcDraw`, `fcAlign`), "CAPTION BENCH on a computer" (`#cbench` DOM screen).
+- **Captions** (off): `src/captions/` (see its README). **Mouths** stay in page.html: "MOUTH SHAPES", `drawLipTimeline`.
 - **Puppet body**: "pose first", "character outline", "bendy sculpted arms", "arms that join the hands", "FACE PULLS", "body diagram", "copy a hand", "where an eye turns around".
 - **STICK TO, chains & ropes, grabbing as a puppet**: their own headings.
 - **Phone**: "phone layout", "VCam".
@@ -80,11 +85,11 @@ Add a check to `smoke.py` whenever you fix a bug, so it stays fixed.
 
 ## Shipping a version
 
-1. Bump `const VERSION` in index.html.
+1. Bump `const VERSION` in src/page.html, then rebuild: `python3 tools/build_app.py chiki-movie-magic`.
 2. `python3 dev/smoke.py` → OK.
 3. `python3 dev/changes.py "ChikiMovieMagic vNNN: <first line>" "- <note>" "- <note>"` adds the version to the in-app Updates list
    (with no arguments it fills in any committed versions it's missing).
-4. Commit index.html + changes.json with that same message, then push.
+4. Commit src/, index.html and changes.json with that same message, then push.
 
 ## Doodle menu families with pictures (v665)
 - `DOODLE_CATS` = Shawn's families from the brush library artifact (same as Sanuk Site's, minus Sanuk-only brushes); `OLD_CATS` only picks quips.
