@@ -342,3 +342,16 @@ Place `emsphere-atrium` (`dev/places/emsphere_atrium.py` + `.json`; the work scr
 - Order: run the place script (it copies the photos in), THEN `blur_faces.py`; rerunning the place script puts unblurred views back.
 - Building here is measured where points are dense (floor levels, railing line, truss, where he rode the escalators) and labelled rough
   elsewhere (far wall is one flat wall; escalators are ramps; ends and shop side guessed).
+
+## v0.56 Neon ceiling: thin glowing lines traced in 3D
+Place `neon-ceiling` (`dev/places/neon_ceiling.py` + `.json`; work scripts in `dev/video/neon/`, run from the work folder).
+- **Thin bright lines (neon, LED strips, cables against the sky): vote, don't match.** `votes3d.py` thins the neon in every frame to 1-px lines
+  (red > 235 etc.), casts them onto level planes at many heights and counts agreeing frames per 2.5 cm cell → `tube_pts.npy`.
+  The strongest vote per column peaks sharply at the true height; a flat spread of "strongest heights" below it is NOT sloping tubes, it is
+  tubes running straight away from the walk (no height cue): one level is right. The model's own points peaking at the same height confirms it.
+- `vec3.py`: top-hat the best-vote map, threshold, skeleton, trace polylines (`tubes3.json`). `still_tubes.py`: once the level is known a single
+  still places the tubes above it (ray ∩ plane, rays steeper than 25°), which fills in where the video did not walk; overlap with the video's
+  tubes is the check. `over3.py` draws the tubes on the stills (roll negated, as always for `still_pose.py`).
+- **No floor points on a shiny floor:** the lowest cameras (phone put down on the floor) give the floor; hand-held photo height (1.5–1.6 m)
+  then gives the scale. Here that moved the floor 0.48 down and scaled everything by 0.77 (`export_neon.py`); say it is ±10 %.
+- YuNet false hits on bare ceiling blur the neon: check every box on night ceilings (three of six photos here had one).
