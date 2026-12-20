@@ -288,3 +288,8 @@ with that same first line, push.
 - `emit(src)` encodes one frame (running timestamp `fi`); `shoot(u, i, fu, first)` renders one build frame; `lay(src, draw)` draws an overlay onto a copy.
 - One-time move to the new defaults on each device: pcp.tlv2 (hold 5, clock none, end off, lead "VR process"). `TL.intro` is no longer used.
 - `tcPreview` plays the same order; the build is shortened to 3 s in the preview.
+
+## v0.51 Reel shape and Instagram's safe area
+- `tlOut(dw, dh)` gives the video size RW × RH and the picture's render size W × H and spot (px, py): `TL.shape` reel (1080 × 1920; `TL.fit` bands / fill, `TL.band` blur or a TCC colour) or photo (pcp.tlshape / tlfit / tlband). `tlFrame(c, src, L, k)` draws a frame (cheap blur: 27×48 → 108×192 → full).
+- `tlMake` renders at W × H as before, then `put(src, draw)` places each frame in the RW × RH video with words on top.
+- `IG` holds Meta's Reels margins on a 1080 × 1920 screen; `igMap` maps them into any video shape (a non-9:16 video sits centred). `tlSafe` is where words go (`TC.safe`); `igZones` shades Instagram's parts on the preview (`TC.zones`). `tcDraw(..., {safe})` translates into it; `tcBar(c, W, H, p, R)` sits at its bottom. Bubbly's lime frame still goes round the whole video.
