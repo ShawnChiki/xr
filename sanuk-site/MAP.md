@@ -312,3 +312,11 @@ Shawn: "I didn't like sites where everything became a box that was orthogonal to
   use it indoors and whenever he films tipped up. `ceiling` levels from the biggest high plane (only if the ceiling really is level: here it wasn't the right cue).
 - `still_pose.py` now searches lenses from 11 mm (the 0.5x lens is 13–14 mm; at 18+ it gave a wrong, weaker fit).
 - `dev/video/track_video.py`: a camera for EVERY video frame from a place's keyframe reconstruction (Yaowarat: 526 frames, 0.76 px) for the planned Video tab.
+
+## v0.54 Food tower: a mesh that follows a lumpy thing
+- **Lumpy things (sculptures, piles): `dev/video/relief.py`** `relief(points, toward=(x, z), cell=0.3)` makes one closed mesh from the measured points:
+  a skin seen square-on from where he walked (each 30 cm cell as deep as its points reach, 88th percentile), unseen cells inside the outline
+  filled from neighbours, sides, flat back. `food_tower.py` is the example (18,300 points → 3,900 triangles). Pick the thing's points with
+  DBSCAN; add the less-seen top by colour if the background is plainer. Check: the mesh's silhouette drawn over the still.
+- Stills placed by `still_pose.py` give roll with the opposite sign to `Place(roll=)` and to `more` cameras: negate it (checked on both new sites).
+- Night photos: YuNet finds "faces" on cartoon sculpture: look at every box (number them on the photo) and `--skip` the false ones.
