@@ -254,3 +254,6 @@ with that same first line, push.
 ## v0.40 the live picture in the middle (PHOTO › Photo on a computer)
 - `photoDeskOn()` / `photoDeskFrame(W, H)`: in the render loop (after LP), the screen between the menu and the right edge shows the postPass composite made every frame (≤1800 px), letterboxed on #262626; the corner pip hides. Every Photo-page setting (shadow on/darkness, lights on/strength) shows at once.
 - `drawPhoto` scrolls (`pageScroll('photo', …)`), one setting per row; the in-menu copy of the picture and the preview-window toggles only show in the headset/phone.
+
+## v0.41 adjustment layers in Mix
+- A layer can be `{type:'adj', adj, p}` (no picture). `ADJ` lists the kinds (settings `p`, sliders `ui`), `ADJ_MENU` the ◐ menu order. `mixCompose` runs `adjCanvas(canvasSoFar, layer)` (2D-canvas pixel work: lookup tables for the curve kinds, per-pixel HSL for Hue/Saturation and Vibrance; autos clip 0.1% per channel or together, Auto Color then pulls channel averages together) and draws the result with the layer's opacity and blend. `mixAddAdj(kind)` adds it above the selected layer; `mixDomProps()` draws Photoshop-like Properties (number + slider per setting, Reset, double-click a slider for its default).
