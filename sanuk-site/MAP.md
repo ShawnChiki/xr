@@ -188,3 +188,10 @@ with that same first line, push.
   way each layer; colours snap to `LEGO_COLS`. Stud 0 = about 24 studs across.
 - **Doodle brush library** (a separate page on claude.ai, not in the repo): pictures from `dev/brush_shots.py out/`. Its "My groups"
   arrangement is saved in that page's database (`layout/mine`: `{groups:[{name, col, ids}]}`) for rebuilding `DOODLE_CATS`.
+
+## Added Dec 20 (v0.28)
+- **Live block look** replaces the one-off Clay → blocks: `L.look = {kind:'octree'|'lego', min, max, gap, fill, stud, col}` (saved, sent to
+  guests and kept by the timelapse). `meshChunk` calls `blkDirty`; `blkTick` (every frame, after `rigTick`) rebuilds what's due with
+  `convOctree` / `convLego` (while sculpting: at most every max(120 ms, 4× the last build)) into derived InstancedMeshes in `L._blk`
+  (not strokes, not saved), and keeps the clay meshes on render layer `BLK_LAYER` (5) so cameras and shadows skip them. Too many blocks:
+  `L._blkBig`, the clay shows. Page `convert` = BUILD › Sculpt › Look ▸. LEGO's stud size is fixed when you pick it.
