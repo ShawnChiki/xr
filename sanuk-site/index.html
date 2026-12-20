@@ -301,7 +301,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '0.42';
+const VERSION = '0.43';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -8087,7 +8087,9 @@ function kfScreenPick(e){   // desktop: the dot nearest the mouse, within 16 px
 const POST = {busy:false, canvas:null, shadows:true, dark:0.45, size:'2k', fmt:'jpg', board:null, url:null};
 try { if (localStorage.getItem('pcp.postsize') === '4k') POST.size = '4k'; if (localStorage.getItem('pcp.postfmt') === 'png') POST.fmt = 'png'; } catch(e){}
 try { if (localStorage.getItem('pcp.postlit') === '0') POST.relight = false; const a = parseFloat(localStorage.getItem('pcp.postlitamt')); if (a >= 0 && a <= 2) POST.lightAmt = a; } catch(e){}
-if (POST.relight == null) POST.relight = true; if (POST.lightAmt == null) POST.lightAmt = 1;
+if (POST.relight == null) POST.relight = true;
+POST.ao = true; POST.aoR = 0.35; POST.aoS = 1;   // ambient occlusion in the picture: on, radius (metres), strength
+try { if (localStorage.getItem('pcp.ao') === '0') POST.ao = false; const r = parseFloat(localStorage.getItem('pcp.aor')), s = parseFloat(localStorage.getItem('pcp.aos')); if (r > 0) POST.aoR = r; if (s >= 0) POST.aoS = s; } catch(e){} if (POST.lightAmt == null) POST.lightAmt = 1;
 // The lights in the picture: the photo itself can't be lit, so one more pass draws the site in white under the scene's lights now,
 // divided by the light the photo was taken in (PLACE_REF) — the same sum the lit site does live — and the photo is multiplied by it.
 // Stored ×0.25 so a lamp can brighten past 1 even in an 8-bit target.
@@ -8098,6 +8100,48 @@ const postRelightMat = (() => { const mat = new THREE.MeshLambertMaterial({color
     vec3 ref = max(dot(normal, sV), 0.0)*uRefSunCol + mix(uRefGround, uRefSky, 0.5*dot(normal, uV) + 0.5);
     diffuseColor.rgb = vec3(3.14159265*0.25)/max(ref, vec3(0.03)); }`); };
   return mat; })();
+/* AMBIENT OCCLUSION for the picture (screen space, from the photo camera): two depth + normal passes, the site alone and everything,
+   so a pixel of your sculpture is darkened by anything near it, and a pixel of the photo only by your sculpture (the photo already
+   has its own corners' shade). Half size, blurred, then the picture is multiplied by it (POST.aoS = the power). */
+const AOK = {w:0, h:0, rtS:null, rtAll:null, rtAO:null, rtB:null, nmat:new THREE.MeshNormalMaterial({side:THREE.DoubleSide}), q:null};
+const AO_KERNEL = (() => { const k = []; for (let i = 0; i < 16; i++){ const a = i*2.399963, z = 1 - (i + 0.5)/16, r = Math.sqrt(1 - z*z), s = 0.15 + 0.85*Math.pow((i + 1)/16, 2); k.push(new THREE.Vector3(Math.cos(a)*r*s, Math.sin(a)*r*s, Math.max(0.1, z)*s)); } return k; })();
+const aoMat = new THREE.ShaderMaterial({depthTest:false, depthWrite:false,
+  uniforms:{tD:{value:null}, tS:{value:null}, tN:{value:null}, uP:{value:new THREE.Matrix4()}, uPI:{value:new THREE.Matrix4()}, uR:{value:0.35}, uNear:{value:0.05}, uFar:{value:3000}, uK:{value:AO_KERNEL}},
+  vertexShader:'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader:`#include <packing>
+    uniform sampler2D tD; uniform sampler2D tS; uniform sampler2D tN; uniform mat4 uP; uniform mat4 uPI; uniform float uR; uniform float uNear; uniform float uFar; uniform vec3 uK[16]; varying vec2 vUv;
+    vec3 viewAt(vec2 uv, float d){ vec4 v = uPI*vec4(uv*2.0 - 1.0, d*2.0 - 1.0, 1.0); return v.xyz/v.w; }
+    bool mine(vec2 uv, float d){ return d < texture2D(tS, uv).x - 0.000002; }   // nearer than the site: your sculpture
+    void main(){ float d = texture2D(tD, vUv).x; if (d >= 0.99999){ gl_FragColor = vec4(1.0); return; }
+      vec3 P = viewAt(vUv, d), N = normalize(texture2D(tN, vUv).xyz*2.0 - 1.0); bool self = mine(vUv, d);
+      float a = fract(sin(dot(vUv, vec2(12.9898, 78.233)))*43758.5453)*6.2831853; vec3 rv = vec3(cos(a), sin(a), 0.0);
+      vec3 T = normalize(rv - N*dot(rv, N)), B = cross(N, T); float occ = 0.0, R = uR;
+      for (int i = 0; i < 16; i++){ vec3 sp = P + (T*uK[i].x + B*uK[i].y + N*uK[i].z)*R; vec4 c = uP*vec4(sp, 1.0); vec2 su = c.xy/c.w*0.5 + 0.5;
+        if (su.x < 0.0 || su.x > 1.0 || su.y < 0.0 || su.y > 1.0) continue;
+        float sd = texture2D(tD, su).x; if (sd >= 0.99999) continue; if (!self && !mine(su, sd)) continue;
+        float sz = viewAt(su, sd).z; occ += step(sp.z + R*0.04, sz)*smoothstep(0.0, 1.0, R/max(1e-4, abs(P.z - sz))); }
+      gl_FragColor = vec4(vec3(1.0 - occ/16.0), 1.0); }`});
+const aoBlur = new THREE.ShaderMaterial({depthTest:false, depthWrite:false, uniforms:{t:{value:null}, uTx:{value:new THREE.Vector2()}},
+  vertexShader:'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader:'uniform sampler2D t; uniform vec2 uTx; varying vec2 vUv; void main(){ float s = 0.0; for (int x = -2; x <= 2; x++) for (int y = -2; y <= 2; y++) s += texture2D(t, vUv + vec2(float(x), float(y))*uTx).r; gl_FragColor = vec4(vec3(s/25.0), 1.0); }'});
+function aoPass(cam, W, H){   // fills AOK.rtB (half size) for the picture camera cam
+  if (AOK.w !== W || AOK.h !== H){ for (const k of ['rtS', 'rtAll', 'rtAO', 'rtB']) if (AOK[k]) AOK[k].dispose();
+    const dt = () => { const t = new THREE.DepthTexture(W, H); t.type = THREE.UnsignedIntType; return t; };
+    AOK.rtS = new THREE.WebGLRenderTarget(W, H, {depthTexture:dt()}); AOK.rtAll = new THREE.WebGLRenderTarget(W, H, {depthTexture:dt()});
+    const hw = Math.max(8, W >> 1), hh = Math.max(8, H >> 1); AOK.rtAO = new THREE.WebGLRenderTarget(hw, hh); AOK.rtB = new THREE.WebGLRenderTarget(hw, hh); AOK.w = W; AOK.h = H; }
+  if (!AOK.q){ AOK.q = new THREE.Mesh(new THREE.PlaneGeometry(2, 2), aoMat); AOK.q.frustumCulled = false; AOK.sc = new THREE.Scene(); AOK.sc.add(AOK.q); AOK.oc = new THREE.OrthographicCamera(-1, 1, 1, -1, 0, 1); }
+  const ov = scene.overrideMaterial, bg = scene.background, cm = cam.layers.mask, added = [], cv = PLACE.catch ? PLACE.catch.visible : false;
+  scene.overrideMaterial = AOK.nmat; scene.background = null; renderer.setClearColor(0x000000, 0); if (PLACE.catch) PLACE.catch.visible = false;
+  try {
+    for (const m of PLACE.solids) if (!m.layers.isEnabled(8)){ m.layers.enable(8); added.push(m); }   // far pieces too: they're the site
+    cam.layers.set(8); renderer.setRenderTarget(AOK.rtS); renderer.clear(); renderer.render(scene, cam);
+    cam.layers.mask = cm; renderer.setRenderTarget(AOK.rtAll); renderer.clear(); renderer.render(scene, cam);
+  } finally { scene.overrideMaterial = ov; scene.background = bg; cam.layers.mask = cm; for (const m of added) m.layers.disable(8); if (PLACE.catch) PLACE.catch.visible = cv; }
+  const U = aoMat.uniforms; U.tD.value = AOK.rtAll.depthTexture; U.tS.value = AOK.rtS.depthTexture; U.tN.value = AOK.rtAll.texture; U.uP.value.copy(cam.projectionMatrix); U.uPI.value.copy(cam.projectionMatrixInverse);
+  U.uR.value = POST.aoR; U.uNear.value = cam.near; U.uFar.value = cam.far;
+  AOK.q.material = aoMat; renderer.setRenderTarget(AOK.rtAO); renderer.render(AOK.sc, AOK.oc);
+  aoBlur.uniforms.t.value = AOK.rtAO.texture; aoBlur.uniforms.uTx.value.set(1/AOK.rtAO.width, 1/AOK.rtAO.height); AOK.q.material = aoBlur; renderer.setRenderTarget(AOK.rtB); renderer.render(AOK.sc, AOK.oc);
+}
 const postMime = () => POST.fmt === 'png' ? 'image/png' : 'image/jpeg';
 const postCam = new THREE.PerspectiveCamera();
 const postDepthMat = new THREE.MeshBasicMaterial({colorWrite:false, side:THREE.DoubleSide});
@@ -8131,13 +8175,13 @@ function shdRender(c, R, size, forceC){   // the two sun depth maps around (c, R
   U.tB.value = SHD.rtB.texture; U.tC.value = SHD.rtC.texture;
 }
 const postQuad = (() => {
-  const m = new THREE.ShaderMaterial({uniforms:{tA:{value:null}, tP:{value:null}, uEnc:{value:1}, tR:{value:null}, uAmt:{value:0}, uTint:{value:new THREE.Color(1, 1, 1)}}, depthTest:false, depthWrite:false,
+  const m = new THREE.ShaderMaterial({uniforms:{tA:{value:null}, tP:{value:null}, uEnc:{value:1}, tR:{value:null}, uAmt:{value:0}, uTint:{value:new THREE.Color(1, 1, 1)}, tAO:{value:null}, uAO:{value:0}}, depthTest:false, depthWrite:false,
     vertexShader:'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-    fragmentShader:`uniform sampler2D tA; uniform sampler2D tP; uniform float uEnc; uniform sampler2D tR; uniform float uAmt; uniform vec3 uTint; varying vec2 vUv;
+    fragmentShader:`uniform sampler2D tA; uniform sampler2D tP; uniform float uEnc; uniform sampler2D tR; uniform float uAmt; uniform vec3 uTint; uniform sampler2D tAO; uniform float uAO; varying vec2 vUv;
       vec3 enc(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(0.0031308, c)); }
       void main(){ vec4 s = texture2D(tA, vUv); vec3 p = texture2D(tP, vUv).rgb;
         if (uAmt > 0.0){ vec4 r = texture2D(tR, vUv); vec3 rat = mix(uTint, r.rgb*4.0, clamp(r.a, 0.0, 1.0)); p *= max(mix(vec3(1.0), rat, uAmt), vec3(0.0)); }   // the scene's lights on the photo
-        vec3 c = s.rgb + p*(1.0 - clamp(s.a, 0.0, 1.0)); gl_FragColor = vec4(uEnc > 0.5 ? enc(c) : c, 1.0); }`});
+        vec3 c = s.rgb + p*(1.0 - clamp(s.a, 0.0, 1.0)); if (uAO > 0.0) c *= pow(clamp(texture2D(tAO, vUv).r, 0.0, 1.0), uAO); gl_FragColor = vec4(uEnc > 0.5 ? enc(c) : c, 1.0); }`});
   const sc = new THREE.Scene(), q = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); q.frustumCulled = false; sc.add(q);
   return {sc, m, cam:new THREE.OrthographicCamera(-1,1,1,-1,0,1)}; })();
 // one pass from the photo's camera: the place as depth only (it hides what's behind it), your sculpture and figures lit, the shadow
@@ -8167,6 +8211,8 @@ function postPass(rtA, rtOut, cam, catchOn, enc, hands){
         finally { cam.layers.mask = cm; for (const o of lit) o.layers.disable(LR); for (const m of P.solids){ m.material = m.userData.keepMat; m.receiveShadow = m.userData.keepRS; m.layers.disable(LR); } }
         postQuad.m.uniforms.tR.value = POST.rtR.texture; postQuad.m.uniforms.uAmt.value = POST.lightAmt; postQuad.m.uniforms.uTint.value.copy(siteLit() ? PLACE_REF.tint.value : new THREE.Color(1, 1, 1));
       }
+      postQuad.m.uniforms.uAO.value = 0; postQuad.m.uniforms.tAO.value = rtA.texture;
+      if (POST.ao && POST.aoS > 0 && !(rtOut === PREV.rt && /OculusBrowser|Quest/i.test(navigator.userAgent))){ aoPass(cam, rtOut.width, rtOut.height); postQuad.m.uniforms.tAO.value = AOK.rtB.texture; postQuad.m.uniforms.uAO.value = POST.aoS; }   // (not in the headset's small live preview: too slow there)
       postQuad.m.uniforms.tA.value = rtA.texture; postQuad.m.uniforms.tP.value = P.tex; postQuad.m.uniforms.uEnc.value = enc ? 1 : 0;
       renderer.setRenderTarget(rtOut); renderer.render(postQuad.sc, postQuad.cam);
     });
@@ -8535,6 +8581,10 @@ function drawPhoto(X, W){
   if (POST.shadows){ slider(X, y + 12, W, 'How dark the shadow is', POST.dark, 0.1, 0.9, v => { POST.dark = v; PREV.want = true; }, UI.violet, Math.round(POST.dark*100)+'%'); y += 62; }
   toggle(X, y, W, 40, 'Lights on the photo', POST.relight, () => { POST.relight = !POST.relight; try { localStorage.setItem('pcp.postlit', POST.relight ? '1' : '0'); } catch(e){} PREV.want = true; requestUI(); }, UI.yellow); y += 48;
   if (POST.relight){ slider(X, y + 12, W, 'How strong the lights are', POST.lightAmt, 0, 2, v => { POST.lightAmt = +v.toFixed(2); try { localStorage.setItem('pcp.postlitamt', POST.lightAmt); } catch(e){} PREV.want = true; }, UI.yellow, Math.round(POST.lightAmt*100)+'%'); y += 62; }
+  toggle(X, y, W, 40, 'Ambient occlusion (soft shade in corners)', POST.ao, () => { POST.ao = !POST.ao; try { localStorage.setItem('pcp.ao', POST.ao ? '1' : '0'); } catch(e){} PREV.want = true; requestUI(); }, UI.yellow); y += 48;
+  if (POST.ao){ const h2 = (W-8)/2;
+    slider(X, y + 12, h2, 'Radius', POST.aoR, 0.05, 1.5, v => { POST.aoR = +v.toFixed(2); try { localStorage.setItem('pcp.aor', POST.aoR); } catch(e){} PREV.want = true; }, UI.teal, fmtLen(POST.aoR));
+    slider(X + h2 + 8, y + 12, h2, 'Strength', POST.aoS, 0, 3, v => { POST.aoS = +v.toFixed(2); try { localStorage.setItem('pcp.aos', POST.aoS); } catch(e){} PREV.want = true; }, UI.teal, Math.round(POST.aoS*100)+'%'); y += 62; }
   { const ph = TOUCH() && !renderer.xr.isPresenting;   // a phone: the picture opens big, with 📲 Save to Photos under it
     button(X, y, hw, 44, ph ? '📲 Save to Photos' : 'Save picture', true, () => { if (!POST.canvas){ if (!PLACE.data || POST.busy) return; const cv = postcardRender(); if (!cv){ toast("The picture didn't come out. Try again."); return; } }
       ph ? postView() : postcardSave(); }, UI.green); }

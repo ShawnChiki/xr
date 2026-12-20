@@ -257,3 +257,6 @@ with that same first line, push.
 
 ## v0.41 adjustment layers in Mix
 - A layer can be `{type:'adj', adj, p}` (no picture). `ADJ` lists the kinds (settings `p`, sliders `ui`), `ADJ_MENU` the ◐ menu order. `mixCompose` runs `adjCanvas(canvasSoFar, layer)` (2D-canvas pixel work: lookup tables for the curve kinds, per-pixel HSL for Hue/Saturation and Vibrance; autos clip 0.1% per channel or together, Auto Color then pulls channel averages together) and draws the result with the layer's opacity and blend. `mixAddAdj(kind)` adds it above the selected layer; `mixDomProps()` draws Photoshop-like Properties (number + slider per setting, Reset, double-click a slider for its default).
+
+## v0.43 ambient occlusion in the picture
+- `aoPass(cam, W, H)` inside `postPass`: depth + view normals (MeshNormalMaterial override) twice, site only (layer 8, far pieces added for the pass) and everything, into `AOK.rtS` / `AOK.rtAll`; `aoMat` (16-sample hemisphere SSAO, radius `POST.aoR` metres) at half size, 5×5 blur (`aoBlur`), then `postQuad` multiplies the picture by AO^`POST.aoS`. A photo pixel counts only occluders nearer than the site there (your sculpture), so the photo's own corners never get darker. Skipped for the headset's small live preview on Quest. Settings pcp.ao / pcp.aor / pcp.aos; Photo page "Ambient occlusion" + Radius + Strength.
