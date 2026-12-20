@@ -186,3 +186,5 @@ with that same first line, push.
   `CONV.fill` of them is clay ("Chunky"). LEGO: forms `lego1x1`…`lego2x6` (`LEGO_SIZES`, `legoGeo`: unit-box geometry, so the instance
   scale is the brick's size), layer by layer, biggest brick first, scored up for spanning several bricks below and for turning the other
   way each layer; colours snap to `LEGO_COLS`. Stud 0 = about 24 studs across.
+- **Doodle brush library** (a separate page on claude.ai, not in the repo): pictures from `dev/brush_shots.py out/`. Its "My groups"
+  arrangement is saved in that page's database (`layout/mine`: `{groups:[{name, col, ids}]}`) for rebuilding `DOODLE_CATS`.
