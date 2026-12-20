@@ -20,7 +20,7 @@ async function filesTx(mode, fn) {
 }
 async function filesRefresh() {
   const all = (await filesTx('readonly', (st) => (st ? st.getAll() : null))) || [...FILES.mem.values()];
-  FILES.list = all.map((d) => ({ id: d.id, name: d.name, at: d.at, thumb: d.thumb, lock: !!d.lock })).sort((a, b) => b.at - a.at);
+  FILES.list = all.filter((d) => !String(d.id).startsWith('tl:')).map((d) => ({ id: d.id, name: d.name, at: d.at, thumb: d.thumb, lock: !!d.lock })).sort((a, b) => b.at - a.at);
   for (const d of FILES.list) if (d.thumb && !FILES.imgs.has(d.id + d.at)) { const im = new Image(); im.onload = () => dirtyAll(); im.src = d.thumb; FILES.imgs.set(d.id + d.at, im); }
   FILES.ready = true; dirtyAll();
 }
@@ -35,11 +35,11 @@ async function filesSave(asNew) {
   const n = FILES.list.length + 1, id = old ? old.id : Date.now().toString(36), name = old ? old.name : `Design ${n}`;
   const rec = { id, name, at: Date.now(), thumb: await filesThumb(), lock: !!S.lockDesign, data: JSON.parse(JSON.stringify(sceneData({ imgs: true }))) };
   const ok = await filesTx('readwrite', (st) => (st ? st.put(rec) : FILES.mem.set(id, rec)));
-  FILES.cur = id; await filesRefresh(); toast(ok === null && filesDB ? 'Could not save here' : `Saved: ${name}`); buzz(0.4, 25);
+  FILES.cur = id; if (TL.key !== id) tlSaveAs(id); await filesRefresh(); toast(ok === null && filesDB ? 'Could not save here' : `Saved: ${name}`); buzz(0.4, 25);
 }
 async function filesOpenOne(id) {
   const d = await filesTx('readonly', (st) => (st ? st.get(id) : null)) || FILES.mem.get(id); if (!d || !d.data) return toast('That design is missing');
-  filesLoading = true; beginEdit(); applyScene(d.data); FILES.cur = id; changed(); filesLoading = false;
+  filesLoading = true; beginEdit(); applyScene(d.data); FILES.cur = id; changed(); filesLoading = false; tlLoad(id);
   set('lockDesign', !!d.lock); toast(`Opened: ${d.name}${d.lock ? ' (locked)' : ''}`); buzz(0.4, 25);
 }
 async function filesDelete(id) {

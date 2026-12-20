@@ -139,7 +139,19 @@ async def part_files():
         check(r['w'] == 2048 and r['lit'] > 0.5, f'Export › Picture: a 2K picture with soft shading comes out (not black) {r}')
         check(not app.errors, 'no page errors (files, pictures) ' + ' | '.join(app.errors[:2]))
 
-PARTS = {'files': part_files, 'load': part_load, 'planes': part_planes, 'vr': part_vr, 'solids': part_solids, 'sculpt': part_sculpt}
+async def part_reel():
+    async with App() as app:
+        await app.import_obj(); await app.ev("KIT.TL.t = 0; KIT.tlTick(1e12)")
+        await app.ev("KIT.scn.objs.push({ id: 'b1', k: 'box', p: [0.5, 0.1, 0], q: [0,0,0,1], s: [0.2,0.2,0.2], c: '#1E5BFF' }); KIT.changed()"); await app.wait(300)
+        await app.ev("KIT.TL.t = 0; KIT.tlTick(1e12)")
+        check(await app.ev("KIT.TL.steps.length") == 2, 'Timelapse: a step is kept after each change')
+        await app.ev("KIT.set('tlLen', 4); KIT.set('tlSize', '720'); KIT.set('tlFold', true)")
+        ok = await app.ev("KIT.tlMake()")
+        r = await app.ev("({ size: KIT.TL.lastReel ? KIT.TL.lastReel.size : 0, type: KIT.TL.lastReel && KIT.TL.lastReel.type, objs: KIT.scn.objs.length, busy: KIT.TL.busy })")
+        check(ok and r['size'] > 20000 and r['objs'] == 1 and not r['busy'], f'Timelapse reel: a 9:16 video comes out and the design is back as it was {r}')
+        check(not app.errors, 'no page errors (timelapse) ' + ' | '.join(app.errors[:2]))
+
+PARTS = {'files': part_files, 'reel': part_reel, 'load': part_load, 'planes': part_planes, 'vr': part_vr, 'solids': part_solids, 'sculpt': part_sculpt}
 
 async def main():
     for name in sys.argv[1:] or PARTS:

@@ -20,8 +20,9 @@ REPO = APP.parent                      # the xr repo
 FIX = HERE / 'fixtures'
 DEPS = pathlib.Path('/tmp/ckit-deps')
 LIBS = {'three@0.170.0': 'three', 'three-mesh-bvh@0.8.3': 'three-mesh-bvh', 'three-bvh-csg@0.0.17': 'three-bvh-csg',
-        'fflate@0.8.2': 'fflate', 'peerjs@1.5.4': 'peerjs'}
-HOST = 'http://ckit.test/'
+        'fflate@0.8.2': 'fflate', 'peerjs@1.5.4': 'peerjs',
+        'mp4-muxer@5.2.2': 'mp4-muxer', 'webm-muxer@5.1.4': 'webm-muxer'}
+HOST = 'https://ckit.test/'   # (https: video making (WebCodecs) only works on a secure page)
 MIME = {'.js': 'application/javascript', '.mjs': 'application/javascript', '.html': 'text/html', '.json': 'application/json',
         '.css': 'text/css', '.png': 'image/png', '.jpg': 'image/jpeg', '.woff2': 'font/woff2', '.obj': 'text/plain'}
 

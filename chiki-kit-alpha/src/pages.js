@@ -121,6 +121,7 @@ const PAGES = {
     L.section('Picture'); L.settings('export', 'Picture');
     L.buttons([{ label: `Save the picture (${(S.picFormat || 'png').toUpperCase()})`, icon: 'eye', kind: 'primary', on: exportPicture }].concat(canSharePhotos() ? [{ label: '📲 Save to Photos', on: pictureToPhotos }] : []), 70, 12, 200);
     L.help('The biggest 3D view as it is now (in the headset: what you are looking at), drawn again at the size you pick, without menus. Soft shading darkens where surfaces meet, like Sanuk Site.');
+    tlPage(L);
     L.section('Project');
     L.buttons([{ label: 'Save project', icon: 'save', kind: 'primary', on: () => saveFile(`${APP.short}-project.json`, projectJSON(), 'application/json') }, { label: 'Open project', icon: 'popout', on: () => projectFile.click() }], 70, 12, 170);
     L.help('A project file holds the model, its colours and the sky and ground. Opening one replaces what is here (Undo brings it back).');
