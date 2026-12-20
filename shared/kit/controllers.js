@@ -168,19 +168,21 @@ const panelEdgeBar = new THREE.Mesh(new THREE.PlaneGeometry(1, 1), new THREE.Mes
 panelEdgeBar.renderOrder = 22; panelEdgeBar.visible = false; menuWin.mesh.add(panelEdgeBar);
 function panelEdge(z) {
   panelEdge.z = z; const b = panelEdgeBar; if (!z) { b.visible = false; return; }
-  const gp = menuWin.mesh.geometry.parameters, Wm = gp.width, H = gp.height, t = 0.008; b.visible = true;
-  if (z === 'top') { b.scale.set(Wm, t, 1); b.position.set(0, H - t / 2, 0.0012); }
-  else { b.scale.set(t, H, 1); b.position.set((z === 'right' ? 1 : -1) * (Wm / 2 - t / 2), H / 2, 0.0012); }
+  const gp = menuWin.mesh.geometry.parameters, Wm = gp.width, H = gp.height, dr = panelDrop(), t = 0.008; b.visible = true;
+  if (z === 'top' || z === 'bottom') { b.scale.set(Wm, t, 1); b.position.set(0, z === 'top' ? H - dr - t / 2 : -dr + t / 2, 0.0012); }
+  else { b.scale.set(t, H, 1); b.position.set((z === 'right' ? 1 : -1) * (Wm / 2 - t / 2), H / 2 - dr, 0.0012); }
 }
-function sizePanel(uh, uw) {   // the menu panel's size, in menu units: it grows up from its bottom edge, and out to both sides
+const panelDrop = () => clamp(+S.vrPanelDrop || 0, 0, 0.3);   // how far the bottom edge has been pulled down (metres)
+function sizePanel(uh, uw) {   // the menu panel's size, in menu units: the top and bottom edges move up and down, the sides out together
   uh = clamp(Math.round(uh), 600, 1500); uw = clamp(Math.round(uw || S.vrPanelW || UIW), 700, 1500);
-  const gd = menuWin.mesh.geometry.userData; if (menuWin.uh === uh && menuWin.uw === uw && gd.uh === uh && gd.uw === uw) return;
-  sizeWin(menuWin, uw, uh, 1); const Wm = (PANEL_W * uw) / UIW, H = (PANEL_W * uh) / UIW, g = new THREE.PlaneGeometry(Wm, H); g.translate(0, H / 2, 0); g.userData.uh = uh; g.userData.uw = uw;
-  menuWin.mesh.geometry.dispose(); menuWin.mesh.geometry = g; panelGrip.position.set(0, H + 0.014, 0.001); panelEdge(panelEdge.z);
+  const gd = menuWin.mesh.geometry.userData, dr = panelDrop(); if (menuWin.uh === uh && menuWin.uw === uw && gd.uh === uh && gd.uw === uw && gd.dr === dr) return;
+  sizeWin(menuWin, uw, uh, 1); const Wm = (PANEL_W * uw) / UIW, H = (PANEL_W * uh) / UIW, g = new THREE.PlaneGeometry(Wm, H); g.translate(0, H / 2 - dr, 0); Object.assign(g.userData, { uh, uw, dr });
+  menuWin.mesh.geometry.dispose(); menuWin.mesh.geometry = g; panelGrip.position.set(0, H - dr + 0.014, 0.001); panelEdge(panelEdge.z);
 }
 sizePanel(S.vrPanelH || 880, S.vrPanelW || UIW);
 onSet.vrPanelH = (v) => sizePanel(v, S.vrPanelW);
 onSet.vrPanelW = (v) => sizePanel(S.vrPanelH, v);
+onSet.vrPanelDrop = () => sizePanel(S.vrPanelH, S.vrPanelW);
 // the pointer: a solid beam (a 1-pixel line vanishes in the headset) drawn over everything, and a landing mark you can't miss
 const cursorDot = new THREE.Group(); cursorDot.renderOrder = 32; cursorDot.visible = false; scene.add(cursorDot);
 for (const [r0, r1, col, z] of [[0.0075, 0.0125, 0x0b0b0b, 0], [0.0085, 0.0115, 0xFFD400, 0.0002], [0, 0.0035, 0xE8212B, 0.0004]]) { const m = new THREE.Mesh(new THREE.RingGeometry(r0, r1, 28), new THREE.MeshBasicMaterial({ color: col, depthTest: false, depthWrite: false, transparent: true, side: THREE.DoubleSide })); m.position.z = z; m.renderOrder = 32; cursorDot.add(m); }

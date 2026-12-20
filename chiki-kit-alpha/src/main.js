@@ -27,7 +27,7 @@ function applyFonts() {
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);   // sentences and lists: a plain font, easiest to read (Shawn's fonts are for headers, buttons, names and links)
 // the panels are drawn on canvases, which don't wait for fonts: once Shawn's fonts are in, draw everything again
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); refreshButtons(); skDraw(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.46', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
+const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.47', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -46,15 +46,16 @@ const where = () => (inXR ? 'vr' : platform);
 const LEN = (cm) => (S.units === 'imperial' ? (cm / 2.54).toFixed(cm < 25 ? 1 : 0) + ' in' : Math.round(cm) + ' cm');
 const planes = () => S.method !== 'solids' || !S.experimental;   // Solids and Sculpt are experimental (Sculpt's clay becomes a Planes drawing, so it counts as Planes)
 const drawOn = () => planes() && !sculptOn();   // drawing lines by hand (not while sculpting)
-const showColour = () => !planes() && S.tool === 'place';   // colour shows when it is used
+const showColour = () => (!planes() && S.tool === 'place') || (sculptOn() && ['add', 'paint'].includes(S.ctool));   // colour shows when it is used
 const THICK = { paper: [0.1], card: [0.25, 0.3, 0.4], chipboard: [0.5, 1, 1.5, 2], cardboard: [1.6, 3.2, 4] };   // mm: everyday cardstock and chipboard (0.02" to 0.08"), single-wall corrugated cardboard (1/16", 1/8", 5/32")
 const INCH = { 1.6: '1/16"', 3.2: '1/8"', 4: '5/32"' };
 const sheetT = () => (S.material === 'paper' || !THICK[S.material] ? 0 : +S.thick || 0);   // the thickness the parts allow for, in mm
 const SETTINGS = [
   { id: 'method', page: 'design', sec: 'How you model', label: 'How you model', type: 'choice', def: 'planes', opts: [['planes', 'Planes'], ['solids', 'Solids'], ['sculpt', 'Sculpt']], show: () => !!S.experimental, help: () => (sculptOn() ? 'Sculpt smooth clay, then Make facets turns it into flat faces you can fold from paper. The clay stays: sculpt more and make facets again.' : planes() ? 'Draw straight lines. Closed flat loops become faces, and faces that close up become solids.' : 'Place blocks, balls, tubes and cones. Cut ones carve into the others.') },
-  { id: 'ctool', page: 'design', sec: 'Sculpt', label: 'Clay tool', type: 'choice', def: 'add', opts: [['add', 'Add'], ['carve', 'Carve'], ['smooth', 'Smooth'], ['inflate', 'Inflate'], ['deflate', 'Deflate'], ['pull', 'Pull']], show: sculptOn,
-    help: () => ({ add: 'Adds clay along your stroke.', carve: 'Scoops clay away.', smooth: 'Rubs bumps and creases soft.', inflate: 'Puffs the surface out where you hold it.', deflate: 'Shrinks the surface in where you hold it.', pull: 'Grabs the clay and drags it with you, fading out from where you grabbed.' })[S.ctool] },
+  { id: 'ctool', page: 'design', sec: 'Sculpt', label: 'Clay tool', type: 'choice', def: 'add', opts: [['add', 'Add'], ['carve', 'Carve'], ['paint', 'Paint'], ['smooth', 'Smooth'], ['inflate', 'Inflate'], ['deflate', 'Deflate'], ['pull', 'Pull']], show: sculptOn,
+    help: () => ({ add: 'Adds clay along your stroke.', carve: 'Scoops clay away.', paint: 'Colours the clay without changing its shape. The colours carry through to the paper faces.', smooth: 'Rubs bumps and creases soft.', inflate: 'Puffs the surface out where you hold it.', deflate: 'Shrinks the surface in where you hold it.', pull: 'Grabs the clay and drags it with you, fading out from where you grabbed.' })[S.ctool] },
   { id: 'cdetail', page: 'design', sec: 'Sculpt', label: 'Clay detail', type: 'choice', def: 0.02, opts: [[0.04, 'Rough'], [0.02, 'Normal'], [0.01, 'Fine']], show: sculptOn, help: () => 'How small a bump the clay can hold. Changing it keeps the shape you have.' },
+  { id: 'cshape', page: 'design', sec: 'Sculpt', label: 'Brush shape', type: 'choice', def: 'ball', opts: [['ball', 'Ball'], ['rbox', 'Block'], ['donut', 'Donut']], show: () => sculptOn() && ['add', 'carve', 'paint'].includes(S.ctool), help: () => (inXR ? 'The block and donut turn with your hand.' : 'The block and donut lie flat.') },
   { id: 'csize', page: 'design', sec: 'Sculpt', label: 'Brush size', type: 'slider', min: 2, max: 60, step: 1, def: 15, fmt: (v) => v + ' cm', show: sculptOn },
   { id: 'cstrength', page: 'design', sec: 'Sculpt', label: 'Strength', type: 'slider', min: 5, max: 100, step: 5, def: 60, fmt: (v) => v + '%', show: sculptOn },
   { id: 'cmirror', page: 'design', sec: 'Sculpt', label: 'Mirror left-right', type: 'toggle', def: false, show: sculptOn },
@@ -120,6 +121,7 @@ const SETTINGS = [
   { id: 'groundTrim', page: 'design', sec: 'Model', label: 'Cut flat at the ground', type: 'toggle', def: true, help: () => 'Anything pushed below the ground is cut off level with it, on screen and in the paper parts.' },
   { id: 'vrPanelH', page: 'app', sec: 'Headset panels', label: 'Menu panel height', type: 'slider', min: 600, max: 1500, step: 20, def: 880, on: 'vr', fmt: (v) => Math.round((v / 900) * 30) + ' cm', help: () => 'Or pull the top edge of the panel (or the yellow handle on it) up or down.' },
   { id: 'vrPanelW', page: 'app', sec: 'Headset panels', label: 'Menu panel width', type: 'slider', min: 700, max: 1500, step: 20, def: 900, on: 'vr', fmt: (v) => Math.round((v / 900) * 30) + ' cm', help: () => 'Or point at either side edge of the panel and pull it out or in.' },
+  { id: 'vrPanelDrop', page: 'app', sec: 'Headset panels', label: 'Menu panel reaches down', type: 'slider', min: 0, max: 0.3, step: 0.01, def: 0, on: 'vr', fmt: (v) => Math.round(v * 100) + ' cm', help: () => 'Or point at the bottom edge of the panel and pull it down.' },
   { id: 'panelsOnTop', page: 'app', sec: 'Headset panels', label: 'Panels show through the model', type: 'toggle', def: false, on: 'vr', help: () => 'Off: menus and popped-out panels sit in the room like real boards, so the model can pass in front of them. On: they always show on top.' },
   { id: 'avatarLook', page: 'app', sec: 'Players', label: 'Other players in headsets look like', type: 'choice', def: 'headset', opts: [['headset', 'Headset + controllers'], ['facectl', 'Block face + controllers'], ['face', 'Block face + hands']] },
   { id: 'ctrlCol', page: 'app', sec: 'Colours', label: 'Controller colour', type: 'choice', def: 'gold', opts: [['gold', 'Shiny gold'], ['#FFD400', 'Yellow'], ['#ffffff', 'White'], ['#FF6A00', 'Orange'], ['#FF0000', 'Red'], ['#FF0A8C', 'Pink'], ['#8A00FF', 'Purple'], ['#0047FF', 'Blue'], ['#00C2FF', 'Sky'], ['#00D23C', 'Green'], ['#1a1a1a', 'Black']] },
@@ -784,7 +786,7 @@ function xrFrame(dt, L, R) {
     for (const w of visibleWins()) { w.mesh.updateMatrixWorld(true); const h = raycaster.intersectObject(w.mesh, false)[0]; if (h && h.uv && (!hit || h.distance < hit.distance)) { hit = h; hitW = w; } }
   }
   if (!xs.held && !xs.brush && !xs.moveWin && !xs.uiWin && !xs.panelDrag && hitW === menuWin && hit && hit.uv) {   // any edge of the menu panel: point at it (a yellow bar shows) and pull
-    const u = hit.uv, ex = 24 / menuWin.uw, ey = 24 / menuWin.uh, z = u.y > 1 - ey ? 'top' : u.x > 1 - ex ? 'right' : u.x < ex ? 'left' : null;
+    const u = hit.uv, ex = 24 / menuWin.uw, ey = 24 / menuWin.uh, z = u.y > 1 - ey ? 'top' : u.y < ey ? 'bottom' : u.x > 1 - ex ? 'right' : u.x < ex ? 'left' : null;
     panelEdge(z); if (z) { if (down) { xs.panelDrag = z; buzz(0.3, 15); } hitW = null; }   // (the click is the edge's, not the menu's)
   } else if (!xs.panelDrag) panelEdge(null);
   if (!xs.held && !xs.brush && !xs.moveWin && !xs.uiWin && menuWin.mesh.visible) {   // the yellow handle on top of the menu panel: pull it to make the panel taller or shorter
@@ -798,9 +800,10 @@ function xrFrame(dt, L, R) {
       vO.setFromMatrixPosition(R.obj.matrixWorld); vD.set(0, 0, -1).transformDirection(R.obj.matrixWorld);
       if (new THREE.Ray(vO, vD).intersectPlane(pn, p)) { const lp = m.worldToLocal(p);
         if (xs.panelDrag === 'left' || xs.panelDrag === 'right') { S.vrPanelW = clamp(((2 * Math.abs(lp.x)) / PANEL_W) * UIW, 700, 1500); panelEdge(xs.panelDrag); }   // a side edge: wider or narrower, both sides together
-        else { S.vrPanelH = clamp(((lp.y - (xs.panelDrag === 'top' ? 0 : 0.014)) / PANEL_W) * UIW, 600, 1500); if (xs.panelDrag === 'top') panelEdge('top'); }
+        else if (xs.panelDrag === 'bottom') { const top = (PANEL_W * menuWin.uh) / UIW - panelDrop(), H = clamp(top - lp.y, (600 * PANEL_W) / UIW, (1500 * PANEL_W) / UIW); S.vrPanelDrop = clamp(H - top, 0, 0.3); S.vrPanelH = Math.min(1500, ((top + S.vrPanelDrop) / PANEL_W) * UIW); panelEdge('bottom'); }   // the bottom: longer downward, the top stays put
+        else { S.vrPanelH = clamp(((lp.y + panelDrop() - (xs.panelDrag === 'top' ? 0 : 0.014)) / PANEL_W) * UIW, 600, 1500); if (xs.panelDrag === 'top') panelEdge('top'); }
         sizePanel(S.vrPanelH, S.vrPanelW); } }
-    else { const z = xs.panelDrag; xs.panelDrag = false; panelEdge(null); if (z === 'left' || z === 'right') set('vrPanelW', Math.round(S.vrPanelW)); else set('vrPanelH', Math.round(S.vrPanelH)); }
+    else { const z = xs.panelDrag; xs.panelDrag = false; xs.trigUI = true; panelEdge(null); if (z === 'left' || z === 'right') set('vrPanelW', Math.round(S.vrPanelW)); else { if (z === 'bottom') set('vrPanelDrop', +S.vrPanelDrop.toFixed(3)); set('vrPanelH', Math.round(S.vrPanelH)); } }
   } else if (xs.moveWin) {   // dragging a popped window by its title bar
     if (trig) { m1.copy(R.obj.matrixWorld).multiply(xs.moveWin.rel); m1.decompose(xs.moveWin.w.mesh.position, xs.moveWin.w.mesh.quaternion, xs.moveWin.w.mesh.scale); }
     else xs.moveWin = null;
@@ -834,8 +837,9 @@ function xrFrame(dt, L, R) {
   if (sculptVR) {
     brushShow(overUI && !clayStroke.on ? null : tipL);
     const press = clamp((R.pad.trigger - 0.2) / 0.75, 0, 1);   // press harder for more
-    if (clayStroke.on) { if (trig) sculptTo(tipL.clone(), press); else sculptEnd(); }
-    else if (down && !overUI && !xs.place && sculptStart(tipL.clone(), press)) buzz(0.3, 15);
+    const hq = world.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(R.obj.getWorldQuaternion(new THREE.Quaternion()));   // the block and donut brushes turn with your hand
+    if (clayStroke.on) { if (trig) sculptTo(tipL.clone(), press, hq); else sculptEnd(); }
+    else if (down && !overUI && !xs.place && sculptStart(tipL.clone(), press, hq)) buzz(0.3, 15);
   } else vrTapFrame(pl, overUI, trig, tipL, ws);
   if (!sculptVR && !xs.place && (!overUI || xs.held || xs.push || xs.trigSk || xs.brush || xs.gdrag || xs.stroke || xs.tap)) {
     const skHeld = ['right', 'left'].map((h) => xs.use[h]).find((u) => u && u.type === 'skgrab');
@@ -1549,6 +1553,10 @@ function deleteSel() {
 }
 addEventListener('keydown', (e) => {
   if (e.target && (e.target.tagName === 'INPUT' || e.target.tagName === 'TEXTAREA')) return;
+  if (sculptOn() && !e.ctrlKey && !e.metaKey && !e.altKey && /^Arrow(Left|Right|Up|Down)$/.test(e.key)) {   // sculpting on a computer: the arrow keys turn the view round the clay
+    const d = e.key === 'ArrowLeft' ? [-1, 0] : e.key === 'ArrowRight' ? [1, 0] : e.key === 'ArrowUp' ? [0, -1] : [0, 1];
+    for (const v of views()) if (v.orbit) { v.orbit.theta += d[0] * 0.12; v.orbit.phi = clamp(v.orbit.phi + d[1] * 0.08, 0.05, Math.PI - 0.05); applyOrbit(v); }
+    dirtyAll(); e.preventDefault(); return; }
   const name = keyName(e);
   if (keyListen) { e.preventDefault(); if (!['control', 'shift', 'alt', 'meta'].includes(e.key.toLowerCase())) { KEYS[keyListen] = name === 'escape' && KEYS[keyListen] !== 'escape' ? KEYS[keyListen] : name; keyListen = null; scheduleSave(); dirtyAll(); } return; }
   const id = Object.keys(KEYS).find((k) => KEYS[k] === name);

@@ -61,6 +61,11 @@ async def part_vr():
           const aim = (ly) => { const p = new T.Vector3(0, ly, 0).applyMatrix4(m.matrixWorld), n = new T.Vector3(0, 0, 1).transformDirection(m.matrixWorld); VR.R.obj.position.copy(p).addScaledVector(n, 0.25); VR.R.obj.lookAt(p.clone().addScaledVector(n, 0.5)); VR.R.obj.updateMatrixWorld(true); };
           const H = 0.3 * h0 / 900; aim(H + 0.014); vrStep(2); VR.R.pad.trigger = 1; vrStep(2); aim(H + 0.08); vrStep(3); VR.R.pad.trigger = 0; vrStep(2); return [h0, KIT.menuWin.uh]; })()""")
         check(r[1] > r[0], f'headset: the menu panel gets taller when its top handle is pulled {r}')
+        r = await app.ev("""(() => { const m = KIT.menuWin.mesh, T = KIT.THREE; m.updateMatrixWorld(true);
+          const aim = (ly) => { const p = new T.Vector3(0, ly, 0).applyMatrix4(m.matrixWorld), n = new T.Vector3(0, 0, 1).transformDirection(m.matrixWorld); VR.R.obj.position.copy(p).addScaledVector(n, 0.25); VR.R.obj.lookAt(p.clone().addScaledVector(n, 0.5)); VR.R.obj.updateMatrixWorld(true); };
+          const h0 = KIT.menuWin.uh, n0 = KIT.scn.sk ? KIT.scn.sk.e.length : 0; aim(0.003); vrStep(2); VR.R.pad.trigger = 1; vrStep(2); aim(-0.06); vrStep(3); VR.R.pad.trigger = 0; vrStep(2);
+          return { h0, h1: KIT.menuWin.uh, drop: KIT.S.vrPanelDrop, drew: (KIT.scn.sk ? KIT.scn.sk.e.length : 0) - n0 }; })()""")
+        check(r['h1'] > r['h0'] and r['drop'] > 0.03 and r['drew'] == 0, f'headset: pulling the bottom edge makes the menu longer downward and draws nothing {r}')
         check(not app.errors, 'no page errors (headset) ' + ' | '.join(app.errors[:2]))
 
 async def part_solids():
@@ -84,7 +89,12 @@ async def part_sculpt():
         vol = "(() => { let s = 0; for (const ch of KIT.CL.chunks.values()) if (ch.d) for (const v of ch.d) if (v > 0) s++; return s; })()"
         v0 = await app.ev(vol)
         check(v0 > 0, 'Sculpt starts with a clay ball')
-        check(await app.ev("KIT.facetCount()") is not None, 'the facets preview works out a face count')
+        n = None
+        for _ in range(30):
+            n = await app.ev("KIT.facetCount()")
+            if n is not None: break
+            await app.wait(500)
+        check(n is not None, f'the facets preview works out a face count ({n})')
         d = await app.ev("(() => { const d = JSON.parse(JSON.stringify(KIT.sceneData())); KIT.clayClear(); KIT.applyScene(d); return !!d.clay; })()")
         check(d and await app.ev(vol) > v0 * 0.98, 'the clay saves and loads')
         await app.vr()
@@ -92,10 +102,18 @@ async def part_sculpt():
           KIT.menuWin.page = 'design'; const a = sum(); vrTip([-0.2, 0.6, 0]); VR.R.pad.trigger = 1; vrStep(2); for (let i = 0; i < 10; i++) vrTip([-0.2 + i * 0.04, 0.6, 0]); VR.R.pad.trigger = 0; vrStep(2);
           const b = sum(); vrPress('a'); return { added: b - a, tool: KIT.S.ctool }; })()""")
         check(r['added'] > 0 and r['tool'] == 'carve', f'headset: the trigger adds clay, A swaps to Carve {r}')
-        await app.ev("KIT.setDebugXR(false); KIT.set('ctool', 'add'); KIT.set('facets', 200)"); await app.wait(300)
+        await app.ev("KIT.setDebugXR(false)")
+        r = await app.ev("""(() => { const V = KIT.THREE.Vector3; KIT.set('ctool', 'paint'); KIT.set('color', '#1E5BFF'); KIT.set('csize', 30);
+          KIT.sculptStart(new V(0, 0.62, 0)); KIT.sculptTo(new V(0.05, 0.62, 0)); KIT.sculptEnd();
+          KIT.set('ctool', 'add'); KIT.set('cshape', 'donut'); KIT.set('color', '#FFD400'); KIT.sculptStart(new V(0.3, 0.3, 0)); KIT.sculptEnd(); KIT.set('cshape', 'ball');
+          return { pal: KIT.CL.pal.length, saved: !!(KIT.sceneData().clay.pal) }; })()""")
+        check(r['pal'] >= 3 and r['saved'], f'clay takes colours (Paint, and Add in your colour), and they save {r}')
+        await app.ev("KIT.set('ctool', 'add'); KIT.set('facets', 200)"); await app.wait(300)
         await app.ev("KIT.makeFacets()"); await app.wait(4000)
         r = await app.ev("[KIT.skFaces().length, KIT.facetResult() && KIT.facetResult().faces, KIT.S.method]")
         check(r[2] == 'planes' and r[0] >= r[1] > 50, f'Make facets at 200 keeps every face {r}')
+        cols = await app.ev("[...new Set(Object.values(KIT.scn.fc || {}))]")
+        check('#1e5bff' in [c.lower() for c in cols], f'the paper faces keep the clay colours {cols[:6]}')
         check(not app.errors, 'no page errors (sculpt) ' + ' | '.join(app.errors[:2]))
 
 PARTS = {'load': part_load, 'planes': part_planes, 'vr': part_vr, 'solids': part_solids, 'sculpt': part_sculpt}

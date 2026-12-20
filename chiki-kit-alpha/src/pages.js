@@ -18,7 +18,7 @@ const PAGES = {
     L.group('Model');
     L.settings('design', 'How you model');
     if (sculptOn()) {
-      L.section('Clay'); L.settings('design', 'Sculpt');
+      L.section('Clay'); L.settings('design', 'Sculpt'); if (showColour()) L.settings('design', 'Colour');
       L.buttons([{ label: 'New clay ball', icon: 'ball', on: () => { beginEdit(); clayClear(); claySeed(); changed(); } }], 64, 10, 105);
       L.section('Facets'); L.settings('design', 'Facets');
       { const n = facetCount(); L.text(n ? n + ' flat faces' : S.cview === 'clay' ? 'Show Both or Facets to preview them' : 'Working out the facets…', { size: 26, col: C.ink, after: 6 }); }

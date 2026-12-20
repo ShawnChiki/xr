@@ -69,4 +69,4 @@ Splitting code into files without changing it must still give a byte-identical `
 - Prefab joins closed Planes shapes with Solids (`planesBodies()` in `prefab.js`), so blocks running into a drawn (or sculpted) shape become one thing.
 - Assemble: parts fold up on the ground (`benchLayout`, the pose at the end of `foldMesh`), the first where it will stand, the rest beside the model, then lift into place.
 - Sheets: paper folds are long dashes (valley) or short dashes (mountain); paper DXF has FOLD-VALLEY and FOLD-MOUNTAIN layers.
-
+- v0.47: the menu panel's bottom edge pulls it longer downward (`panelDrop()`, `S.vrPanelDrop`). Clay colours: each voxel keeps a number into `CL.pal` (`ch.c`), set by Add (in `S.color`) and the Paint tool, carried by Pull and Clay detail, saved as `C2:` (+ `pal`); vertex colours on the clay; facets take the colour most of each face sits on (`pz.gcol`) and Make facets writes them to `scn.fc`. Brush shapes Ball / Block / Donut (`shapeField`, turned with your hand in the headset). Arrow keys orbit the views while sculpting.
