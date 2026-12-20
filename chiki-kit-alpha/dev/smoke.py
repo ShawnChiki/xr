@@ -1,0 +1,110 @@
+"""Quick check after every change: the app loads with no errors and the main paths still work. Prints OK or what broke.
+Rebuild first: python3 tools/build_app.py chiki-kit-alpha (from the repo root). Then: python3 chiki-kit-alpha/dev/smoke.py
+Takes a couple of minutes (each part opens a fresh page). `smoke.py sculpt vr` runs just those parts."""
+import asyncio, sys
+from kit import App
+
+bad = []
+def check(ok, what):
+    if not ok: bad.append(what)
+    print(('  ok   ' if ok else '  FAIL ') + what, flush=True)
+
+async def part_load():
+    async with App() as app:
+        check(bool(await app.ev("KIT.ui && document.title")), 'page loads')
+        for look in ['bubble', 'classic']:
+            for f in ['mixed', 'plain', 'hand']:
+                await app.ev(f"KIT.set('look', '{look}'); KIT.set('fonts', '{f}'); KIT.renderAll && KIT.renderAll()")
+        await app.ev("KIT.set('look', 'classic'); KIT.set('fonts', 'mixed')"); await app.wait(300)
+        check(not app.errors, 'Classic/Bubbly looks and font settings draw without errors ' + ' | '.join(app.errors[:2]))
+
+async def part_planes():
+    async with App() as app:
+        await app.import_obj()
+        f = await app.ev("[KIT.skFaces().length, KIT.sceneData().sk.e.length]")
+        check(f == [6, 12], f'importing a cube makes 6 faces and 12 lines {f}')
+        same = await app.ev("(() => { const d = JSON.parse(JSON.stringify(KIT.sceneData())); KIT.applyScene(d); return JSON.stringify(KIT.sceneData().sk) === JSON.stringify(d.sk); })()")
+        check(same, 'save and load give the same drawing')
+        await app.ev("KIT.set('paper', 'none'); KIT.set('scaleDen', 5); KIT.setPhase('prefab')"); await app.wait(1500)
+        check(await app.ev("KIT.prefabSheets().parts") == 1, 'Prefab: a cube is one part')
+        svg = await app.ev("[].concat(KIT.sheetSVG_()).join('')")
+        import re; dashes = set(re.findall(r'stroke-dasharray="([^"]*)"', svg))
+        check(len(dashes) == 1 and dashes <= {'0.8 1.2', '3.2 1.4'}, f'sheets: every fold of a cube is drawn the same way (all one dash) {dashes}')
+        await app.ev("KIT.setPhase('assemble')"); await app.wait(1200)
+        n = await app.ev("KIT.asm.steps.length"); low = 9
+        for i in range(n * 4 + 1):
+            await app.ev(f"KIT.set('asmT', {i / 4})"); await app.wait(60)
+            low = min(low, await app.ev("(() => { let m = Infinity; for (const c of KIT.asmAnim.children) { const p = c.geometry.attributes.position.array; for (let i = 1; i < p.length; i += 3) m = Math.min(m, p[i]); } return m; })()"))
+        check(low >= 0, f'Assemble: the folding part never goes below the ground (lowest {low:.4f})')
+        check(not app.errors, 'no page errors (planes) ' + ' | '.join(app.errors[:2]))
+
+async def part_vr():
+    async with App() as app:
+        await app.import_obj(); await app.vr()
+        await app.ev("KIT.set('tool', 'place'); KIT.set('drawBy', 'tap')")
+        r = await app.ev("""(() => { const F = () => KIT.skFaces().length, a = F();
+          const sq = [[0.5,0.3,0],[0.8,0.3,0],[0.8,0.6,0],[0.5,0.6,0],[0.5,0.3,0]]; vrTip(sq[0]); VR.R.pad.trigger = 1; vrStep(2);
+          for (let s = 0; s < 4; s++) for (let i = 1; i <= 10; i++) vrTip(sq[s].map((v, k) => v + (sq[s + 1][k] - v) * i / 10));
+          VR.R.pad.trigger = 0; vrStep(3); const b = F();
+          for (const p of [[0.5,0.3,0.5],[0.8,0.3,0.5],[0.8,0.6,0.5],[0.5,0.6,0.5],[0.5,0.3,0.5]]) vrTap(p); const c = F();
+          vrTap([0.5,0.9,0.9]); vrTap([0.7,0.9,0.9]); const on = !!KIT.vrDraw.a; vrPress('a'); const off = !KIT.vrDraw.a;
+          return { loop: b - a, taps: c - b, on, off }; })()""")
+        check(r['loop'] == 1, f"headset: holding the trigger draws a loop that becomes a face {r}")
+        check(r['taps'] == 1, f"headset: tapping 4 corners and back to the first makes a face {r}")
+        check(r['on'] and r['off'], 'headset: A stops a line drawn corner by corner')
+        r = await app.ev("""new Promise(res => { const p0 = KIT.S.grabWhat; vrPress('b'); const p1 = KIT.S.grabWhat;
+          VR.R.pad.b = true; vrStep(1); setTimeout(() => { vrStep(2); const open = KIT.bDial.visible, m = KIT.bDial.children[2], w = m.getWorldPosition(new KIT.THREE.Vector3());
+            VR.R.obj.position.add(w.sub(KIT.tipWorld())); VR.R.obj.updateMatrixWorld(true); vrStep(2); VR.R.pad.b = false; vrStep(2);
+            res({ p0, p1, open, picked: KIT.S.grabWhat, closed: !KIT.bDial.visible }); }, 450); })""")
+        check(r['p0'] != r['p1'] and r['open'] and r['closed'] and r['picked'] == 'edge', f'headset: B taps through pick modes, hold B for the dial {r}')
+        r = await app.ev("""(() => { const m = KIT.menuWin.mesh, T = KIT.THREE, h0 = KIT.menuWin.uh; m.updateMatrixWorld(true);
+          const aim = (ly) => { const p = new T.Vector3(0, ly, 0).applyMatrix4(m.matrixWorld), n = new T.Vector3(0, 0, 1).transformDirection(m.matrixWorld); VR.R.obj.position.copy(p).addScaledVector(n, 0.25); VR.R.obj.lookAt(p.clone().addScaledVector(n, 0.5)); VR.R.obj.updateMatrixWorld(true); };
+          const H = 0.3 * h0 / 900; aim(H + 0.014); vrStep(2); VR.R.pad.trigger = 1; vrStep(2); aim(H + 0.08); vrStep(3); VR.R.pad.trigger = 0; vrStep(2); return [h0, KIT.menuWin.uh]; })()""")
+        check(r[1] > r[0], f'headset: the menu panel gets taller when its top handle is pulled {r}')
+        check(not app.errors, 'no page errors (headset) ' + ' | '.join(app.errors[:2]))
+
+async def part_solids():
+    async with App() as app:
+        await app.vr()
+        await app.ev("KIT.set('experimental', true); KIT.set('method', 'solids'); KIT.set('tool', 'place'); KIT.set('shape', 'box')")
+        r = await app.ev("""(() => { const n0 = KIT.scn.objs.length; vrTip([0,0,0]); VR.R.pad.trigger = 1; vrStep(2); vrTip([0.2,0.1,0.3]); vrTip([0.4,0.2,0.3]); VR.R.pad.trigger = 0; vrStep(2);
+          return { made: KIT.scn.objs.length - n0, s: KIT.scn.objs[KIT.scn.objs.length - 1].s }; })()""")
+        check(r['made'] == 1 and abs(r['s'][0] - 0.4) < 0.02 and abs(r['s'][2] - 0.3) < 0.02, f'headset: a block drawn corner to corner {r}')
+    async with App() as app:   # a block running into a Planes cube becomes one thing in Prefab
+        await app.import_obj()
+        await app.ev("KIT.scn.objs.push({ id: 't1', k: 'box', p: [0.1, 0.1, 0], q: [0,0,0,1], s: [0.16, 0.1, 0.1], c: '#1E5BFF' }); KIT.changed(); KIT.set('paper', 'none'); KIT.set('scaleDen', 5); KIT.setPhase('prefab')")
+        await app.wait(2000); await app.ev("KIT.prefabSheets()")
+        f = await app.ev("KIT.asm.F.length")
+        check(f == 11, f'Prefab joins a block with a Planes cube (11 faces, 12 if they stay apart): {f}')
+        check(not app.errors, 'no page errors (solids) ' + ' | '.join(app.errors[:2]))
+
+async def part_sculpt():
+    async with App() as app:
+        await app.ev("KIT.set('experimental', true); KIT.set('method', 'sculpt')"); await app.wait(2500)
+        vol = "(() => { let s = 0; for (const ch of KIT.CL.chunks.values()) if (ch.d) for (const v of ch.d) if (v > 0) s++; return s; })()"
+        v0 = await app.ev(vol)
+        check(v0 > 0, 'Sculpt starts with a clay ball')
+        check(await app.ev("KIT.facetCount()") is not None, 'the facets preview works out a face count')
+        d = await app.ev("(() => { const d = JSON.parse(JSON.stringify(KIT.sceneData())); KIT.clayClear(); KIT.applyScene(d); return !!d.clay; })()")
+        check(d and await app.ev(vol) > v0 * 0.98, 'the clay saves and loads')
+        await app.vr()
+        r = await app.ev("""(() => { const sum = () => { let s = 0; for (const ch of KIT.CL.chunks.values()) if (ch.d) for (const v of ch.d) if (v > 0) s++; return s; };
+          KIT.menuWin.page = 'design'; const a = sum(); vrTip([-0.2, 0.6, 0]); VR.R.pad.trigger = 1; vrStep(2); for (let i = 0; i < 10; i++) vrTip([-0.2 + i * 0.04, 0.6, 0]); VR.R.pad.trigger = 0; vrStep(2);
+          const b = sum(); vrPress('a'); return { added: b - a, tool: KIT.S.ctool }; })()""")
+        check(r['added'] > 0 and r['tool'] == 'carve', f'headset: the trigger adds clay, A swaps to Carve {r}')
+        await app.ev("KIT.setDebugXR(false); KIT.set('ctool', 'add'); KIT.set('facets', 200)"); await app.wait(300)
+        await app.ev("KIT.makeFacets()"); await app.wait(4000)
+        r = await app.ev("[KIT.skFaces().length, KIT.facetResult() && KIT.facetResult().faces, KIT.S.method]")
+        check(r[2] == 'planes' and r[0] >= r[1] > 50, f'Make facets at 200 keeps every face {r}')
+        check(not app.errors, 'no page errors (sculpt) ' + ' | '.join(app.errors[:2]))
+
+PARTS = {'load': part_load, 'planes': part_planes, 'vr': part_vr, 'solids': part_solids, 'sculpt': part_sculpt}
+
+async def main():
+    for name in sys.argv[1:] or PARTS:
+        print(name, flush=True)
+        try: await PARTS[name]()
+        except Exception as e: check(False, f'{name} crashed: {e}')
+    print('OK' if not bad else 'FAILED:\n  ' + '\n  '.join(bad)); sys.exit(1 if bad else 0)
+
+asyncio.run(main())

@@ -55,8 +55,14 @@ that uses it on its next build, so keep it free of anything only one app needs.
 
 ## Testing
 
-Playwright scripts live in Claude's workspace (`/home/claude/kit/scripts/tNN.py`), not in this repo.
-The build is checked by comparing: splitting code into files without changing it must give a byte-identical `index.html`.
+After every change: rebuild, then `python3 chiki-kit-alpha/dev/smoke.py` (a few minutes; `smoke.py sculpt vr` runs just those parts).
+It must print OK before you push. It loads the built `index.html` in headless Chrome from this repo, the libraries from local
+copies (`npm pack` into `/tmp/ckit-deps` once), nothing from the network. Parts: `load` (looks, fonts), `planes` (import, save,
+Prefab, sheets, Assemble above the ground), `vr` (tap and hold drawing, A, B and its dial, panel handle), `solids` (corner-to-corner
+block, joining a Planes shape), `sculpt` (clay, preview, save, headset strokes, Make facets at 200).
+`dev/kit.py` is the harness: `App()` gives a fresh page, `app.ev(js)` runs code there (the app's insides are on `window.KIT`),
+`app.vr()` adds pretend controllers with `vrTip`, `vrTap`, `vrPress`. A new feature adds its check to `smoke.py`.
+Splitting code into files without changing it must still give a byte-identical `index.html` (`cmp`).
 
 ## Since v0.44
 - Headset buttons (Planes): trigger tap = a corner, hold and move = a freehand line (corners guessed); A stops the line, or locks; B taps through **Grab picks up** (`pickKind()`, `skNear(P, rad, only)`), hold B for the dial (`bDialFrame` in `shared/kit/controllers.js`). Solids: drag the trigger to draw a shape corner to corner (`boxDrawFrame`).
