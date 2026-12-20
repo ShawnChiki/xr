@@ -218,3 +218,8 @@ with that same first line, push.
 
 ## v0.32 one-colour Confetti and Balls
 - `confetti` and `dots` (Balls) joined TINTABLE. `oneOrMany(s, k)` returns PALETTE[k] (unchanged mix) or, with `s.tint`, shades of `s.col`; R() is drawn the same either way, so old strokes look identical.
+
+## v0.33 Inflatable + simpler brushes
+- New `inflate` brush (`buildInflate`): one custom mesh, rings from pathFrames, segments of r*4.4 pinched at the joins, 6 gores (bold colour / white, or your colour / lighter with tint), seams darkened in vertex colour, rounded closed ends. In Lines, TINTABLE.
+- `mergeColored(parts)` merges geometries with position/normal/color into one.
+- Fries: no red cartons. Dream clouds: 3 puffs, ico detail 1, flat shaded. Vines: no tendrils, fewer leaves, lower poly. Gummy: no sugar, end balls merged (1 draw call).
