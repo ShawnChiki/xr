@@ -272,3 +272,6 @@ with that same first line, push.
 ## v0.46 reel timelapse: intro and captions
 - `TL.intro` (pcp.tlintro, 0–10 s, default 4): before the replay empties the site, `mixCompose` (or `postcardRender` with no Mix) makes the intro picture, cover-fitted to the video; its frames go first and every later timestamp is offset by `introN`.
 - `TL.cap` (pcp.tlcap, on; v0.47): on the intro only, `tlCaption(ctx, W, H, left)` draws "Location: …" (`tlLoc()`: per-place text, pcp.tlloc.<place>) and "VR process in N", N = whole seconds left of the intro (3, 2, 1), then the timelapse plays clean. Square boxes, no outlines, one font per line (fixed ff() seeds).
+
+## v0.48 About page
+- APP › About (`drawAbout`): `ABOUT_INTRO` and `ABOUT` (per part: how it works, built with, based on; based-on items carry a Wikipedia page, opened with `window.open` on a screen). Lines are wrapped once per width (`aboutBuild`). Keep it in plain words about methods and people; update it when a big feature lands.
