@@ -81,6 +81,10 @@ async def part_solids():
         await app.wait(2000); await app.ev("KIT.prefabSheets()")
         f = await app.ev("KIT.asm.F.length")
         check(f == 11, f'Prefab joins a block with a Planes cube (11 faces, 12 if they stay apart): {f}')
+        r = await app.ev("""(() => { const K = KIT; K.set('selAdd', true); const ids = K.scn.objs.map(o => o.id); K.pickSel({ kind: 'body', verts: K.scn.sk.v.map(v => v.id) }); K.pickSel({ kind: 'obj', id: ids[0] });
+          const mixed = K.selNow && K.selNow.kind; K.groupSel(); K.set('selAdd', false); K.pickSel(null); K.pickSel({ kind: 'obj', id: ids[0] }); const back = K.selNow && K.selNow.kind;
+          const groups = (K.sceneData().groups || []).length; return { mixed, back, groups }; })()""")
+        check(r['mixed'] == 'mix' and r['back'] == 'mix' and r['groups'] == 1, f'select several (a drawn shape and a block), group them, and picking one picks the group {r}')
         check(not app.errors, 'no page errors (solids) ' + ' | '.join(app.errors[:2]))
 
 async def part_sculpt():
@@ -130,7 +134,10 @@ async def part_files():
         n0 = await app.ev("KIT.sceneData().sk.e.length")
         await app.ev("KIT.beginEdit(); KIT.skAddLine([[0,0,0.6],[0.3,0,0.6]], 0.01); KIT.changed()"); await app.wait(300)
         check(await app.ev("KIT.sceneData().sk.e.length") == n0, 'Files: Lock design puts an edit straight back')
-        check(not app.errors, 'no page errors (files) ' + ' | '.join(app.errors[:2]))
+        await app.ev("KIT.set('lockDesign', false); KIT.set('picSize', '2k'); KIT.set('picFormat', 'jpg'); KIT.set('picAO', true)")
+        r = await app.ev("(async () => { const cv = await KIT.renderPicture(), g = cv.getContext('2d'), d = g.getImageData(0, 0, cv.width, cv.height).data; let lit = 0; for (let i = 0; i < d.length; i += 4000) if (d[i] + d[i + 1] + d[i + 2] > 60) lit++; return { w: cv.width, lit: lit / (d.length / 4000) }; })()")
+        check(r['w'] == 2048 and r['lit'] > 0.5, f'Export › Picture: a 2K picture with soft shading comes out (not black) {r}')
+        check(not app.errors, 'no page errors (files, pictures) ' + ' | '.join(app.errors[:2]))
 
 PARTS = {'files': part_files, 'load': part_load, 'planes': part_planes, 'vr': part_vr, 'solids': part_solids, 'sculpt': part_sculpt}
 

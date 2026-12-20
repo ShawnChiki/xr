@@ -16,10 +16,14 @@ const PAGES = {
     L.buttons([{ label: 'Undo', icon: 'undo', on: undo, disabled: () => !hist.u.length }, { label: 'Redo', icon: 'redo', on: redo, disabled: () => !hist.r.length }], 64, 10, 105);
     L.buttons([{ label: 'Copy', icon: 'copy', on: duplicateSel, disabled: () => !selValid() }, { label: 'Delete', icon: 'erase', on: deleteSel, disabled: () => !selValid() },
       { label: () => (performance.now() < clearArm ? 'Tap again' : 'Clear all'), kind: 'danger', on: clearAll, disabled: () => !scn.objs.length && !(scn.sk && scn.sk.e.length) }], 64, 10, 105);
+    if (!sculptOn()) {   // several at once: Add to selection (or Shift), then Group keeps them together
+      L.settings('design', 'Picking');
+      if (selValid() && (sel.kind === 'mix' || groupOfSel(sel))) L.buttons([{ label: 'Group', icon: 'stack', on: groupSel, disabled: () => selIsGroup() }, { label: 'Ungroup', icon: 'x', on: ungroupSel, disabled: () => !groupOfSel(sel) }], 64, 10, 105);
+    }
     L.group('Model');
     L.settings('design', 'How you model');
     if (sculptOn()) {
-      L.section('Clay'); L.settings('design', 'Sculpt'); if (showColour()) L.settings('design', 'Colour');
+      L.section('Clay'); L.settings('design', 'Sculpt'); if (showColour()) { L.settings('design', 'Colour'); L.buttons([{ label: () => (xs.dropper ? (inXR ? 'Touch the clay…' : 'Tap the clay…') : 'Eyedropper'), icon: 'drop', active: () => !!xs.dropper, on: () => { xs.dropper = !xs.dropper; dirtyAll(); } }], 60, 10, 160); }
       L.buttons([{ label: 'New clay ball', icon: 'ball', on: () => { beginEdit(); clayClear(); claySeed(); changed(); } }], 64, 10, 105);
       L.section('Facets'); L.settings('design', 'Facets');
       { const n = facetCount(); L.text(n ? n + ' flat faces' : S.cview === 'clay' ? 'Show Both or Facets to preview them' : 'Working out the facets…', { size: 26, col: C.ink, after: 6 }); }
@@ -30,7 +34,7 @@ const PAGES = {
     if (S.tool === 'seam') L.buttons([{ label: `Clear all marks (${scn.seams.length})`, icon: 'x', on: () => { if (!scn.seams.length) return; beginEdit(); scn.seams = []; changed(); }, disabled: () => !scn.seams.length }], 60, 12, 200);
     L.settings('design', 'Model');   // (Solids: cut flat at the ground)
     L.group('Material'); L.settings('design', 'Material');
-    if (showColour()) { L.group('Colour'); L.settings('design', 'Colour'); L.buttons([{ label: () => (xs.dropper ? 'Tap the model to pick…' : 'Eyedropper'), icon: 'drop', active: () => !!xs.dropper, on: () => { xs.dropper = !xs.dropper; dirtyAll(); } }], 64, 12, 200); }
+    if (showColour() && !sculptOn()) { L.group('Colour'); L.settings('design', 'Colour'); L.buttons([{ label: () => (xs.dropper ? 'Tap the model to pick…' : 'Eyedropper'), icon: 'drop', active: () => !!xs.dropper, on: () => { xs.dropper = !xs.dropper; dirtyAll(); } }], 64, 12, 200); }
     if (!sculptOn()) L.group(planes() ? 'Drawing' : 'Placing');
     if (sculptOn()) { /* the clay has its own section above */ }
     else if (planes()) {
@@ -114,8 +118,9 @@ const PAGES = {
     L.section('Assembly animation');
     L.buttons([{ label: 'Video of the build', icon: 'eye', kind: 'primary', on: exportAsmVideo }, { label: '3D animation (.glb)', icon: 'save', on: exportAsmGLB }], 70, 12, 200);
     L.help('Video: records the Build view folding every part up, step by step (about 2 s a step), as you see it — set the view first. 3D animation: a GLB whose timeline folds the paper up, for Blender, Unity or a 3D viewer (FBX tools can import GLB).');
-    L.section('Picture');
-    L.buttons([{ label: 'PNG of the 3D view', icon: 'eye', on: exportPicture }], 70, 12, 200);
+    L.section('Picture'); L.settings('export', 'Picture');
+    L.buttons([{ label: `Save the picture (${(S.picFormat || 'png').toUpperCase()})`, icon: 'eye', kind: 'primary', on: exportPicture }].concat(canSharePhotos() ? [{ label: '📲 Save to Photos', on: pictureToPhotos }] : []), 70, 12, 200);
+    L.help('The biggest 3D view as it is now (in the headset: what you are looking at), drawn again at the size you pick, without menus. Soft shading darkens where surfaces meet, like Sanuk Site.');
     L.section('Project');
     L.buttons([{ label: 'Save project', icon: 'save', kind: 'primary', on: () => saveFile(`${APP.short}-project.json`, projectJSON(), 'application/json') }, { label: 'Open project', icon: 'popout', on: () => projectFile.click() }], 70, 12, 170);
     L.help('A project file holds the model, its colours and the sky and ground. Opening one replaces what is here (Undo brings it back).');

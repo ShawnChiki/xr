@@ -27,7 +27,7 @@ function applyFonts() {
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);   // sentences and lists: a plain font, easiest to read (Shawn's fonts are for headers, buttons, names and links)
 // the panels are drawn on canvases, which don't wait for fonts: once Shawn's fonts are in, draw everything again
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); refreshButtons(); skDraw(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.48', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
+const APP = { name: 'Chiki Kit', short: 'chiki-kit', site: 'shawnchiki.github.io/xr/chiki-kit-alpha', version: 'v0.49', key: 'chikikit.blank', peerPrefix: 'chikikit-blank-' };
 const IN_CLAUDE = !!(window.claude && typeof window.claude.use === 'function');
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent);
 const coarse = matchMedia('(pointer: coarse)').matches;
@@ -69,6 +69,7 @@ const SETTINGS = [
   { id: 'shape', page: 'design', sec: 'Tool', label: 'Shape to place', type: 'choice', def: 'box', icons: true, opts: [['box', 'Block'], ['ball', 'Ball'], ['cyl', 'Tube'], ['cone', 'Cone']], show: () => !planes() && S.tool === 'place' },
   { id: 'cut', page: 'design', sec: 'Tool', label: 'New shapes', type: 'choice', def: 'add', opts: [['add', 'Add'], ['cut', 'Cut']], show: () => !planes() && S.tool === 'place' },
   { id: 'size', page: 'design', sec: 'Tool', label: 'Size', type: 'slider', min: 2, max: 60, step: 1, def: 12, fmt: LEN, show: () => !planes() && S.tool === 'place' },
+  { id: 'selAdd', page: 'design', sec: 'Picking', label: 'Add to selection', type: 'toggle', def: false, show: () => !sculptOn() && !paintMode(), help: () => 'On: each thing you pick (or grab) joins what is already picked, so you can move, copy or group several at once.' + (inXR ? '' : ' On a computer, holding Shift does the same.') },
   { id: 'grabWhat', page: 'design', sec: 'Drawing', label: 'Grab picks up', type: 'choice', def: 'parts', opts: [['whole', 'Whole shapes'], ['face', 'Faces'], ['edge', 'Lines'], ['vert', 'Corners'], ['parts', 'Any part']], show: drawOn,
     help: () => ({ whole: 'Grip (or dragging on screens) carries the whole shape, lit up yellow. Holding one, pull the trigger to take a copy (Ctrl+D or Copy on screens).', face: 'Grip picks up only faces.', edge: 'Grip picks up only lines.', vert: 'Grip picks up only corners.', parts: 'Grip picks up whichever corner, line or face is nearest.' })[S.grabWhat] + (inXR ? ' B steps through these; hold B for all of them.' : '') },
   { id: 'drawBy', page: 'design', sec: 'Drawing', label: 'In the headset, draw by', type: 'choice', def: 'tap', opts: [['tap', 'Tap corners or hold'], ['stroke', 'Freehand only']], show: drawOn,
@@ -120,6 +121,10 @@ const SETTINGS = [
   { id: 'thick', page: 'design', sec: 'Material', label: 'Thickness', type: 'choice', def: 0.1, show: () => S.material !== 'paper', opts: () => (THICK[S.material] || THICK.paper).map((t) => [t, t + ' mm' + (S.material === 'cardboard' && INCH[t] ? ' (' + INCH[t] + ')' : '')]) },
   { id: 'groundTrim', page: 'design', sec: 'Model', label: 'Cut flat at the ground', type: 'toggle', def: true, help: () => 'Anything pushed below the ground is cut off level with it, on screen and in the paper parts.' },
   { id: 'lockDesign', page: 'files', sec: 'Lock', label: 'Lock design', type: 'toggle', def: false, help: () => 'On: nothing in this design can be changed by accident (moving, drawing, sculpting all snap back). The lock is saved with the design.' },
+  { id: 'picSize', page: 'export', sec: 'Picture', label: 'Size', type: 'choice', def: '2k', opts: [['screen', 'Screen'], ['2k', '2K'], ['4k', '4K']] },
+  { id: 'picFormat', page: 'export', sec: 'Picture', label: 'Format', type: 'choice', def: 'png', opts: [['png', 'PNG'], ['jpg', 'JPG']] },
+  { id: 'picAO', page: 'export', sec: 'Picture', label: 'Soft shading', type: 'toggle', def: true },
+  { id: 'picAOStr', page: 'export', sec: 'Picture', label: 'How strong', type: 'slider', min: 0, max: 100, step: 5, def: 60, fmt: (v) => v + '%', show: () => !!S.picAO },
   { id: 'vrPanelH', page: 'app', sec: 'Headset panels', label: 'Menu panel height', type: 'slider', min: 600, max: 1500, step: 20, def: 880, on: 'vr', fmt: (v) => Math.round((v / 900) * 30) + ' cm', help: () => 'Or pull the top edge of the panel (or the yellow handle on it) up or down.' },
   { id: 'vrPanelW', page: 'app', sec: 'Headset panels', label: 'Menu panel width', type: 'slider', min: 700, max: 1500, step: 20, def: 900, on: 'vr', fmt: (v) => Math.round((v / 900) * 30) + ' cm', help: () => 'Or point at either side edge of the panel and pull it out or in.' },
   { id: 'vrPanelDrop', page: 'app', sec: 'Headset panels', label: 'Menu panel reaches down', type: 'slider', min: 0, max: 0.3, step: 0.01, def: 0, on: 'vr', fmt: (v) => Math.round(v * 100) + ' cm', help: () => 'Or point at the bottom edge of the panel and pull it down.' },
@@ -259,12 +264,13 @@ const okSeams = (a) => (Array.isArray(a) ? a.filter((m) => m && okArr(m.p, 3) &&
 const HEX = (c) => typeof c === 'string' && /^#[0-9a-f]{6}$/i.test(c);
 const okObj = (o) => o && GEO[o.k] && okArr(o.p, 3) && okArr(o.q, 4) && okS(o.s) && HEX(o.c);
 function sceneData(o = {}) {   // o.sk: a sketch to send instead (live dragging), o.imgs: include the pictures (saved files carry them; multiplayer sends them on their own)
-  const d = { objs: scn.objs, sk: o.sk || scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf(), paint: scn.paint }, clay = clayData(); if (clay) d.clay = clay;
+  const d = { objs: scn.objs, sk: o.sk || scn.sk, fc: scn.fc, seams: scn.seams, sky: scn.sky, ground: scn.ground, pf: pfOf(), paint: scn.paint }, clay = clayData(); if (clay) d.clay = clay; if (scn.groups && scn.groups.length) d.groups = scn.groups;
   if (o.imgs) d.imgs = scn.imgs; return d;
 }
 function applyScene(v) {   // checks everything that comes in; anything missing starts empty, a bad drawing or colour keeps what's there
   if (!v || typeof v !== 'object') return false;
   scn.objs = Array.isArray(v.objs) ? v.objs.filter(okObj).slice(0, 2000) : [];
+  scn.groups = okGroups(v.groups);
   if (validSk(v.sk)) scn.sk = v.sk; else if (!v.sk && EW) scn.sk = EW.emptySketch();
   scn.fc = v.fc && typeof v.fc === 'object' ? Object.fromEntries(Object.entries(v.fc).filter(([k, c]) => typeof k === 'string' && HEX(c))) : {};
   scn.seams = okSeams(v.seams); if (HEX(v.sky)) scn.sky = v.sky; if (HEX(v.ground)) scn.ground = v.ground;
@@ -400,7 +406,7 @@ function skDraw() {
   if (typeof lkDraw === 'function') try { lkDraw(); } catch (e) { /* not ready yet */ }
   for (const c of [...skGroup.children]) { skGroup.remove(c); if (c.userData.own) { c.geometry.dispose(); c.material.dispose(); } }
   if (!scn.sk) return;
-  const ws = world.scale.x || 1, r = 0.0035 / ws, selV = sel && sel.kind === 'body' ? new Set(sel.verts) : null, asmOn = false;
+  const ws = world.scale.x || 1, r = 0.0035 / ws, selV = sel && (sel.kind === 'body' || sel.kind === 'mix') && sel.verts.length ? new Set(sel.verts) : null, asmOn = false;
   const fs = skFaces(), loops = skLoops(fs), faceEdge = new Set();
   let painted = false; if (hasPaint() && !liveEditing() && !skDraw.busy) { skDraw.busy = true; try { if (asm.dirty || asm.painted !== true) asmBuild(); painted = !!asm.byFace; } finally { skDraw.busy = false; } }   // Paint: faces wear their part's paint picture
   fs.forEach((f, i) => {
@@ -499,14 +505,19 @@ function rebuildCSG() {
 // TransformControls (W move, E turn, R size, L world / local); in the headset it is arrows, rings and a centre block
 // you pull with the trigger. Both change the model through applySel(), so undo and the link see one edit.
 // =====================================================================================================
-let sel = null;   // { kind: 'obj', id } | { kind: 'body', verts: [corner ids] }
-function selValid() { if (!sel) return false; if (sel.kind === 'obj') return scn.objs.some((o) => o.id === sel.id); return scn.sk && sel.verts.every((id) => SKX[id]); }
+let sel = null;   // { kind: 'obj', id } | { kind: 'body', verts: [corner ids] } | { kind: 'mix', verts, objs } (several things, see groups.js)
+function selValid() { if (!sel) return false; if (sel.kind === 'obj') return scn.objs.some((o) => o.id === sel.id); if (sel.kind === 'mix') return sel.objs.every((id) => scn.objs.some((o) => o.id === id)) && (!sel.verts.length || (scn.sk && sel.verts.every((id) => SKX[id]))) && sel.verts.length + sel.objs.length > 0; return scn.sk && sel.verts.every((id) => SKX[id]); }
 function setSel(s) { sel = s; if (!selValid()) sel = null; skDraw(); dirtyAll(); }
 function selBase() {
   if (!selValid()) return null;
-  if (sel.kind === 'obj') { const o = scn.objs.find((q) => q.id === sel.id); return { kind: 'obj', o, p: o.p.slice(), q: o.q.slice(), s: sv(o).slice() }; }
-  const vs = new Set(sel.verts), X = {}, ends = {}, strokes = {};
-  for (const id of sel.verts) X[id] = SKX[id].slice();
+  const objBase = (id) => { const o = scn.objs.find((q) => q.id === id); return { kind: 'obj', o, p: o.p.slice(), q: o.q.slice(), s: sv(o).slice() }; };
+  if (sel.kind === 'obj') return objBase(sel.id);
+  if (sel.kind === 'mix') return { kind: 'mix', body: sel.verts.length ? bodyBase(sel.verts) : null, objs: sel.objs.map(objBase) };
+  return bodyBase(sel.verts);
+}
+function bodyBase(verts) {
+  const vs = new Set(verts), X = {}, ends = {}, strokes = {};
+  for (const id of verts) X[id] = SKX[id].slice();
   for (const v of scn.sk.v) if (vs.has(v.id)) ends[v.id] = v.ends.map((p) => p.slice());
   const sids = new Set(scn.sk.e.filter((e) => vs.has(e.a) && vs.has(e.b)).map((e) => e.s));
   for (const st of scn.sk.s) if (sids.has(st.id)) strokes[st.id] = st.p.map((p) => p.slice());
@@ -515,6 +526,7 @@ function selBase() {
 function selFrame() {   // centre + axes of the selection, in scene space
   const W = world.matrixWorld, c = new THREE.Vector3(), q = new THREE.Quaternion();
   if (sel.kind === 'obj') { const o = scn.objs.find((x) => x.id === sel.id); c.fromArray(o.p); q.fromArray(o.q); }
+  else if (sel.kind === 'mix') { const pts = sel.verts.map((id) => SKX[id]).concat(sel.objs.map((id) => scn.objs.find((o) => o.id === id).p)); for (const p of pts) c.add(tA.fromArray(p)); c.multiplyScalar(1 / pts.length); }
   else {
     for (const id of sel.verts) c.add(tA.fromArray(SKX[id])); c.multiplyScalar(1 / sel.verts.length);
     let best = null, ba = 0; for (const f of skFaces()) if (f.ids.every((id) => sel.verts.includes(id))) { const n = newell(f.ids.map((id) => SKX[id])), a = v3.len(n); if (a > ba) { ba = a; best = v3.norm(n); } }
@@ -525,6 +537,11 @@ function selFrame() {   // centre + axes of the selection, in scene space
 const ap = (M, p) => tA.fromArray(p).applyMatrix4(M).toArray().map(r4);
 function applySel(Ml, base, commit) {   // Ml: a change in world-local space, applied to the selection as it was when the drag began
   if (!base) return;
+  if (base.kind === 'mix') {   // several things: each moves, then one change
+    for (const b of base.objs) applySel(Ml, b, false);
+    if (base.body) applySel(Ml, base.body, commit); else if (commit) changed();
+    return;
+  }
   if (base.kind === 'obj') {
     const M = new THREE.Matrix4().compose(tA.fromArray(base.p), q1.fromArray(base.q), tB.fromArray(base.s)).premultiply(Ml), p = new THREE.Vector3(), q = new THREE.Quaternion(), s = new THREE.Vector3();
     M.decompose(p, q, s); base.o.p = p.toArray().map(r4); base.o.q = q.toArray().map(r4); base.o.s = s.toArray().map((v) => r4(clamp(v, 0.002, 50)));
@@ -842,6 +859,7 @@ function xrFrame(dt, L, R) {
     const press = clamp((R.pad.trigger - 0.2) / 0.75, 0, 1);   // press harder for more
     const hq = world.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(R.obj.getWorldQuaternion(new THREE.Quaternion()));   // the block and donut brushes turn with your hand
     if (clayStroke.on) { if (trig) sculptTo(tipL.clone(), press, hq); else sculptEnd(); }
+    else if (down && !overUI && !xs.place && xs.dropper) takeColour(clayColNear(tipL.x, tipL.y, tipL.z));   // the eyedropper: the clay's colour at your tip
     else if (down && !overUI && !xs.place && sculptStart(tipL.clone(), press, hq)) buzz(0.3, 15);
   } else vrTapFrame(pl, overUI, trig, tipL, ws);
   if (!sculptVR && !xs.place && (!overUI || xs.held || xs.push || xs.trigSk || xs.brush || xs.gdrag || xs.stroke || xs.tap)) {
@@ -861,7 +879,7 @@ function xrFrame(dt, L, R) {
           xs.push = pushStart(o, ln, tipL.clone()); xs.push.n = pushNormal(xs.push); xs.push.tip0 = tipL.clone(); buzz(0.5, 30); }
         else if (under && pl && under.face) { xs.push = facePushStart(under.loop); if (xs.push) { xs.push.tip0 = tipL.clone(); buzz(0.5, 30); } }
         else if (under && pl && EW) { xs.trigSk = skGrabStart(R, under); if (xs.trigSk) { buzz(0.5, 30); refreshButtons(); } }   // Ply Grammar: trigger near a corner or a line drags just that
-        else if (under) { setSel({ kind: 'body', verts: bodyOf(under.vert) }); const base = selBase(); if (base) { beginEdit(); xs.held = { M0: R.obj.matrixWorld.clone().invert(), base }; buzz(0.5, 30); } }
+        else if (under) { pickSel({ kind: 'body', verts: bodyOf(under.vert) }); const base = selBase(); if (base) { beginEdit(); xs.held = { M0: R.obj.matrixWorld.clone().invert(), base }; buzz(0.5, 30); } }
         else setSel(null);
       } else if (S.tool === 'erase') { beginEdit(); xs.brush = true; xs.brushDid = false; }
     }
@@ -960,11 +978,11 @@ function panelAt(H) {   // a popped-out panel the hand points at (within reach) 
 function grabShapeAt(H) {
   const ws = world.scale.x || 1, tip = TIP_LOCAL.clone().applyMatrix4(H.obj.matrixWorld), lp = world.worldToLocal(tip.clone()), rad = Math.max(handSize() / 2, 0.03) / ws;
   let s2 = null;
-  if (drawOn() && scn.sk && SKF && EW) { const u = skNear(lp, Math.max(rad, 0.035 / ws), pickKind()); if (u && S.grabWhat === 'whole') { const v0 = vertOf(u); if (v0 != null) { setSel({ kind: 'body', verts: bodyOf(v0) }); const base = selBase(); if (base) { beginEdit(); return { type: 'obj', base, M0: H.obj.matrixWorld.clone().invert(), whole: true }; } } } if (u) return skGrabStart(H, u); }
+  if (drawOn() && scn.sk && SKF && EW) { const u = skNear(lp, Math.max(rad, 0.035 / ws), pickKind()); if (u && S.grabWhat === 'whole') { const v0 = vertOf(u); if (v0 != null) { pickSel({ kind: 'body', verts: bodyOf(v0) }); const base = selBase(); if (base) { beginEdit(); return { type: 'obj', base, M0: H.obj.matrixWorld.clone().invert(), whole: true }; } } } if (u) return skGrabStart(H, u); }
   const o = objAt(lp, rad); if (o) s2 = { kind: 'obj', id: o.id };
   else if (scn.sk && SKF && EW) { const u = skNear(lp, rad); if (u) return skGrabStart(H, u); }
   if (!s2) return null;
-  setSel(s2); const base = selBase(); if (!base) return null;
+  if (!selHasObj(s2.id)) pickSel(s2); const base = selBase(); if (!base) return null;   // (a shape that's part of what's picked carries all of it)
   beginEdit(); return { type: 'obj', base, M0: H.obj.matrixWorld.clone().invert() };
 }
 // ---- Planes in the headset, the Ply Grammar way. The pen: each stroke is a straight line, and a stroke with clear corners in it is
@@ -1266,6 +1284,7 @@ glCanvas.addEventListener('pointerdown', (e) => {
   if (rec.type === 'build') { gest.paperPick = true; return; }   // the build view: drag orbits, a tap picks a face
   if (e.button === 2 && draw.a) { skCancel(); gest.mode = 'none'; return; }
   if (sculptOn() && CLAY_PAGES.includes(phaseNow()) && isView(rec.type)) {   // Sculpt: a drag that starts on the clay sculpts it; off the clay, drag turns the view
+    if (xs.dropper) { pickColourAt(e, rec); gest.mode = 'none'; return; }
     const p = clayPick(e, rec); if (p && sculptStart(p)) { gest.mode = 'sculpt'; gest.at = gest.at0 = p; } return; }
   if (paintMode() && planes() && isView(rec.type)) {   // Paint: on a face, brush / fill / place; off the model, drag orbits as usual
     const h = paintPick(e, rec); if (h) { gest.mode = 'paint'; gest.pfirst = true; paintGest(h); return; } gest.sk = false; return; }
@@ -1278,13 +1297,14 @@ glCanvas.addEventListener('pointerdown', (e) => {
     return;
   }
   const p = pickAt(e, rec); if (!p) { gest.mode = canOrbit ? 'orbit' : 'none'; return; }
-  if (S.tool === 'move' && p.obj) { setSel({ kind: 'obj', id: p.obj.id }); gest.pushObj = p; }   // Select: a drag pushes / pulls the face
+  if (S.tool === 'move' && p.obj) { pickSel({ kind: 'obj', id: p.obj.id }); gest.pushObj = p; }   // Select: a drag pushes / pulls the face
   else if (S.tool === 'erase' && p.obj) { beginEdit(); gest.mode = 'brush'; gest.did = false; brushAt(p); }
   else { gest.pick = p; if (p.obj) gest.grabObj = p; }   // a drag that starts on a shape moves it
 });
 // the eyedropper: the next tap (or trigger) on the model takes its colour
 function pickColourAt(e, rec) {
   let c = null;
+  if (sculptOn()) { const p = clayPick(e, rec); return takeColour(p ? clayColNear(p.x, p.y, p.z) : null); }   // the clay's colour where you tap
   if (planes()) { const h = skScreenPick(e, rec); if (h && h.face) c = (scn.fc && scn.fc[h.face]) || '#FF7A00'; }
   if (!c) { const p = pickAt(e, rec); if (p && p.obj) c = p.obj.c; }
   takeColour(c);
@@ -1315,7 +1335,7 @@ function facePushApply(st, t, commit) { const n = st.n; applySel(new THREE.Matri
 // screens: how far along the face normal the pointer has gone (closest point between the pointer ray and the normal line)
 function pushDist(e, rec, at, n) { const rc = screenRay(e, rec), R0 = localRay(rc); return closestOnLine(at, n.clone().normalize(), R0.o, R0.d.clone().normalize()); }
 function startObjDrag(p) {   // drag the shape across a level plane through where you grabbed it
-  if (!sel || sel.kind !== 'obj' || sel.id !== p.obj.id) setSel({ kind: 'obj', id: p.obj.id });
+  if (!selHasObj(p.obj.id)) pickSel({ kind: 'obj', id: p.obj.id });
   beginEdit(); const lp = world.worldToLocal(p.point.clone());
   Object.assign(gest, { mode: 'drag', o: p.obj, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(tA.set(0, 1, 0).applyQuaternion(world.quaternion).clone(), p.point.clone()), off: new THREE.Vector3().fromArray(p.obj.p).sub(lp) });
 }
@@ -1336,7 +1356,7 @@ function skScreenFrame(d, e) {
 }
 function vertOf(h) { if (h.vert != null) return h.vert; if (h.edge != null) { const e = scn.sk.e.find((x) => x.id === h.edge); return e ? e.a : null; } return h.loop ? h.loop[0] : h.face ? +String(h.face).split('.')[0] : null; }
 function startBodyDrag(h, e) {   // drag a sketched body the same way
-  setSel({ kind: 'body', verts: bodyOf(h.vert) }); const base = selBase(); if (!base) return;
+  pickSel({ kind: 'body', verts: bodyOf(h.vert) }); const base = selBase(); if (!base) return;
   const rc = screenRay(e, gest.rec), wp = new THREE.Vector3(); if (h.point) wp.fromArray(h.point).applyMatrix4(world.matrixWorld); else if (!rc.ray.intersectPlane(new THREE.Plane(new THREE.Vector3(0, 1, 0), 0), wp)) return;
   beginEdit(); Object.assign(gest, { mode: 'bodydrag', base, plane: new THREE.Plane().setFromNormalAndCoplanarPoint(tA.set(0, 1, 0).applyQuaternion(world.quaternion).clone(), wp.clone()), start: world.worldToLocal(wp.clone()) });
 }
@@ -1385,8 +1405,8 @@ function endPtr(e) {
   if (gest.mode === 'maybe' && gest.paperPick) { const rc = screenRay(e, gest.rec); if (rc) pickPaper(paperFaceAt(rc.ray)); gest = null; return; }
   if (gest.mode === 'maybe' && gest.sk) {
     if (S.tool === 'place') skClick(e, gest.rec);
-    else if (S.tool === 'move') { const h = skScreenPick(e, gest.rec); setSel(h ? { kind: 'body', verts: bodyOf(h.vert) } : null); }
-  } else if (gest.mode === 'maybe' && S.tool === 'move' && !gest.sk) setSel(null);
+    else if (S.tool === 'move') { const h = skScreenPick(e, gest.rec); if (h) pickSel({ kind: 'body', verts: bodyOf(h.vert) }); else if (!selAdd()) setSel(null); }
+  } else if (gest.mode === 'maybe' && S.tool === 'move' && !gest.sk && !selAdd()) setSel(null);
   if (gest.mode === 'maybe' && gest.pick && S.tool === 'place') placeAt(world.worldToLocal(gest.pick.point.clone()), world.scale.x, gest.pick.normal.applyQuaternion(world.quaternion.clone().invert()));
   if (gest.mode === 'drag') changed();
   if (gest.mode === 'skgrab') skGrabEnd(gest.d);
@@ -1488,6 +1508,7 @@ function bringBack() {
 }
 // @include capture.js
 // @include files.js
+// @include groups.js
 const projectJSON = () => JSON.stringify({ app: APP.name, version: APP.version, saved: new Date().toISOString(), scene: sceneData({ imgs: true }) }, null, 1);
 const projectFile = Object.assign(document.createElement('input'), { type: 'file', accept: '.json,application/json', hidden: true }); document.body.appendChild(projectFile);
 projectFile.addEventListener('change', async () => {
@@ -1546,12 +1567,17 @@ function duplicateSel() {   // screens: Copy / Ctrl+D, a copy a little to the si
   if (!selValid()) return toast('Pick a shape first, then copy it');
   const off = [S.grid / 100 * 2 || 0.05, 0, S.grid / 100 * 2 || 0.05]; beginEdit();
   if (sel.kind === 'obj') { const o = scn.objs.find((x) => x.id === sel.id); if (!o) return; const c = Object.assign(JSON.parse(JSON.stringify(o)), { id: Date.now().toString(36) + (nextId++), p: o.p.map((x, k) => r4(x + off[k])) }); scn.objs.push(c); changed(); setSel({ kind: 'obj', id: c.id }); }
+  else if (sel.kind === 'mix') {
+    const objs = sel.objs.map((id) => { const o = scn.objs.find((x) => x.id === id), c = Object.assign(JSON.parse(JSON.stringify(o)), { id: Date.now().toString(36) + (nextId++), p: o.p.map((x, k) => r4(x + off[k])) }); scn.objs.push(c); return c.id; });
+    const nv = sel.verts.length ? dupBody(sel.verts, off) || [] : []; changed(); setSel(tidyMix({ kind: 'mix', verts: nv, objs }));
+  }
   else { const nv = dupBody(sel.verts, off); if (!nv) { hist.u.pop(); return; } changed(); setSel({ kind: 'body', verts: nv }); }
   toast('Copied');
 }
 function deleteSel() {
   if (!selValid()) return; beginEdit();
   if (sel.kind === 'obj') scn.objs = scn.objs.filter((o) => o.id !== sel.id);
+  else if (sel.kind === 'mix') { const os = new Set(sel.objs), vs = new Set(sel.verts); scn.objs = scn.objs.filter((o) => !os.has(o.id)); if (vs.size) EW.removeEdges(scn.sk, scn.sk.e.filter((e) => vs.has(e.a) || vs.has(e.b)).map((e) => e.id)); }
   else { const vs = new Set(sel.verts); EW.removeEdges(scn.sk, scn.sk.e.filter((e) => vs.has(e.a) || vs.has(e.b)).map((e) => e.id)); }
   sel = null; changed();
 }
@@ -1636,4 +1662,4 @@ renderer.setAnimationLoop((t) => {
   renderPhonePreview(); if (shotXR && renderer.xr.isPresenting) shotFrameXR(); renderAll();
 });
 // handle for tests and tinkering
-window.KIT = { FILES, filesSave, filesOpenOne, filesDelete, get asm() { return asm; }, asmAnim, boxGhost, vrDraw, get bDial() { return bDial; }, CL, facetResult, facetCount, clayClear, claySeed, clayOp, skFaces, makeFacets, sculptStart, sculptTo, sculptEnd, clayEmpty, clayData, clayMesh, decimate, planarize, pictureBlob, tipWorld: () => hands.right && TIP_LOCAL.clone().applyMatrix4(hands.right.obj.matrixWorld), strokeGroup, skX: () => SKX, skDraw, beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };
+window.KIT = { groupSel, ungroupSel, pickSel, get selNow() { return sel; }, renderPicture, pictureFile, FILES, filesSave, filesOpenOne, filesDelete, get asm() { return asm; }, asmAnim, boxGhost, vrDraw, get bDial() { return bDial; }, CL, facetResult, facetCount, clayClear, claySeed, clayOp, skFaces, makeFacets, sculptStart, sculptTo, sculptEnd, clayEmpty, clayData, clayMesh, decimate, planarize, pictureBlob, tipWorld: () => hands.right && TIP_LOCAL.clone().applyMatrix4(hands.right.obj.matrixWorld), strokeGroup, skX: () => SKX, skDraw, beginEdit, sceneData, applyScene, projectJSON, saveNow: () => save(), screenOf: (pt) => { for (const r of recs.values()) if (r && isView(r.type) && r.type !== 'build' && r.rect) { const q = projPx(pt, r, recCam(r)); if (q) return q; } return null; }, get gest() { return gest; }, modelData, sheetSVG, paintAt, paintEnd, fillAt, imageAt, faceFrame, partPaint, hasPaint, paintSelSet: (v) => { paintSel = v; }, skScreenPick, bringBack, takeShot, importModel, Net, csgMesh, changed, skHiF, objHi, exportAsmGLB, exportAsmVideo, asmFrame, skGroup, liveEditing, headMark, seamHi, ui, popOutXR, skNear, skFaces, asmAnim, asmGroup, setPhase, get curPhase() { return curPhase; }, seamOn, asmLabels, paperFaceAt, pickPaper, skSplitStroke, ensureSettings, findMenuArea, get layout() { return layout; }, dockSettings, renderAll, stability, seamMark, seamNear, seamPick, triOverlap, asm, asmBuild, prefabSheets, asmGo, stepText, sheetSVG_: () => sheetSVG(prefabSheets()), skAddLine, skProblems, exportAll, exportModel, goPage, exportGroup, makeZip, modelData, findArea, draw, SKF_: () => SKF, get SKF() { return SKF; }, get SKX() { return SKX; }, setSel, get sel() { return sel; }, gum, asm, prefabSheets, sheetSVG, KEYS, debugAsk: (f) => { askIn = { from: f, until: performance.now() + 20000 }; dirtyAll(); }, mayCarry, grants, netLog, setPeers: (l) => { debugPeers = l; }, applyLayout, recs, openChooser, setAreaType, splitArea, closeArea, getLayout: () => layout, startPlacing, applyPlaced, avatars, xrPlayers, hostPid, host, popOutXR, ME, drawWin, visibleWins, scene, models, hands, lastXR, THREE, S, set, scn, wins, menuWin, uiPointer, setScroll, closePop, xrFrame, xs, models, world, camera, renderer, solveCamera, applyCalibration, calib, Net, PAGES, SETTINGS, undo, redo, placeAt, layoutDOM, setDebugXR: (v) => { inXR = !!v; layoutDOM(); dirtyAll(); }, setSpect: (p) => { debugSpect = spect = p; layoutDOM(); onResize(); }, setMR, toast };

@@ -78,4 +78,58 @@ async function exportAsmVideo() {
   const ext = (rec2.mimeType || type).includes('mp4') ? 'mp4' : 'webm';
   saveFile(`${APP.short}-assembly.${ext}`, new Blob(parts, { type: rec2.mimeType || type }), rec2.mimeType || type);
 }
-async function exportPicture() { const b = await pictureBlob(); if (b) saveFile(`${APP.short}-picture.png`, b, 'image/png'); }
+// --- Export › Picture: the main 3D view (or what you see in the headset) rendered again at 2K or 4K, with soft shading
+// where surfaces meet (ambient occlusion, three.js GTAOPass), as PNG or JPG; on a phone it can go straight to Photos
+let picFx = null;
+async function picFxLoad() {
+  if (picFx) return picFx;
+  const [{ EffectComposer }, { RenderPass }, { GTAOPass }, { OutputPass }] = await Promise.all(['EffectComposer', 'RenderPass', 'GTAOPass', 'OutputPass'].map((n) => import(`three/addons/postprocessing/${n}.js`)));
+  return (picFx = { EffectComposer, RenderPass, GTAOPass, OutputPass });
+}
+function picCamera() {   // the camera to shoot from: your eyes in the headset, else the biggest 3D view
+  if (inXR) { const c = new THREE.PerspectiveCamera(75, 4 / 3, 0.01, 500); camera.updateMatrixWorld(); camera.matrixWorld.decompose(c.position, c.quaternion, new THREE.Vector3()); c.updateMatrixWorld(); return c; }
+  const rec = [...recs.values()].filter((r) => r.type === 'view3d' && r.view).sort((a, b) => b.rect.w * b.rect.h - a.rect.w * a.rect.h)[0];
+  const cam = rec && recCam(rec); return cam ? Object.assign(cam.clone(), { aspect: rec.rect.w / rec.rect.h }) : null;
+}
+async function renderPicture() {
+  const cam = picCamera(); if (!cam) return null;
+  const long = S.picSize === '4k' ? 3840 : S.picSize === '2k' ? 2048 : inXR ? 1600 : Math.round(Math.max(...[...recs.values()].filter((r) => r.type === 'view3d').map((r) => r.rect.w)) * devicePixelRatio) || 1600;
+  const asp = cam.aspect || 4 / 3, W = Math.round(asp >= 1 ? long : long * asp), H = Math.round(asp >= 1 ? long / asp : long);
+  cam.aspect = W / H; cam.updateProjectionMatrix();
+  const fx = S.picAO ? await picFxLoad().catch(() => null) : null;
+  const hide = [menuWin.mesh, ...wins.filter((o) => o.kind === 'vrpop').map((o) => o.mesh), typeof laser !== 'undefined' && laser, typeof cursorDot !== 'undefined' && cursorDot, brushBall, boxGhost, objHi, bDial, skHi, skHiE, skHiF, typeof snapDot !== 'undefined' && snapDot].filter(Boolean), keep = hide.map((m) => m.visible);
+  const xrOn = renderer.xr.enabled, prev = renderer.getRenderTarget(), scis = renderer.getScissorTest(), px = new Uint8Array(W * H * 4);
+  let out = null, comp = null, rt = null;
+  try {
+    hide.forEach((m) => { m.visible = false; }); renderer.xr.enabled = false; renderer.setScissorTest(false);
+    if (fx) {
+      rt = new THREE.WebGLRenderTarget(W, H, { type: THREE.HalfFloatType, samples: 4 });
+      comp = new fx.EffectComposer(renderer, rt); comp.renderToScreen = false; comp.setPixelRatio(1); comp.setSize(W, H);
+      comp.addPass(new fx.RenderPass(scene, cam));
+      const ao = new fx.GTAOPass(scene, cam, W, H); ao.blendIntensity = clamp(S.picAOStr / 100, 0, 1) * 1.4; ao.updateGtaoMaterial({ radius: 0.25 * (world.scale.x || 1), distanceExponent: 1, thickness: 1, scale: 1 }); comp.addPass(ao);
+      comp.render();   // (in half floats: the last step, to sRGB bytes we can read, goes into a plain target)
+      const fin = new THREE.WebGLRenderTarget(W, H), op = new fx.OutputPass(); op.setSize(W, H); op.render(renderer, fin, comp.readBuffer); renderer.readRenderTargetPixels(fin, 0, 0, W, H, px); fin.dispose(); op.dispose();
+    } else {
+      rt = new THREE.WebGLRenderTarget(W, H, { samples: 4 }); rt.texture.colorSpace = THREE.SRGBColorSpace;
+      renderer.setRenderTarget(rt); renderer.clear(); renderer.render(scene, cam); renderer.readRenderTargetPixels(rt, 0, 0, W, H, px);
+    }
+    const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const g = cv.getContext('2d'), id = g.createImageData(W, H);
+    for (let y = 0; y < H; y++) id.data.set(px.subarray((H - 1 - y) * W * 4, (H - y) * W * 4), y * W * 4);   // GPU rows run bottom-up
+    for (let i = 3; i < id.data.length; i += 4) id.data[i] = 255;
+    g.putImageData(id, 0, 0); out = cv;
+  } catch (e) { console.warn('picture', e); }
+  finally { hide.forEach((m, i) => { m.visible = keep[i]; }); renderer.setRenderTarget(prev); renderer.setScissorTest(scis); renderer.xr.enabled = xrOn; if (comp) comp.dispose(); if (rt) rt.dispose(); }
+  return out;
+}
+async function pictureFile() {
+  toast(S.picSize === '4k' ? 'Making a 4K picture…' : 'Making the picture…'); await new Promise((r) => setTimeout(r, 30));
+  const cv = await renderPicture(); if (!cv) { const b = await pictureBlob(); return b && { blob: b, name: `${APP.short}-picture.png`, type: 'image/png' }; }
+  const jpg = S.picFormat === 'jpg', type = jpg ? 'image/jpeg' : 'image/png';
+  const blob = await new Promise((res) => cv.toBlob(res, type, 0.92)); return blob && { blob, name: shotName().replace(/\.png$/, jpg ? '.jpg' : '.png'), type };
+}
+async function exportPicture() { const f = await pictureFile(); if (f) { saveFile(f.name, f.blob, f.type); toast('Picture saved'); } }
+const canSharePhotos = () => !!(navigator.canShare && matchMedia('(pointer: coarse)').matches && navigator.canShare({ files: [new File([new Blob(['x'], { type: 'image/png' })], 'x.png', { type: 'image/png' })] }));
+async function pictureToPhotos() {   // the phone's share sheet: "Save Image" puts it in Photos
+  const f = await pictureFile(); if (!f) return;
+  try { await navigator.share({ files: [new File([f.blob], f.name, { type: f.type })], title: APP.name }); } catch (e) { if (e && e.name !== 'AbortError') saveFile(f.name, f.blob, f.type); }
+}
