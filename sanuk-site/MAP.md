@@ -176,3 +176,13 @@ with that same first line, push.
   picture (`lpPrev`/`lpNext`) and the headset photo window's title bar (`drawPreviewHead`).
 - **Sites page scrolls** (`pageScroll('places', …)`).
 - **Timelapse head**: `TL.head` = solid / glass (see-through, default) / none, saved as `pcp.tlhead`; the controllers stay solid.
+
+## Added Dec 20 (v0.27)
+- **Phases**: SITE (`place`: Sites, Move, Files, Together, Settings, Fonts, Updates; the old `app` phase redirects here), BUILD, PHOTO
+  (`photo`: the photo picture and the timelapse; opens from the photo's own view), PUPPETS, ACTION, VIDEO (`edit`: timeline, captions,
+  face cam, music, export). `goPhoto()` goes to PHOTO. The `app` entry stays in PHASES (hidden) so old links and guests still work.
+- **Clay → blocks** (`CONV`, `clayCells`, `convOctree`, `convLego`, `clayToBlocks`, page `convert`, button on BUILD › Sculpt):
+  remakes the active clay layer as a new layer of block strokes, hides the clay. Octree: aligned cubes of 2^n cells, kept whole when
+  `CONV.fill` of them is clay ("Chunky"). LEGO: forms `lego1x1`…`lego2x6` (`LEGO_SIZES`, `legoGeo`: unit-box geometry, so the instance
+  scale is the brick's size), layer by layer, biggest brick first, scored up for spanning several bricks below and for turning the other
+  way each layer; colours snap to `LEGO_COLS`. Stud 0 = about 24 studs across.
