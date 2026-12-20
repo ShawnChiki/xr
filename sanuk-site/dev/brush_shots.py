@@ -4,6 +4,7 @@ import asyncio, sys, base64, json, os
 sys.path.insert(0, '/home/claude/xr/sanuk-site/dev')
 from kit import App
 O = sys.argv[1].rstrip('/') + '/'   # output folder: meta.json and img/<brush>.jpg
+ONLY = set(sys.argv[2].split(',')) if len(sys.argv) > 2 else None   # optional: only these brush ids, e.g. inflate,fries
 os.makedirs(O + 'img', exist_ok=True)
 async def main():
     async with App(w=900, h=700) as app:
@@ -17,6 +18,7 @@ async def main():
         json.dump(meta, open(O + 'meta.json', 'w'))
         out = {}
         for i, (bid, name) in enumerate(meta['list']):
+            if ONLY and bid not in ONLY: continue
             await app.ev("""((id) => { const L = activeLayer(); for (const s of [...L.strokes]){ if (s._mesh){ L.group.remove(s._mesh); disposeMesh(s._mesh); } } L.strokes.length = 0;
                 const pts = [], ups = [], r = 0.1, n = 34;
                 for (let k = 0; k < n; k++){ const u = k/(n-1), x = -1.25 + 2.5*u, y = 1.2 + 0.28*Math.sin(u*Math.PI*1.6) + 0.25*u, z = -0.45*Math.sin(u*Math.PI*2); pts.push(+x.toFixed(4), +y.toFixed(4), +z.toFixed(4)); ups.push(0, 1, 0); }
