@@ -425,3 +425,11 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - v0.67: while playing, the frame number comes from the frame callback (`VID.fn`, reset on 'play'); while paused it is the
   time we jumped to (`floor(currentTime*fps)`, we always seek to the middle of a frame) and `vidRender` copies that frame
   itself once the seek is done (`VID.pkey`), because the callback can come late or carry the old frame after a seek.
+
+## v0.68 timelapse over the site's video
+- PHOTO › Timelapse › Camera has "🎬 Over the site’s video" (TL.cam 'video', shown when the site has videos; uses the video
+  picked on the Video tab). In tlMake `pic` = photo or video (both go through postPass with the picture's shadows/lights);
+  `vframe(f)` plays the video through and then back (ping-pong) when the timelapse is longer; each frame seeks (`vidSeek`),
+  `vidGrab()` copies it into the texture, `vidCamAt` sets the camera; the reel's size follows the video (tlOut(v.w, v.h)).
+  The title card sits on the video's first frame; the flash/hold still use the finished picture (photo).
+  Test: /tmp-style script in the v0.68 chat (3 clay steps + tlCapture, stand-in encoder keeps frames 0/45/89).
