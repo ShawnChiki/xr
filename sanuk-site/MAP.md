@@ -386,3 +386,16 @@ To check a file like this: draw every part's triangles into every photo (`more` 
 `OPT_PHASES` (TRACE, PUPPETS, ACTION incl. `shoot`, VIDEO), each off until turned on; saved as `pcp.phases` (JSON {key:true}); an old
 `pcp.film = '1'` turns the three film phases on once. `phOn(id)` / `phaseShown(p)` decide the dial and phone tabs; `setPhaseOn(key, on)`
 leaves a phase you just hid (to BUILD). Traced planes only replace the site while TRACE is on (`placeTraceApply` checks `phOn('trace')`). Settings' button "Phases ▸" opens page `phases` (`drawPhases`, with ◀ Settings). FILM_ON is gone.
+
+## v0.62 All photos stitched into one texture (`dev/stitch.py <id>`)
+- Bake (≈10 s): depth map per photo (triangles clipped at the near plane), faces of a part grouped into flat charts, big charts cut
+  into 6 m tiles, each tile's texel size = the best photo's pixels per metre there (unseen: 3 px/m), shelf-packed into one 4096-wide
+  `atlas.jpg`. Each texel: every photo that sees it (in frame, nothing in front, faded at frame edges) scored by pixels per metre; the
+  best wins and near-ties blend (soft seams, little ghosting). Brightness only is matched to photo 1 (per-channel gains turned mint pink).
+  Unseen texels take the part's `col`. place.json gets `"atlas"` and per part `"uv"` (v/i rewritten: each chart has its own corners).
+  Rerunning it on its own output is fine. Yaowarat: 369 tiles, 70 % of the set's area seen by some photo.
+- App: `setPlace` loads `d.atlas` before building parts → `PLACE.atlas`; `placePartMesh` adds the uv attribute and `userData.stitch`
+  (MeshBasic, the atlas). Looks: `state.world.look` 'photo' (default) = stitched where a site has an atlas, else the projected photo;
+  'one' = only the current photo from its spot; 'plain'. `placeLook()` returns 'stitch' | 'photo' | 'plain'; `placePhotoish()` = not plain.
+  SITE › Move shows All photos / This photo / Plain; the Layers site row cycles them.
+- On a screen, flipping photos (◀ ▶) now always takes the view to that photo's spot (before: only if you were already in the photo view).
