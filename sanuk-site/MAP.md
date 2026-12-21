@@ -433,3 +433,23 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
   `vidGrab()` copies it into the texture, `vidCamAt` sets the camera; the reel's size follows the video (tlOut(v.w, v.h)).
   The title card sits on the video's first frame; the flash/hold still use the finished picture (photo).
   Test: /tmp-style script in the v0.68 chat (3 clay steps + tlCapture, stand-in encoder keeps frames 0/45/89).
+
+## v0.69 trim + timeline, people/cars in front, a bar that speeds up, two versions
+- Trim: `vidTrim(v)` {a, b} frames per video (localStorage `pcp.vtrim.<place>/<file>`), `vidSetTrim`, `vidGo(n)`. Playback
+  loops a..b (vidTick), the MP4 is a..b, the timelapse over the video ping-pongs inside a..b. Menu: Start here / End here /
+  Keep it all (+ Start/End sliders in the headset and on phones).
+- Desktop timeline `#vidTL` (VTL): under the video in videoDeskFrame (TLH px kept free), thumbnails (`vtlStrip`, 24 frames from a
+  second hidden <video>), dim outside the kept part, yellow handles (drag), red playhead (click/drag to scrub), Play/◀/▶,
+  Start here / End here / Keep it all. Keys on the Video page: Space, ←/→ (Shift: a second), I / O.
+- People and cars in front: `dev/video/site_matte.py places/<id> --model yolo11n-seg.pt` (ultralytics; weights not in the repo)
+  segments each frame, gives each thing one distance (lowest pixel onto the ground y = 0; riders take their bike's), and
+  packs a half-size grey depth matte under the picture in the same mp4 (W × 1.5H). place.json video gets
+  `matte:{y, w, h, near, far}`; value v<16 = nothing, else d = near·(far/near)^((255−v)/235). In the app `vidCopy(el)` splits
+  the frame into the picture texture and the matte texture; `MATTE` is a full-screen quad drawn first in postPass that writes
+  only depth (gl_FragDepth from d), so the sculpture behind a nearer person/car doesn't draw. Toggle "People and cars pass in
+  front" (VID_OCC, `pcp.vocc`). Known limits: things cut off by the frame's bottom get the bottom row's distance; masks
+  can flicker a little; only people, bikes, motorbikes, cars, buses, trucks.
+- Loading bar: `tcEase(p)` = (1−k)p + kp² (TC.ease, default 0.6, slider "Speeds up as it goes"), used by preview and export.
+- Sync: `drawVersions` page (APP › Files › ⚠ Two versions): both versions with pictures, device names (`DEV_NAME`, saved as
+  `dn` in the GitHub index), Keep this one / Use that one / Keep both (`syncKeepBoth`). `syncTake` now waits for a running
+  sync instead of silently doing nothing (that was the "can't load it").
