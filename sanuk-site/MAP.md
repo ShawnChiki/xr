@@ -381,3 +381,8 @@ Shawn had ChatGPT fit Yaowarat's parts from the repo (same `cam` and `more`, so 
 sills, signs and sign tiles, awnings, road, pavement). Checked by projecting both versions into all 5 photos: the new parts sit on the real
 edges far better than the old 11 boxes. `dev/places/yaowarat.py` now carries a note: rerunning it brings the old shapes back.
 To check a file like this: draw every part's triangles into every photo (`more` cameras too), old and new side by side.
+
+## v0.59 Extra phases are toggles (APP › Settings › Phases)
+`OPT_PHASES` (TRACE, PUPPETS, ACTION incl. `shoot`, VIDEO), each off until turned on; saved as `pcp.phases` (JSON {key:true}); an old
+`pcp.film = '1'` turns the three film phases on once. `phOn(id)` / `phaseShown(p)` decide the dial and phone tabs; `setPhaseOn(key, on)`
+leaves a phase you just hid (to BUILD). Settings' button "Phases ▸" opens page `phases` (`drawPhases`, with ◀ Settings). FILM_ON is gone.
