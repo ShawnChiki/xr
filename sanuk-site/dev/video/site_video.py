@@ -8,7 +8,8 @@ where people are), each box kept for 2 frames either side so blurs don't flicker
 taken out so the app's plain pinhole camera lines up. Writes places/<id>/<name>.mp4 (H.264, faststart) and adds or replaces
 {file, w, h, fps, fovy, cams:[[x, h, z, yaw, pitch, roll], ...]} in place.json's "videos" list (three.js YXZ degrees).
 --origin x,z,yaw: the still's spot in the track's world, when the place was moved into the still's frame (Yaowarat).
---reuse takes the face detections from the last run (/tmp/<name>_faces_found.json).
+--look <ffmpeg filters> evens out the picture (e.g. eq=contrast=1.06:saturation=1.08 for flat iPhone HDR video).
+--reuse takes the face detections from the last run (/tmp/<place>_<name>_faces_found.json).
 --skip n:x,y drops a detection containing that pixel on frame n (n = * for every frame); --plates plates.json: number-plate boxes per frame {n: [[x, y, w, h, track], ...]} (from a CSRT track of plates marked by hand;
 dev/video/plates_track.py), --drop a,b leaves those tracks out. --add blurs a box over a frame range.
 """
@@ -44,7 +45,7 @@ def blur_rects(img, boxes):   # number plates: a soft-edged rectangle a bit bigg
 
 
 def frames():
-    p = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', src, '-vf', 'fps=%d,scale=%d:%d' % (fps, W, H), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
+    p = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', src, '-vf', 'fps=%d,scale=%d:%d' % (fps, W, H) + (',' + rest[rest.index('--look') + 1] if '--look' in rest else ''), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
     while True:
         b = p.stdout.read(W * H * 3)
         if len(b) < W * H * 3: break
@@ -59,15 +60,22 @@ def find(a):
 
 
 if __name__ == '__main__':
-    imgs = list(frames())[:N]
-    print(len(imgs), 'frames', flush=True)
-    fj = pathlib.Path('/tmp/%s_faces_found.json' % name)
+    # (frames are streamed twice, once to find faces, once to write: a long video doesn't fit in memory)
+    fj = pathlib.Path('/tmp/%s_%s_faces_found.json' % (pathlib.Path(pdir).name, name))
     if '--reuse' in rest and fj.exists(): found = {int(a): [tuple(b) for b in v] for a, v in json.load(open(fj)).items()}   # (detections from the last run)
     else:
-        with Pool(2) as pool: found = dict(pool.imap_unordered(find, enumerate(imgs), chunksize=4))
+        found = {}
+        with Pool(2) as pool:
+            batch = []
+            for n, img in enumerate(frames()):
+                if n >= N: break
+                batch.append((n, img.copy()))
+                if len(batch) == 16: found.update(pool.map(find, batch)); batch = []
+            if batch: found.update(pool.map(find, batch))
+        print(len(found), 'frames searched', flush=True)
         json.dump(found, open(fj, 'w'))
     keep = {n: [b for b in found[n] if not any((s[0] is None or s[0] == n) and b[0] <= s[1] <= b[0] + b[2] and b[1] <= s[2] <= b[1] + b[3] for s in skips)] for n in found}
-    json.dump(keep, open('/tmp/%s_faces.json' % name, 'w'))
+    json.dump(keep, open('/tmp/%s_%s_faces.json' % (pathlib.Path(pdir).name, name), 'w'))
     print('faces per frame', sum(len(v) for v in keep.values()) / len(keep), flush=True)
     K = np.array([[f, 0, W / 2], [0, f, H / 2], [0, 0, 1.0]]); D = np.array([k, 0, 0, 0, 0.0])
     edge = np.array([[x, y] for x in np.linspace(0, W - 1, 60) for y in (0, H - 1)] + [[x, y] for y in np.linspace(0, H - 1, 100) for x in (0, W - 1)], float)
@@ -81,7 +89,8 @@ if __name__ == '__main__':
     out = pathlib.Path(pdir) / (name + '.mp4')
     enc = subprocess.Popen(['ffmpeg', '-v', 'error', '-y', '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-s', '%dx%d' % (W, H), '-r', str(fps), '-i', '-',
                             '-c:v', 'libx264', '-preset', 'veryfast', '-crf', '24', '-pix_fmt', 'yuv420p', '-movflags', '+faststart', str(out)], stdin=subprocess.PIPE)
-    for n, img in enumerate(imgs):
+    for n, img in enumerate(frames()):
+        if n >= N: break
         bx = [b for j in range(n - 2, n + 3) for b in keep.get(j, [])] + [b for n0, n1, b in adds if n0 <= n <= n1]
         im = np.asarray(blur(Image.fromarray(img), bx)) if bx else img
         pb = [b for j in range(n - 2, n + 3) for b in plates.get(j, [])]

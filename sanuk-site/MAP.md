@@ -416,3 +416,9 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
   the video when the site changes), `vidMake()` (seeks every frame, composite at full size, VideoEncoder + mp4-muxer, saves like the timelapse).
 - Not yet: people/cars passing in front don't hide the sculpture; no sound; the Mix's adjustment layers aren't applied to video.
 - Test headless with a WebM copy served with Range support (Chromium in Playwright has no H.264); see the v0.65 chat for the script.
+
+## v0.66 video frames match exactly
+- The video's jitter was the app showing one frame's picture with its neighbour's camera about half the time: `mediaTime*fps`
+  lands just under a whole number (399.99), and it was floored. Now each frame is copied into the canvas inside the
+  requestVideoFrameCallback that presents it, and its number is `Math.round(mediaTime*fps)` (`VID.fn`); `vidN` returns that.
+  The export uses `VID.fn` too. (Smoothing the tracked cameras was tried and made the fit to the picture worse: don't.)
