@@ -422,3 +422,6 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
   lands just under a whole number (399.99), and it was floored. Now each frame is copied into the canvas inside the
   requestVideoFrameCallback that presents it, and its number is `Math.round(mediaTime*fps)` (`VID.fn`); `vidN` returns that.
   The export uses `VID.fn` too. (Smoothing the tracked cameras was tried and made the fit to the picture worse: don't.)
+- v0.67: while playing, the frame number comes from the frame callback (`VID.fn`, reset on 'play'); while paused it is the
+  time we jumped to (`floor(currentTime*fps)`, we always seek to the middle of a frame) and `vidRender` copies that frame
+  itself once the seek is done (`VID.pkey`), because the callback can come late or carry the old frame after a seek.
