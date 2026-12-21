@@ -1,3 +1,5 @@
+# NOTE (21 Dec 2026): places/yaowarat/place.json now holds hand-fitted shapes made in ChatGPT from these same cameras (122 parts).
+# Running this script would put the older, rougher shapes back.
 """Yaowarat Road (Chinatown, Bangkok): a row of shophouses across the road, a pig billboard, a lime-green block, a lilac block wrapped
 in scaffold-like metal, a tall green herbal-shop sign. From Shawn's still IMG_8170 and his 17-second walking video IMG_8171, 20 Dec 2026.
 

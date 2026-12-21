@@ -375,3 +375,9 @@ Place `neon-ceiling` (`dev/places/neon_ceiling.py` + `.json`; work scripts in `d
   Keys (capture listener, only while the photo shows): 0–5 set, G ground, Del, arrows nudge the last corner, F fit, , . photos, ⌘Z / ⌘⇧Z.
 - Checked on Yaowarat: three signs traced on photo 1 land on the same signs in photo 2. Corners picked by eye on a box-shaped sign give a
   tilted plane (its side face crept in): the kind menu (Wall) fixes that.
+
+## v0.58 Yaowarat: shapes from ChatGPT
+Shawn had ChatGPT fit Yaowarat's parts from the repo (same `cam` and `more`, so the photos still line up): 122 flat parts (each facade,
+sills, signs and sign tiles, awnings, road, pavement). Checked by projecting both versions into all 5 photos: the new parts sit on the real
+edges far better than the old 11 boxes. `dev/places/yaowarat.py` now carries a note: rerunning it brings the old shapes back.
+To check a file like this: draw every part's triangles into every photo (`more` cameras too), old and new side by side.
