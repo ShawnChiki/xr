@@ -453,3 +453,7 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - Sync: `drawVersions` page (APP › Files › ⚠ Two versions): both versions with pictures, device names (`DEV_NAME`, saved as
   `dn` in the GitHub index), Keep this one / Use that one / Keep both (`syncKeepBoth`). `syncTake` now waits for a running
   sync instead of silently doing nothing (that was the "can't load it").
+- v0.70: masks from yolo11m-seg at 1280 (the n model bled over the buildings above a near bus), holes filled per thing,
+  vehicles standing in view clipped at their tallest real height (TALL, from the ground contact); the MATTE shader takes the
+  brightest value in a 3×3 as the distance and centre/brightest as coverage, through alpha-to-coverage (4 samples), so the
+  edges are soft instead of stair-stepped.
