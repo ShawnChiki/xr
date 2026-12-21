@@ -399,3 +399,20 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
   'one' = only the current photo from its spot; 'plain'. `placeLook()` returns 'stitch' | 'photo' | 'plain'; `placePhotoish()` = not plain.
   SITE › Move shows All photos / This photo / Plain; the Layers site row cycles them.
 - On a screen, flipping photos (◀ ▶) now always takes the view to that photo's spot (before: only if you were already in the photo view).
+
+## v0.65 PHOTO › Video: the sculpture in the site's own video
+- Data: place.json `videos: [{file, w, h, fps, fovy, cams:[[x, h, z, yaw, pitch, roll], ...one per frame]}]` (YXZ degrees, place frame).
+  Made by `dev/video/site_video.py <video> <track.json> places/<id> <name> [--origin x,z,yaw] [--plates plates.json] [--reuse]`:
+  pulls frames at the track's size/fps (frame n = track frame n), blurs faces (blur_faces detector, lower 62% of the frame, boxes held
+  ±2 frames) and number plates (`dev/video/plates_track.py`: hand-marked seeds followed by CSRT, stopping when the patch stops matching;
+  Yaowarat's seeds in `yaowarat_plate_seeds.json`), straightens the lens (track k) with a small zoom so no black edges (fovy follows),
+  writes H.264 faststart and the per-frame cams. `--origin` is the still's spot in the track's world (Yaowarat's place frame is the still's).
+  The track itself comes from `track_video.py` (PnP against the keyframe reconstruction). Always check a contact sheet of plates/faces.
+- App (section "VIDEO (PHOTO › Video)"): `VID` state; `vidOpen()` makes a hidden in-page <video> per site video; each new frame is drawn
+  into a canvas at the video's size and that CanvasTexture is the composite's backdrop (`POST.tp` swaps it in for the photo in
+  `postPass`; texImage2D straight from a <video> fails in some browsers). `vidCamAt(v, n, cam)`, `vidN(v)` (rVFC mediaTime while
+  playing, currentTime when paused; frame n at n/fps), `vidRender` (one composite), `videoDeskFrame` (computer: the middle of the
+  screen, like photoDeskFrame), `vidSmall` (headset/phone: 400 px copy in the menu page), `vidTick` (pauses off the page, lets go of
+  the video when the site changes), `vidMake()` (seeks every frame, composite at full size, VideoEncoder + mp4-muxer, saves like the timelapse).
+- Not yet: people/cars passing in front don't hide the sculpture; no sound; the Mix's adjustment layers aren't applied to video.
+- Test headless with a WebM copy served with Range support (Chromium in Playwright has no H.264); see the v0.65 chat for the script.
