@@ -385,4 +385,4 @@ To check a file like this: draw every part's triangles into every photo (`more` 
 ## v0.59 Extra phases are toggles (APP › Settings › Phases)
 `OPT_PHASES` (TRACE, PUPPETS, ACTION incl. `shoot`, VIDEO), each off until turned on; saved as `pcp.phases` (JSON {key:true}); an old
 `pcp.film = '1'` turns the three film phases on once. `phOn(id)` / `phaseShown(p)` decide the dial and phone tabs; `setPhaseOn(key, on)`
-leaves a phase you just hid (to BUILD). Settings' button "Phases ▸" opens page `phases` (`drawPhases`, with ◀ Settings). FILM_ON is gone.
+leaves a phase you just hid (to BUILD). Traced planes only replace the site while TRACE is on (`placeTraceApply` checks `phOn('trace')`). Settings' button "Phases ▸" opens page `phases` (`drawPhases`, with ◀ Settings). FILM_ON is gone.

@@ -129,11 +129,11 @@ async def main():
         for pg in ['places', 'move']:
             await app.ev(f"setPhase('place'); state.page = '{pg}'; requestUI()"); await app.wait(200)
         # TRACE: two planes on the photo become site pieces, joined at a corner; Original brings the site's own shapes back
-        await app.ev("setPhase('trace')"); await app.wait(500)
+        await app.ev("setPhaseOn('trace', true); setPhase('trace')"); await app.wait(500)
         t = await app.ev("""(() => { const n0 = PLACE.orig.length; TR.planes = [{id:1, view:PLACE.vi, set:1, q:[[0.3,0.3],[0.45,0.32],[0.45,0.55],[0.3,0.55]], stand:true, thick:0.2, push:0, glue:[null,null,null,null]},
           {id:2, view:PLACE.vi, set:1, q:[[0.45,0.32],[0.6,0.34],[0.6,0.56],[0.45,0.55]], stand:false, thick:0.2, push:0, glue:[{p:1,k:1},null,null,{p:1,k:2}]}]; TR.mode = 'traced'; trSolve(); placeTraceApply();
           const a = TR.sol.get(1), b = TR.sol.get(2), r = {ok:a.ok && b.ok, joined:a.X[1].distanceTo(b.X[0]) < 1e-3, src:b.src, tr:PLACE.tr.length, hid:PLACE.orig.some(m => !m.visible), walk:PLACE.walk.length};
-          TR.mode = 'orig'; placeTraceApply(); r.back = PLACE.tr.length === 0 && PLACE.solids.length === n0; TR.planes = []; TR.mode = 'traced'; placeTraceApply(); return r; })()""")
+          TR.mode = 'orig'; placeTraceApply(); r.back = PLACE.tr.length === 0 && PLACE.solids.length === n0; TR.planes = []; TR.mode = 'traced'; placeTraceApply(); setPhaseOn('trace', false); return r; })()""")
         check(t.get('ok') and t.get('joined') and t.get('src') == 'glue' and t.get('tr') == 2 and t.get('hid') and t.get('back'), f'trace planes did not become site pieces {t}')
         check(not app.errors, 'page errors: ' + ' | '.join(app.errors[:3]))
     print('OK' if not bad else 'FAILED:\n  ' + '\n  '.join(bad)); sys.exit(1 if bad else 0)
