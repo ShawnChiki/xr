@@ -519,3 +519,12 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - `vidRender` poses the figures for the exact frame it draws (window, MP4); the timelapse over the video calls `faAt` itself.
 - `prevVid()`: the preview window shows the video (same size, place and buttons as the picture) on ACTION › Figures, and on PHOTO › Video in the headset.
 - New orange chest ball on every figure. Figures cast their shadow on the photo again (`layers.enable(7)`; lost in v0.73).
+
+## v0.80 Figures: a sculpted body that bends, and a neck
+- `figBody(style, facet)` sculpts each style once (height 1, pose `FIG_BIND`) and caches it in `FIG_GEO`: `FIG_LOFT` = cross-sections per limb (side, front, back widths), `figSculpt` adds the forms
+  (chest, seat, kneecap, face, fingers, toes) with smooth unions and cuts, `figNets` meshes it (finer grids for head, hands and feet, sharing a cut) and pulls every point and normal onto the exact surface. Wooden, stick and facets still use the plain `figCaps` shapes.
+- Posing only bends it: `figWeights` (16 bones, a smooth function of position), `figFrames` (the bones now), `figBendTo` (dual quaternions, ~1.8 ms for 16k points here). Nothing re-meshes while you pose or play; the old quick/fine skins and the video's own bending skin are gone.
+- Colours, patterns and paint are worked out on the unposed mesh (`figPaintColors`, `figInfo`), so no pose changes them. A dab finds the nearest point of the posed skin, then its place on the unposed one.
+- Neck: `F.nk` = the head's turn from straight ahead, in the body's frame (saved as `nk`, only when turned). `figSpine` gives the skull all of it, the neck 55 %, the upper back 16 % (that moves the shoulders). `figNeckClamp` keeps it human.
+  Handles: `look` (purple, in front of the face) → `figLookAt`; `head` → `figHeadPull` (a hand's turn turns the head; the back does what the neck can't). In the video the neck is its own part, `n`.
+- Shoulders lift when an arm reaches up. Faces are placed on the real surface (`figFront`). The handstand pose had left and right swapped.
