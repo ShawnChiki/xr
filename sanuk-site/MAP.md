@@ -464,3 +464,10 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - place.json part `occ:false`: a rough or see-through part that does not hide the sculpture in pictures and video (still there in VR).
 - `site_video.py --map map.json`: the track's frame n = the source's decoded frame map[n]. `stitch.py` also takes a folder path.
 - Shawn wants automatic pushes (22 Dec 2026), also when a handoff file says to wait for approval.
+
+## v0.72 Christmas food tree (replaces the old Food tower, same id food-tower) and Promise escalators
+- Geometry as given by Shawn's packages (dev/places/food_tree_v2.json, promise_gallery.json). Tree: 195 of 214 parts are `occ:false`
+  (only the citrus wheel, plate, bun, swirl and plaza hide the sculpture); its video uses the package's per-frame poses with
+  `--map`. Promise: tracked from 61 anchors, glass is `occ:false`, `cam.stand` 4.65 (upper landing).
+- Face blurs in busy scenes: site_video.py finds faces → `gate_faces.py` drops hits that aren't on a person (toys, lights) →
+  `head_boxes.py` adds heads the detector missed → hand boxes for people half in frame → site_video.py --reuse → look at a sheet.
