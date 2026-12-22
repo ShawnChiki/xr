@@ -1,34 +1,44 @@
 // =====================================================================================================
-// STARTER: a first set of parkour parts and joints, so the app opens on something that already grows
+// STARTER: the path kit. A LANDING is a crossing; everything else runs from one landing to the next, so it grows into a network:
+// paths, stairs and bridges with handrails, parkour stations along the way, and pipes that branch through it. All at human scale:
+// paths are 2 m wide, rails 1 m high, levels 2 m apart, and landings sit 6 m apart (S.gSnap), which is why loops close up.
 // =====================================================================================================
 const sh = (k, lo, hi, c, r = 0) => ({ k, lo, hi, r, c });
 function starterParts() {
-  const RED = '#E8212B', YEL = '#FFD400', BLU = '#1E5BFF', GRN = '#19B34A', ORA = '#FF7A00', PNK = '#FF2D95', INK = '#0b0b0b', WHT = '#ffffff', TEA = '#00B3A6', PUR = '#6A2BFF', Q = RY;
-  const P = (id, name, w, shapes) => ({ id, name, w, on: true, shapes });
+  const RED = '#E8212B', ORA = '#FF7A00', YEL = '#FFD400', LIM_ = '#8EDB1D', GRN = '#19B34A', TEA = '#00C2B8', SKY = '#1FA8FF', BLU = '#1E5BFF', VIO = '#7A2BFF', MAG = '#E01FC4', PNK = '#FF2D95', WHT = '#ffffff', INK = '#0b0b0b', GRY = '#c9cdd4', BR = '#b5482b';
+  const P = (id, name, w, ...shapes) => ({ id, name, w, on: true, shapes: shapes.flat() });
+  const deck = (x0, z0, x1, z1, c = TINT) => sh('deck', [x0, 6, z0], [x1, 8, z1], c), legs = (W, Dp, c = GRY) => [[0, 0], [W - 1, 0], [0, Dp - 1], [W - 1, Dp - 1]].map(([x, z]) => sh('leg', [x, 0, z], [x + 1, 6, z + 1], c));
+  const rx = (z, x0, x1, c = WHT) => sh('guard', [x0, 8, z], [x1, 16, z + 1], c), rz = (x, z0, z1, c = WHT) => sh('guard', [x, 8, z0], [x + 1, 16, z1], c, RY), round = (W, Dp, c) => [rx(0, 0, W, c), rx(Dp - 1, 0, W, c), rz(0, 0, Dp, c), rz(W - 1, 0, Dp, c)];
+  const air = (x0, y0, z0, x1, y1, z1) => sh('clear', [x0, y0, z0], [x1, y1, z1], WHT), cap = (x0, y, z0, x1, z1, c = WHT) => sh('block', [x0, y - 1, z0], [x1, y, z1], c);
+  const box = (x0, z0, x1, z1, top, c, c2 = WHT) => [sh('block', [x0, 8, z0], [x1, top - 1, z1], c), cap(x0, top, z0, x1, z1, c2)];
+  const court = (c) => [deck(0, 0, 32, 32, c), ...round(32, 32), ...legs(32, 32)];
   return [
-    P('box', 'Box', 2, [sh('block', [0, 0, 0], [8, 8, 8], BLU)]),
-    P('deck', 'Deck', 2, [sh('block', [0, 6, 0], [16, 8, 16], YEL), sh('post', [0, 0, 0], [2, 6, 2], INK), sh('post', [14, 0, 0], [16, 6, 2], INK), sh('post', [0, 0, 14], [2, 6, 16], INK), sh('post', [14, 0, 14], [16, 6, 16], INK)]),
-    P('stairs', 'Stairs', 2, [sh('stairs', [0, 0, 0], [8, 8, 8], RED)]),
-    P('ramp', 'Ramp', 1, [sh('wedge', [0, 0, 0], [8, 8, 16], GRN)]),
-    P('wall', 'Wall', 1, [sh('block', [0, 0, 2], [16, 16, 6], ORA), sh('block', [0, 14, 1], [16, 16, 7], WHT)]),
-    P('bars', 'Swing bar', 1, [sh('post', [1, 0, 3], [2, 16, 5], INK), sh('post', [22, 0, 3], [23, 16, 5], INK), sh('bar', [1, 14, 3], [23, 16, 5], PNK), sh('clear', [8, 0, 0], [16, 8, 8], WHT)]),
-    P('gap', 'Gap jump', 1, [sh('block', [0, 0, 0], [8, 8, 8], TEA), sh('block', [16, 0, 0], [24, 8, 8], TEA), sh('block', [0, 7, 0], [8, 8, 8], WHT), sh('block', [16, 7, 0], [24, 8, 8], WHT), sh('clear', [8, 0, 0], [16, 16, 8], WHT)]),
-    P('arch', 'Arch', 1, [sh('arch', [0, 0, 0], [16, 16, 8], PUR)]),
-    P('dome', 'Dome', 1, [sh('dome', [0, 0, 0], [16, 8, 16], PNK)]),
-    P('tower', 'Tower', 1, [sh('block', [0, 0, 0], [8, 24, 8], RED), sh('block', [0, 7, 0], [8, 8, 8], WHT), sh('block', [0, 15, 0], [8, 16, 8], WHT)]),
-    P('tube', 'Tube', 1, [sh('tunnel', [0, 0, 0], [8, 8, 16], GRN)]),
-    P('ladder', 'Ladder', 1, [sh('ladder', [0, 0, 6], [8, 16, 8], YEL)]),
-  ].map((p) => ({ ...p }));
-}
-// pieces standing side by side: [part, turn (quarter turns), x, y, z]
-function starterConnect() {
-  const T = [
-    // decks up a stair, onto a box, a box on a deck
-    ['box', 0, 0, 0, 0], ['stairs', 0, 0, 0, 1], ['deck', 0, 1, 0, 0], ['box', 0, 1, 1, 0], ['stairs', 1, 2, 1, 0], ['deck', 0, 1, 0, -2], ['deck', 0, 3, 0, 0], ['tower', 0, 0, 0, -1],
-    // a ramp up to a deck, an arch carrying a deck, a dome on top
-    ['deck', 0, 8, 0, 0], ['ramp', 0, 8, 0, 2], ['arch', 0, 8, 1, 0], ['deck', 0, 8, 3, 0], ['dome', 0, 8, 4, 0], ['wall', 0, 10, 0, 0], ['ladder', 0, 10, 0, -1], ['tube', 0, 12, 0, 0],
-    // bars and gaps between boxes
-    ['box', 0, 0, 0, 6], ['bars', 0, 1, 0, 6], ['box', 0, 4, 0, 6], ['gap', 0, 5, 0, 6], ['deck', 0, 8, 0, 6], ['gap', 1, 8, 1, 6], ['tube', 0, 9, 1, 6], ['box', 0, 0, 1, 6], ['stairs', 3, 1, 2, 6], ['tower', 0, 4, 1, 6],
+    P('landing', 'Landing', 2, deck(0, 0, 16, 16), round(16, 16), legs(16, 16), air(0, 8, 0, 16, 24, 16)),
+    P('path', 'Path', 1.2, deck(0, 0, 16, 32), round(16, 32), air(0, 8, 0, 16, 24, 32)),
+    P('stairs2', 'Stairs + handrails', 3, deck(0, 31, 16, 32, WHT), sh('deck', [0, 22, 0], [16, 24, 1], WHT), sh('flight', [1, 8, 0], [15, 24, 32], WHT), sh('slope', [0, 8, 0], [1, 32, 32], RED), sh('slope', [15, 8, 0], [16, 32, 32], RED), air(0, 24, 0, 16, 40, 16), air(0, 16, 16, 16, 32, 32)),
+    P('bridge', 'Long bridge', 2.4, sh('deck', [0, 6, 0], [16, 8, 80], TINT), sh('truss', [0, 6, 0], [1, 18, 80], WHT, RY), sh('truss', [15, 6, 0], [16, 18, 80], WHT, RY), air(0, 8, 0, 16, 24, 80)),
+    P('monkey', 'Monkey bars', 1, deck(0, 0, 16, 4, WHT), deck(0, 28, 16, 32, WHT), [[0, 2], [14, 2], [0, 28], [14, 28]].map(([x, z]) => sh('post', [x, 8, z], [x + 2, 28, z + 2], PNK)), sh('ladder', [0, 27, 1], [16, 29, 31], PNK, RX), air(0, 8, 4, 16, 24, 28)),
+    P('beam', 'Balance beam', 0.7, deck(0, 0, 16, 4, WHT), deck(0, 28, 16, 32, WHT), sh('block', [6, 5, 4], [10, 8, 28], ORA), air(0, 8, 0, 16, 24, 32)),
+    P('stones', 'Stepping posts', 0.8, deck(0, 0, 16, 3, WHT), deck(0, 29, 16, 32, WHT), sh('post', [2, 0, 5], [8, 8, 11], LIM_), sh('post', [8, 0, 13], [14, 8, 19], TEA), sh('post', [2, 0, 21], [8, 8, 27], SKY), sh('leg', [3, 0, 6], [7, 6, 10], LIM_), sh('leg', [9, 0, 14], [13, 6, 18], TEA), sh('leg', [3, 0, 22], [7, 6, 26], SKY), air(0, 8, 0, 16, 24, 32)),
+    P('vaults', 'Vault boxes', 1.6, court(SKY), box(3, 4, 11, 12, 14, RED), box(3, 18, 11, 28, 18, ORA), box(20, 5, 29, 13, 20, YEL), box(20, 20, 29, 27, 15, PNK), air(0, 16, 0, 32, 24, 32)),
+    P('gym', 'Bar gym', 1.4, court(VIO), [[4, 4], [26, 4], [4, 26], [26, 26], [15, 15]].map(([x, z]) => sh('post', [x, 8, z], [x + 2, 30, z + 2], YEL)), sh('bar', [4, 28, 4], [28, 30, 6], YEL), sh('bar', [4, 20, 26], [28, 22, 28], YEL), sh('bar', [4, 24, 4], [6, 26, 28], YEL, RY), sh('bar', [26, 16, 4], [28, 18, 28], YEL, RY), sh('bar', [4, 26, 15], [28, 28, 17], YEL)),
+    P('climb', 'Climbing wall', 0.9, court(LIM_), sh('block', [3, 8, 14], [29, 34, 18], WHT), sh('holds', [4, 9, 18], [28, 34, 20], RED), sh('holds', [4, 9, 12], [28, 34, 14], BLU, MUL[RY][RY])),
+    P('warped', 'Warped wall', 2.2, court(ORA), sh('quarter', [5, 8, 6], [27, 32, 24], BLU), sh('block', [5, 8, 3], [27, 32, 6], BLU), cap(5, 33, 3, 27, 7)),
+    P('net', 'Cargo net', 0.9, court(TEA), sh('post', [3, 8, 15], [5, 34, 17], RED), sh('post', [27, 8, 15], [29, 34, 17], RED), sh('bar', [3, 32, 15], [29, 34, 17], RED), sh('net', [5, 8, 15], [27, 32, 17], WHT)),
+    P('steps', 'Brick steps', 1.3, court(WHT), box(4, 4, 14, 14, 14, BR), box(14, 4, 28, 14, 20, BR), box(14, 14, 28, 28, 26, BR)),
+    P('pipe', 'Short pipe', 0.9, sh('bar', [0, 1, 1], [24, 7, 7], TINT), sh('bar', [0, 0, 0], [1, 8, 8], WHT), sh('bar', [23, 0, 0], [24, 8, 8], WHT)),
+    P('pipeL', 'Long pipe', 1.6, sh('bar', [0, 1, 1], [40, 7, 7], TINT), sh('bar', [0, 0, 0], [1, 8, 8], WHT), sh('bar', [39, 0, 0], [40, 8, 8], WHT)),
+    P('bend', 'Pipe bend', 1.6, sh('elbow', [0, 0, 0], [8, 8, 8], TINT)),
+    P('branch', 'Pipe branch', 2.2, sh('tee', [0, 0, 0], [8, 8, 8], TINT)),
   ];
-  return T.map(([m, y, ...p]) => ({ m, r: YAWS[y], p }));
 }
+function starterConnect() {   // one example of each joint: two parts side by side, in rows
+  const out = [], Y2 = YAWS[2], put = (x, z, a, ra, b, rb, d) => { out.push({ m: a, r: ra, p: [x, 0, z] }, { m: b, r: rb, p: [x + d[0], d[1], z + d[2]] }); };
+  let x = 0; for (const m of ['path', 'monkey', 'beam', 'stones', 'bridge']) { put(x, 0, 'landing', 0, m, 0, [0, 0, 2]); x += 4; if (m === 'beam') out.push({ m: 'landing', r: 0, p: [x - 4, 0, 6] }); }
+  put(x, 4, 'landing', 0, 'stairs2', 0, [0, 0, -4]); x += 4; put(x, 0, 'landing', 0, 'stairs2', 0, [0, -2, 2]); out[out.length - 2].p[1] = 2; out[out.length - 1].p[1] = 0; x += 5;
+  let z = 14; x = 0; for (const m of ['vaults', 'gym', 'climb', 'warped', 'net', 'steps']) { put(x + 1, z, 'landing', 0, m, 0, [-1, 0, 2]); out.push({ m: 'landing', r: 0, p: [x + 1, 0, z + 6] }); x += 7; }
+  z = 30; put(0, z, 'pipeL', 0, 'bend', 0, [-1, 0, 0]); put(8, z, 'pipeL', 0, 'branch', 0, [5, 0, 0]); put(16, z, 'branch', 0, 'pipeL', RY, [0, 0, 1]);
+  z = 26; put(8, z, 'pipe', 0, 'bend', 0, [-1, 0, 0]); put(14, z, 'pipe', 0, 'branch', 0, [3, 0, 0]); put(20, z, 'branch', 0, 'pipe', RY, [0, 0, 1]);
+  return out;
+}
+const starterSet = () => ({ gBleed: true, gFr: [45, 35.25, 34, 1, 0, 0, 0], gTier: 'steps', gSnap: 6, gStepD: 2, gRise: 2, gH: 6, gMax: 620, gStarts: 26, gFirst: 'landing', gStrict: true, gEnds: true, gSym: true, gGround: true, gSeed: 7, gW: 26, gD: 26, pZoom: 34, pAz: 45, pEl: 35.25, pX: 0, pY: 0, pZ: 0, pSunAz: 70, pSunEl: 52, pcGround: '#ffffff', pcBg: '#1FA8FF', pLineW: 0.9, pAO: 60, pWalls: 'brick' });

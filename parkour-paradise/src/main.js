@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v0.2', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v0.3', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -23,29 +23,35 @@ let platform = screenKind(), inXR = false, xrMode = null, started = false;
 // SETTINGS: every menu is built from this one list. `d: 1` = saved with the design; the rest is saved on this device.
 // =====================================================================================================
 const cells = (v) => v + ' m', deg = (v) => Math.round(v) + '°', pct = (v) => Math.round(v) + '%';
-const tiered = () => S.gGround && S.gTier !== 'flat';
+const tiered = () => S.gGround && S.gTier !== 'flat', full = () => !!S.gBleed && S.gGround;
 const boardPhase = () => ['connect', 'dont', 'grow'].includes(phaseNow());
 const SETTINGS = [
   { id: 'tool', page: 'tools', sec: 'Tool', label: 'Tool', type: 'choice', def: 'place', icons: true, opts: () => (phaseNow() === 'design' ? [['place', 'Add', 'place'], ['move', 'Select', 'move'], ['paint', 'Paint', 'paint'], ['erase', 'Erase', 'x']] : [['place', 'Add', 'place'], ['move', 'Select', 'move'], ['erase', 'Erase', 'x']]),
     help: () => (inXR ? 'Trigger uses the tool. Grip on something picks it up in any tool; grip in empty space moves the world, both grips scale it. A turns, B tips over.' : 'Drag anything to move it, in any tool. R turns, F tips over, Delete erases. Right-click for quick actions.') },
+  { id: 'space', page: 'design', sec: 'Grid', label: 'Build space', type: 'choice', def: 4, opts: [[4, '4 m'], [6, '6 m'], [10, '10 m']] },
   { id: 'step', page: 'design', sec: 'Grid', label: 'Snap to', type: 'choice', def: 2, opts: [[4, '½ m'], [2, '¼ m'], [1, '⅛ m']] },
-  { id: 'hgt', page: 'design', sec: 'Grid', label: 'New shapes are this tall', type: 'slider', min: 1, max: 32, step: 1, def: 8, fmt: (v) => (v * 12.5 >= 100 ? (v / 8).toFixed(2).replace(/\.?0+$/, '') + ' m' : Math.round(v * 12.5) + ' cm'), on: 'screen' },
+  { id: 'hgt', page: 'design', sec: 'Grid', label: 'New shapes are this tall', type: 'slider', min: 1, max: 48, step: 1, def: 8, fmt: (v) => (v * 12.5 >= 100 ? (v / 8).toFixed(2).replace(/\.?0+$/, '') + ' m' : Math.round(v * 12.5) + ' cm'), on: 'screen' },
   { id: 'weight', page: 'none', label: 'How often it grows', type: 'slider', min: 0, max: 5, step: 0.5, def: 1, fmt: (v) => (v === 0 ? 'Never' : '× ' + v) },
   { id: 'upright', page: 'boards', sec: 'Placing', label: 'Keep parts upright', type: 'toggle', def: true, on: 'vr', help: () => 'On: a part you carry only turns left and right with your hand. Off: it can lie on its side or upside down.' },
   { id: 'showJoints', page: 'boards', sec: 'Placing', label: 'Show the joints', type: 'toggle', def: true },
   { id: 'gSym', d: 1, page: 'connect', sec: 'Joints', label: 'Count matching sides', type: 'toggle', def: true, help: () => 'A box looks the same from every side, so a joint shown on one side counts on all of them.' },
   // Grow
   { id: 'gSeed', d: 1, page: 'none', label: 'Version', type: 'slider', min: 1, max: 999, step: 1, def: 7 },
-  { id: 'gTier', d: 1, page: 'grow', sec: 'Ground', label: 'Ground', type: 'choice', def: 'flat', opts: [['flat', 'Flat'], ['bowl', 'Bowl'], ['hill', 'Hill']], show: () => S.gGround, help: () => 'Bowl and Hill are platforms stepping up away from the picture’s camera, low in front and high at the back, so you see onto every one. They turn to face the corner the picture is set to when you grow.' },
-  { id: 'gTierN', d: 1, page: 'grow', sec: 'Ground', label: 'Platforms', type: 'slider', min: 2, max: 10, step: 1, def: 5, show: () => tiered() },
+  { id: 'gBleed', d: 1, page: 'grow', sec: 'Ground', label: 'Fill the whole picture', type: 'toggle', def: false, help: () => 'Full bleed: it grows across everything the picture’s square can see and a little past the edges, so there is no background. It uses the picture’s camera at the moment you grow; after moving the camera, press Same again.' },
+  { id: 'gTier', d: 1, page: 'grow', sec: 'Ground', label: 'Ground', type: 'choice', def: 'flat', opts: () => (S.gBleed ? [['flat', 'Flat'], ['steps', 'Terraces']] : [['flat', 'Flat'], ['steps', 'Terraces'], ['bowl', 'Bowl'], ['hill', 'Hill']]), show: () => S.gGround, help: () => 'Terraces, Bowl and Hill are platforms stepping up away from the picture’s camera, low in front and high at the back, so you see onto every one. They turn to face the corner the picture is set to when you grow.' },
+  { id: 'gTierN', d: 1, page: 'grow', sec: 'Ground', label: 'Platforms', type: 'slider', min: 2, max: 10, step: 1, def: 5, show: () => tiered() && !S.gBleed && S.gTier !== 'steps' },
+  { id: 'gStepD', d: 1, page: 'grow', sec: 'Ground', label: 'Each terrace is this deep', type: 'slider', min: 1, max: 6, step: 1, def: 2, fmt: (v) => v * Math.max(1, S.gSnap) + ' m', show: () => tiered() && (S.gBleed || S.gTier === 'steps') },
+  { id: 'gSnap', d: 1, page: 'none', label: 'Line up on', type: 'slider', min: 1, max: 12, step: 1, def: 1 },
   { id: 'gRise', d: 1, page: 'grow', sec: 'Ground', label: 'Each step up', type: 'slider', min: 1, max: 5, step: 1, def: 2, fmt: cells, show: () => tiered() },
   { id: 'gMax', d: 1, page: 'grow', sec: 'Size', label: 'Stop at', type: 'slider', min: 10, max: 2500, step: 10, def: 420, fmt: (v) => v + ' pieces' },
-  { id: 'gW', d: 1, page: 'grow', sec: 'Size', label: 'Width', type: 'slider', min: 4, max: 80, step: 1, def: 26, fmt: cells },
-  { id: 'gD', d: 1, page: 'grow', sec: 'Size', label: 'Depth', type: 'slider', min: 4, max: 80, step: 1, def: 26, fmt: cells },
+  { id: 'gW', d: 1, page: 'grow', sec: 'Size', label: 'Width', type: 'slider', min: 4, max: 80, step: 1, def: 26, fmt: cells, show: () => !S.gBleed },
+  { id: 'gD', d: 1, page: 'grow', sec: 'Size', label: 'Depth', type: 'slider', min: 4, max: 80, step: 1, def: 26, fmt: cells, show: () => !S.gBleed },
   { id: 'gH', d: 1, page: 'grow', sec: 'Size', label: 'Tallest build', type: 'slider', min: 2, max: 60, step: 1, def: 14, fmt: cells },
   { id: 'gSpread', d: 1, page: 'grow', sec: 'How it grows', label: 'It spreads', type: 'choice', def: 'any', opts: [['any', 'Any way'], ['tight', 'Tight'], ['tall', 'Tall'], ['low', 'Low and wide']] },
-  { id: 'gStarts', d: 1, page: 'grow', sec: 'How it grows', label: 'Starts from', type: 'slider', min: 1, max: 24, step: 1, def: 5, fmt: (v) => v + (v === 1 ? ' spot' : ' spots') },
+  { id: 'gStarts', d: 1, page: 'grow', sec: 'How it grows', label: 'Starts from', type: 'slider', min: 1, max: 80, step: 1, def: 5, fmt: (v) => v + (v === 1 ? ' spot' : ' spots') },
   { id: 'gGround', d: 1, page: 'grow', sec: 'How it grows', label: 'Stands on the ground', type: 'toggle', def: true, help: () => 'Off: it floats and grows below as well as above.' },
+  { id: 'gLook', d: 1, page: 'grow', sec: 'How it grows', label: 'Stairs face the picture', type: 'toggle', def: true, help: () => 'Stairs and warped walls grow with their front towards the picture’s camera, where they read best.' },
+  { id: 'gEnds', d: 1, page: 'grow', sec: 'How it grows', label: 'No loose ends', type: 'toggle', def: false, help: () => 'Stairs, bridges, beams and bars always run from one landing to another. A loose end gets a landing, or the piece is taken away.' },
   { id: 'gStrict', d: 1, page: 'grow', sec: 'How it grows', label: 'Only neighbours I showed', type: 'toggle', def: false, help: () => 'On: every pair of touching parts must be a joint from Connect. Off: parts that end up side by side by luck are fine, unless Don’t forbids it.' },
   { id: 'gFirst', d: 1, page: 'none', label: 'First part', type: 'choice', def: 'any', opts: [['any', 'Any']] },
   { id: 'capN', page: 'none', label: 'Take in this much around it', type: 'slider', min: 0, max: 5, step: 1, def: 1, fmt: cells },
@@ -69,6 +75,7 @@ const SETTINGS = [
   { id: 'pMistA', d: 1, page: 'pic2', sec: 'Mist', label: 'How thick', type: 'slider', min: 5, max: 100, step: 5, def: 50, fmt: pct, show: () => S.pMist !== 'none' },
   { id: 'pCols', d: 1, page: 'pic3', sec: 'Colours', label: 'Parts are coloured', type: 'choice', def: 'model', opts: [['model', 'As modelled'], ['part', 'By part'], ['height', 'By height'], ['one', 'One colour']] },
   { id: 'pGround', d: 1, page: 'pic3', sec: 'Colours', label: 'Ground', type: 'choice', def: 'slab', opts: [['slab', 'Slab'], ['endless', 'Endless'], ['none', 'None']] },
+  { id: 'pWalls', d: 1, page: 'pic3', sec: 'Colours', label: 'Terrace walls', type: 'choice', def: 'brick', opts: [['brick', 'Brick'], ['plain', 'Same as the ground']], show: () => tiered() },
   { id: 'pBg', d: 1, page: 'pic3', sec: 'Colours', label: 'Background', type: 'choice', def: 'flat', opts: [['flat', 'One colour'], ['fade', 'Fade'], ['clear', 'See-through']] },
   { id: 'pWhat', page: 'pic3', sec: 'Colours', label: 'Pick the colour of', type: 'choice', def: 'pcBg', opts: () => [['pcBg', 'Background'], ...(S.pBg === 'fade' ? [['pcBg2', 'Fade to']] : []), ['pcGround', 'Ground'], ['pcSun', 'Sun'], ['pcSky', 'Sky light'], ['pcLine', 'Lines'], ...(S.pMist !== 'none' ? [['pcMist', 'Mist']] : []), ...(S.pCols === 'one' ? [['pcOne', 'Parts']] : [])] },
   { id: 'pcol', page: 'pic3', sec: 'Colours', label: 'Colour', type: 'color', def: '' },
@@ -92,7 +99,7 @@ const SETTINGS = [
 const SET = Object.fromEntries(SETTINGS.map((s) => [s.id, s])), S = Object.fromEntries(SETTINGS.map((s) => [s.id, s.def]));
 Object.assign(S, { color: '#E8212B', shape: 'block', panelW: 400, split: 0.55, noSplash: false });
 const PCOL = { pcBg: '#FFD400', pcBg2: '#FF2D95', pcGround: '#19B34A', pcSun: '#FFF1D6', pcSky: '#DDE8FF', pcLine: '#0b0b0b', pcMist: '#ffffff', pcOne: '#ffffff' }; Object.assign(S, PCOL);
-const DESIGN_KEYS = [...SETTINGS.filter((s) => s.d).map((s) => s.id), ...Object.keys(PCOL), 'pX', 'pY', 'pZ', 'gFace']; Object.assign(S, { pX: 0, pY: 3, pZ: 0, gFace: 0 });
+const DESIGN_KEYS = [...SETTINGS.filter((s) => s.d).map((s) => s.id), ...Object.keys(PCOL), 'pX', 'pY', 'pZ', 'gFace', 'gFr']; Object.assign(S, { pX: 0, pY: 3, pZ: 0, gFace: 0, gFr: null });
 const touched = new Set(), onSet = {};
 function set(id, v, quiet) {
   const d = SET[id]; if (!d) return; if (d.type === 'slider') v = clamp(+(Math.round(v / d.step) * d.step).toFixed(4), d.min, d.max);
@@ -132,7 +139,7 @@ function undo() { if (!hist.u.length) return toast('Nothing to undo'); G.on = fa
 function redo() { if (!hist.r.length) return toast('Nothing to redo'); G.on = false; hist.u.push(snap()); restore(hist.r.pop()); buzz(0.4, 25); }
 const curPart = () => partById(D.cur) || D.parts[0] || null;
 const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-function pickPart(id) { D.cur = id; sel = null; const p = curPart(); if (p) { S.weight = p.w; } syncStage(); dirtyAll(); }
+function pickPart(id) { D.cur = id; sel = null; const p = curPart(); if (p) { S.weight = p.w; const need = Math.max(...p.shapes.flatMap((s) => s.hi), 1) / SUB, sp = need > 6 ? 10 : need > 4 ? 6 : S.space; if (sp > S.space) { S.space = sp; onSet.space(); } } syncStage(); dirtyAll(); }
 onSet.weight = (v) => { const p = curPart(); if (!p) return; p.w = v; saveSoon(); };
 onSet.gSym = () => { rulesChanged(); syncStage(); };
 
@@ -140,7 +147,7 @@ onSet.gSym = () => { rulesChanged(); syncStage(); };
 const paintMode = () => true;   // (colours are always "to paint with")
 const paintColor = () => (phaseNow() === 'picture' ? S[S.pWhat] || '#ffffff' : S.color);
 function setPaint(hex, dragging) {
-  if (phaseNow() === 'picture') { S[S.pWhat] = hex; picDirty(S.pWhat === 'pcGround' || S.pWhat === 'pcOne' ? 'pCols' : 'pcol'); saveSoon(); }
+  if (phaseNow() === 'picture') { S[S.pWhat] = hex; picDirty(S.pWhat === 'pcGround' || S.pWhat === 'pcOne' ? 'pCols' : 'pcol'); if (S.pWhat === 'pcGround' && !dragging) applyLook(); saveSoon(); }
   else { S.color = hex; if (sel && sel.shape != null && S.tool !== 'place' && !dragging) { beginEdit(); editShape(sel.shape, (s) => { s.c = hex; }); changed(); } saveSettings(); refreshButtons(); }
   if (!dragging) recent = [hex, ...recent.filter((h) => h !== hex)].slice(0, 8); dirtyAll();
 }
@@ -149,6 +156,7 @@ function takeShot() { snapPicture(); }
 
 // @include canvas.js
 // @include ../../shared/kit/windows.js
+PALETTE.splice(0, PALETTE.length, '#fefefe', '#E8212B', '#FF7A00', '#FFD400', '#8EDB1D', '#19B34A', '#00C2B8', '#1FA8FF', '#1E5BFF', '#7A2BFF', '#E01FC4', '#FF2D95', '#b5482b', '#ffffff', '#c9cdd4', '#8B4A1E', '#5b616b', '#0b0b0b');
 // @include engine.js
 // @include starter.js
 
@@ -167,18 +175,21 @@ scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 1.7));
 const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.03; world.add(sun, sun.target);
 const floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 })); floor.receiveShadow = true; world.add(floor);
 let gridObj = null;
-const SCENES = { design: ['#2FA8FF', '#FFB31A', 4], connect: ['#2FA8FF', '#2350E6', 40], dont: ['#FF8A7A', '#B3131C', 40], grow: ['#2FA8FF', '#19B34A', 0] };
+const SCENES = { design: ['#2FA8FF', '#FFB31A', -1], connect: ['#2FA8FF', '#2350E6', 40], dont: ['#FF8A7A', '#B3131C', 40], grow: ['#2FA8FF', '#19B34A', 0] };
 function applyLook() {
-  const w = workPhase(), k = SCENES[w] ? w : 'grow', [sk, gr, n0] = SCENES[k], n = n0 || Math.max(S.gW, S.gD) + 8, pass = inXR && scn.mr, c = new THREE.Color(sk);
+  const w = workPhase(), k = SCENES[w] ? w : 'grow', [sk, gr, n0] = SCENES[k], n = n0 < 0 ? S.space : n0 || Math.max(S.gW, S.gD) + 8, pass = inXR && scn.mr, c = new THREE.Color(sk);
   sky.material.uniforms.top.value.copy(c); sky.material.uniforms.low.value.copy(c).lerp(new THREE.Color('#fff'), 0.25); sky.visible = !pass;
-  const mid = k === 'design' ? SPACE / 2 : 0; floor.scale.set(n, 1, n); floor.position.set(mid, k === 'grow' && !S.gGround ? -S.gH : 0, mid); floor.material.color.set(gr); tierMesh(k === 'grow'); floor.visible = S.floor && !(k === 'grow' && !S.gGround) && !(pass && k !== 'design');
-  if (gridObj) { world.remove(gridObj); gridObj.geometry.dispose(); gridObj.material.dispose(); } gridObj = new THREE.GridHelper(n, n, 0x0b0b0b, 0x0b0b0b); gridObj.material.transparent = true; gridObj.material.opacity = 0.35; gridObj.position.set(mid, floor.position.y + 0.004, mid); gridObj.visible = S.gridLines && !(k === 'grow' && !S.gGround); world.add(gridObj);
-  const R = k === 'design' ? 5 : Math.max(8, n * 0.75); sun.position.set(mid + R * 0.55, R * 1.2, mid + R * 0.35); sun.target.position.set(mid, 0, mid); Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 0.1, far: R * 4 }); sun.shadow.camera.updateProjectionMatrix(); sun.castShadow = S.shadows; sun.shadow.needsUpdate = true;
+  const mid = k === 'design' ? S.space / 2 : 0; floor.scale.set(n, 1, n); floor.position.set(mid, k === 'grow' && !S.gGround ? -S.gH : 0, mid); floor.material.color.set(gr); tierMesh(k === 'grow'); floor.visible = S.floor && !(k === 'grow' && tierObj && tierObj.visible) && !(k === 'grow' && !S.gGround) && !(pass && k !== 'design');
+  if (gridObj) { world.remove(gridObj); gridObj.geometry.dispose(); gridObj.material.dispose(); } gridObj = new THREE.GridHelper(n, n, 0x0b0b0b, 0x0b0b0b); gridObj.material.transparent = true; gridObj.material.opacity = 0.35; gridObj.position.set(mid, floor.position.y + 0.004, mid); gridObj.visible = S.gridLines && !(k === 'grow' && tierObj && tierObj.visible) && !(k === 'grow' && !S.gGround); world.add(gridObj);
+  const R = k === 'design' ? S.space * 1.2 : k === 'grow' && full() && S.gFr ? S.gFr[2] * 1.1 : Math.max(8, n * 0.75); sun.position.set(mid + R * 0.55, R * 1.2, mid + R * 0.35); sun.target.position.set(mid, 0, mid); Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 0.1, far: R * 4 }); sun.shadow.camera.updateProjectionMatrix(); sun.castShadow = S.shadows; sun.shadow.needsUpdate = true;
   renderer.setClearColor(sk, pass ? 0 : 1); document.body.style.background = sk;
 }
 for (const k of ['floor', 'gridLines', 'shadows', 'gH', 'gGround']) onSet[k] = applyLook;
 let regrowT = 0; const regrow = () => { applyLook(); if (!tiered() && !regrow.was) return; regrow.was = tiered(); clearTimeout(regrowT); regrowT = setTimeout(() => { if (D.park.length) growNow(); }, 250); };   // the ground moved, so what stands on it grows again
-for (const k of ['gW', 'gD', 'gTierN', 'gRise']) onSet[k] = regrow;
+for (const k of ['gW', 'gD', 'gTierN', 'gRise', 'gStepD']) onSet[k] = regrow;
+onSet.gBleed = (v) => { regrow.was = true; if (v && ['bowl', 'hill'].includes(S.gTier)) S.gTier = 'steps'; regrow(); };
+onSet.space = () => { cageSize(); applyLook(); if (!inXR) Object.assign(orb.design, { t: [S.space / 2, S.space * 0.22, S.space / 2], r: S.space * 2.2 }); };
+onSet.pWalls = () => { applyLook(); };
 onSet.gTier = (v) => { regrow.was = true; if (v !== 'flat') { if (S.gH > 6) set('gH', 5); if (S.gStarts < 12) set('gStarts', 16); frontLight(); } regrow(); };
 onSet.fps = (v) => { const s = renderer.xr.getSession(); if (s && s.updateTargetFrameRate) s.updateTargetFrameRate(+v).catch(() => {}); };
 onSet.fonts = applyFonts; onSet.look = () => { document.body.classList.toggle('bubbly', S.look === 'bubble'); dirtyAll(); };
@@ -199,7 +210,7 @@ onSet.capN = () => syncStage();
 let last = 0;
 function growFrame() {   // grows a few pieces a frame so you can watch it
   if (!G.on) return; const t0 = performance.now(), bud = inXR ? 4 : 9; let n = 0;
-  while (performance.now() - t0 < bud && n < 60) { const was = D.park.length; if (!growStep((b, i) => views.park.append(b, i))) { views.park.sync(D.park); growDone(); break; } if (D.park.length > was) n++; }
+  while (performance.now() - t0 < bud && n < 60) { const was = D.park.length; if (!growStep((b, i) => views.park.append(b, i))) { views.park.sync(D.park); growDone(); break; } if (G.redo) { G.redo = false; views.park.sync(D.park); } if (D.park.length > was) n++; }
 }
 renderer.setAnimationLoop((t) => {
   const dt = clamp((t - last) / 1000, 0.001, 0.1); last = t; if (!started) return;
@@ -214,4 +225,4 @@ renderer.setAnimationLoop((t) => {
 addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
 await filesStart();
 started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
-window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize };
+window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, dressing, families, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize };
