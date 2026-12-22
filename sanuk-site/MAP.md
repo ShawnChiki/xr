@@ -508,3 +508,14 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - `applyStage()` runs every frame and put `sun.position` back to 50 m from the origin while `sun.target` stayed on the sculpture: the direction was wrong the further the work
   was from the origin (patches in the relight pass). `sunAim()` now moves both; `sun.userData.fit` = the live shadow's sun, `sun.userData.hold` = a timelapse is using its own.
 - In tests, call `placeDefaults(); applyWorld()` after switching a site by hand, or it keeps the last site's sun.
+
+## v0.79 Figures move in the video (ACTION › Figures); the video gets the picture's window in the headset
+- `FA` = the figures over the site's video. `FA.data['place/video1.mp4'][figureId] = {anc, b, hl, hr, fl, fr}`: keys `[frame, …]` per part (body: P, t, f; ends: position, bend, pointing),
+  in the figure's own frame (`F.anc`, lengths ÷ height), saved with the design as `fanim`. Moving, turning, sizing or copying a figure takes its moves along (`figTransform`, `figResize`, `figCopy`, `siteScaleEnd`).
+- While it's on (`faTick`), each moving figure keeps its still pose in `F._still`; `figData` returns that one, so saves, undo and timelapse steps never see a passing pose. `faOff()` puts it back.
+- `faEval` = smooth between keys without overshoot, so a planted foot never slides. `faBend` = the fine skin wrapped once (`faBind`, cached) and bent with dual quaternions (~1 ms, against ~80 ms for a new skin).
+- `faGrab/faMove/faRelease(side)`: 'left', 'right' or 'mouse', one part each. Paused: a key at this frame (`faKeyAt`). Recording (`FA.rec`): a sample per frame, then smoothed and thinned (`faWrite`).
+  Record with nothing held waits (`FA.armed`) until you grab. `faBounce` makes a bounce over the kept part, hands that touch something stay put.
+- `vidRender` poses the figures for the exact frame it draws (window, MP4); the timelapse over the video calls `faAt` itself.
+- `prevVid()`: the preview window shows the video (same size, place and buttons as the picture) on ACTION › Figures, and on PHOTO › Video in the headset.
+- New orange chest ball on every figure. Figures cast their shadow on the photo again (`layers.enable(7)`; lost in v0.73).
