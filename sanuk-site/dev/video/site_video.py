@@ -9,6 +9,7 @@ taken out so the app's plain pinhole camera lines up. Writes places/<id>/<name>.
 {file, w, h, fps, fovy, cams:[[x, h, z, yaw, pitch, roll], ...]} in place.json's "videos" list (three.js YXZ degrees).
 --origin x,z,yaw: the still's spot in the track's world, when the place was moved into the still's frame (Yaowarat).
 --look <ffmpeg filters> evens out the picture (e.g. eq=contrast=1.06:saturation=1.08 for flat iPhone HDR video).
+--map map.json: the track's frame n is the source's decoded frame map[n] (when the track came from a re-encoded copy).
 --reuse takes the face detections from the last run (/tmp/<place>_<name>_faces_found.json).
 --skip n:x,y drops a detection containing that pixel on frame n (n = * for every frame); --plates plates.json: number-plate boxes per frame {n: [[x, y, w, h, track], ...]} (from a CSRT track of plates marked by hand;
 dev/video/plates_track.py), --drop a,b leaves those tracks out. --add blurs a box over a frame range.
@@ -44,12 +45,28 @@ def blur_rects(img, boxes):   # number plates: a soft-edged rectangle a bit bigg
     return out
 
 
+FMAP = json.load(open(rest[rest.index('--map') + 1])) if '--map' in rest else None   # frame n of the track = frame FMAP[n] of the source, as decoded (no frame-rate change)
+
+
 def frames():
-    p = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', src, '-vf', 'fps=%d,scale=%d:%d' % (fps, W, H) + (',' + rest[rest.index('--look') + 1] if '--look' in rest else ''), '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
-    while True:
-        b = p.stdout.read(W * H * 3)
-        if len(b) < W * H * 3: break
-        yield np.frombuffer(b, np.uint8).reshape(H, W, 3)
+    vf = ('scale=%d:%d' % (W, H) if FMAP else 'fps=%d,scale=%d:%d' % (fps, W, H)) + (',' + rest[rest.index('--look') + 1] if '--look' in rest else '')
+    p = subprocess.Popen(['ffmpeg', '-v', 'error', '-i', src, '-vf', vf, '-f', 'rawvideo', '-pix_fmt', 'rgb24', '-'], stdout=subprocess.PIPE)
+    def raw():
+        while True:
+            b = p.stdout.read(W * H * 3)
+            if len(b) < W * H * 3: break
+            yield np.frombuffer(b, np.uint8).reshape(H, W, 3)
+    if FMAP is None: yield from raw()
+    else:
+        buf, j = {}, -1; it = raw()
+        for want in FMAP:
+            while j < want:
+                j += 1; img = next(it, None)
+                if img is None: break
+                buf[j] = img
+            if want not in buf: break
+            yield buf[want]
+            for k in [k for k in buf if k < want - 2]: del buf[k]
     p.wait()
 
 

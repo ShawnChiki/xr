@@ -457,3 +457,10 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
   vehicles standing in view clipped at their tallest real height (TALL, from the ground contact); the MATTE shader takes the
   brightest value in a 3×3 as the distance and centre/brightest as coverage, through alpha-to-coverage (4 samples), so the
   edges are soft instead of stair-stepped.
+
+## v0.71 Sukhumvit letters; rough parts that don't hide the sculpture
+- places/sukhumvit-letters: geometry from Shawn's ChatGPT/Astra package (as given: dev/places/sukhumvit_letters.json), video tracked with
+  `dev/video/track_anchors.py` (every frame by PnP from sparse known poses). The older emsphere-letters stays beside it (Shawn's choice).
+- place.json part `occ:false`: a rough or see-through part that does not hide the sculpture in pictures and video (still there in VR).
+- `site_video.py --map map.json`: the track's frame n = the source's decoded frame map[n]. `stitch.py` also takes a folder path.
+- Shawn wants automatic pushes (22 Dec 2026), also when a handoff file says to wait for approval.

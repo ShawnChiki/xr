@@ -16,7 +16,8 @@ import json, math, sys, pathlib, numpy as np, cv2
 from scipy.spatial.transform import Rotation as Rot
 
 pid = sys.argv[1]; AW = int(sys.argv[2]) if len(sys.argv) > 2 else 4096
-ROOT = pathlib.Path(__file__).resolve().parent.parent; D = ROOT/'places'/pid; P = json.loads((D/'place.json').read_text())
+ROOT = pathlib.Path(__file__).resolve().parent.parent; D = pathlib.Path(pid) if '/' in pid else ROOT/'places'/pid;   # (a folder path works too, for a site staged outside the repo)
+P = json.loads((D/'place.json').read_text())
 
 # ---- the photos and their cameras (three.js: camera looks down -z, Euler YXZ = yaw, pitch, roll)
 views = [(P['photo'], P['cam'])] + [(m['photo'], m['cam']) for m in P.get('more', [])]
