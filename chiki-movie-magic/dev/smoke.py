@@ -37,6 +37,9 @@ async def main():
         # captions are off unless turned on: ACTION shows Mouths, EDIT has no Captions tab (v667)
         r = await app.ev("[capsOn(), RAILS.perform.some(e => e[0]==='mouths'), RAILS.edit.some(e => e[0]==='captions')]")
         check(r == [False, True, False], f'captions should start hidden {r}')
+        # songs ticked as used can be hidden, and the arrows skip them (v668)
+        r = await app.ev("(() => { markSong(3, true); setHideUsed(true); const m = {song:2}; stepSong(m, 1); const h = [songHidden(3), m.song, !!serialize().songUse['Chase!'][0]]; markSong(3, false); setHideUsed(false); return h; })()")
+        check(r == [True, 4, True], f'used songs {r}')
         for p in ['build', 'characters', 'perform', 'edit']:
             await app.ev(f"setPhase('{p}')"); await app.wait(250)
         check(not app.errors, 'page errors: ' + ' | '.join(app.errors[:3]))

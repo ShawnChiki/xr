@@ -48,7 +48,7 @@ Other files here: `sw.js` (offline cache), `capworker.js` (caption speech-to-tex
 - **Phone**: "phone layout", "VCam".
 - **Desktop**: "brush cursor + block ghost", "desktop input" (pointer, keys, the drawing sheet `drawSheet`/`partAnchor`/`setSheetGum`, arrow-key `turnView`, gumball `gum*`), "EDIT on a computer" (Premiere-style workspace `ws*`).
 - **VR**: "controller button labels", "VR", "sock puppets".
-- **Music**: "background songs", "the little orchestra", "upbeat songs", "chill wonky jazz-funk", "SHARED MUSIC".
+- **Music**: "background songs", "the little orchestra", "upbeat songs", "chill wonky jazz-funk", "SHARED MUSIC". New songs go in a new `SONGSn` list, pushed after the last one (worlds save a song by its number) and added to the `age` list in `drawMusicPage`. Used ticks: `songUse`, `markSong`, `songHidden`, saved in the world as `songUse`.
 - **Main loop and start**: "main loop", "start" (`window.__cmm` test exports are at the very end).
 
 ## The data
