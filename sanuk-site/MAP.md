@@ -499,3 +499,7 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - place.json part `glass:true`: a see-through pane; it casts no shadow, hides nothing from the photos (app and `stitch.py`) and has no picture of its own.
 - `cam.sx, cam.sz`: where you stand in the headset when the photo was held out over a railing.
 - `track_anchors.py`: a top-level `k` in the trajectory = the anchors' lens bulge. Frames pulled at 2 per second sit 7 frames late: frame = (n − 1)·15 + 7 at 30 fps.
+
+## v0.77 Arrow keys flip photos; Lantern Atrium video1
+- ← → on PHOTO › Photo (computer) and in the Live picture = `setPlaceView(±1)`; the Video tab's frame stepping was there already.
+- `site_video.py --every 2` looks for faces on every second frame. A `--map` that ends before the source does no longer hangs.

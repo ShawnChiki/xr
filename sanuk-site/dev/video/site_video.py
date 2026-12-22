@@ -10,6 +10,7 @@ taken out so the app's plain pinhole camera lines up. Writes places/<id>/<name>.
 --origin x,z,yaw: the still's spot in the track's world, when the place was moved into the still's frame (Yaowarat).
 --look <ffmpeg filters> evens out the picture (e.g. eq=contrast=1.06:saturation=1.08 for flat iPhone HDR video).
 --map map.json: the track's frame n is the source's decoded frame map[n] (when the track came from a re-encoded copy).
+--every 2: look for faces on every second frame (each blur covers two frames either side anyway).
 --reuse takes the face detections from the last run (/tmp/<place>_<name>_faces_found.json).
 --skip n:x,y drops a detection containing that pixel on frame n (n = * for every frame); --plates plates.json: number-plate boxes per frame {n: [[x, y, w, h, track], ...]} (from a CSRT track of plates marked by hand;
 dev/video/plates_track.py), --drop a,b leaves those tracks out. --add blurs a box over a frame range.
@@ -67,7 +68,7 @@ def frames():
             if want not in buf: break
             yield buf[want]
             for k in [k for k in buf if k < want - 2]: del buf[k]
-    p.wait()
+    p.stdout.close(); p.kill(); p.wait()   # (a map that ends before the source does would leave ffmpeg waiting for ever)
 
 
 def find(a):
@@ -77,6 +78,7 @@ def find(a):
 
 
 if __name__ == '__main__':
+    every = int(rest[rest.index('--every') + 1]) if '--every' in rest else 1
     # (frames are streamed twice, once to find faces, once to write: a long video doesn't fit in memory)
     fj = pathlib.Path('/tmp/%s_%s_faces_found.json' % (pathlib.Path(pdir).name, name))
     if '--reuse' in rest and fj.exists(): found = {int(a): [tuple(b) for b in v] for a, v in json.load(open(fj)).items()}   # (detections from the last run)
@@ -86,6 +88,7 @@ if __name__ == '__main__':
             batch = []
             for n, img in enumerate(frames()):
                 if n >= N: break
+                if n % every: found[n] = []; continue
                 batch.append((n, img.copy()))
                 if len(batch) == 16: found.update(pool.map(find, batch)); batch = []
             if batch: found.update(pool.map(find, batch))
