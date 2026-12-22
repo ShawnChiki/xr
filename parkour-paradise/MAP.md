@@ -9,6 +9,8 @@ photographed as a square isometric. Built from `src/`: never edit `index.html`; 
 | `src/main.js` | Settings list (`d: 1` = saved with the design), tabs, the design `D`, undo, the 3D basics, the frame loop, `window.PP` for tests |
 | `src/engine.js` | No drawing: shape kinds and geometry, what cells a part fills or keeps clear, `learn()` (joints from Connect), `antiInfo()` (Don't), `growStart` / `growStep` |
 | `src/dress.js` | What's fitted once pieces are down: handrails on every open path edge (gaps where paths join), legs down to the ground |
+| `src/warp.js` | The warp: one map from the straight plan to the bent one (a table, one shift per metre), its shaders, `warpXZ` / `unwarpXZ`, and `gridCut` (cuts geometry so it can bend) |
+| `src/warpui.js` | The Warp tab: gold balls, grid lines, dragging by mouse, touch and controller |
 | `src/starter.js` | The path kit ("Rainbow paths"): 17 parts, their joints, and its settings (`starterSet`) |
 | `src/stage.js` | Instanced pieces, the part being modelled, ghosts and boxes, and every edit (shared by mouse, touch and headset) |
 | `src/headset.js` | Controllers, carrying, scaling the world, the laser on panels. `src/controllers.js` and `src/canvas.js` are this app's own copies of the kit's |
@@ -28,5 +30,7 @@ Rules worth knowing
 - Full bleed (`gBleed`): the picture's camera at grow time is kept in `S.gFr`; only cells inside that frame plus a margin are built (`inFrame`).
 - Colours: `#fefefe` is Rainbow (`rainbowFor`: paths by level, pipes by network) and `#b5482b` is Brick (pattern drawn by `paintable()` in `stage.js`). White is `#ffffff`.
 - Kinds in `THIN` get no ink lines, which would swallow them.
+- Warp never changes the park: cells, joints and rules stay on the straight grid, and only drawing, pointing and exporting go through the map. New materials for the park must be wrapped in `warpable()`, their geometry in `withMid()`, and shadows need `customDepthMaterial = warpDepth`. New pointing code uses `unwarpV` when `inPark()`.
+- When a warp pulls the edges into a full-bleed picture, `growRing()` grows a wider border (`S.gExt`) without touching the pieces already there.
 - Mixes stay on the device they were made on; parks and their cameras sync.
 - No multiplayer yet.

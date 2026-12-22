@@ -52,6 +52,7 @@ function icon(c, name, cx, cy, s, col) {
   else if (name === 'popout') { rr(c, -0.42 * s, -0.22 * s, 0.62 * s, 0.62 * s, 0.08 * s); c.stroke(); L([[0.02, -0.42], [0.44, -0.42], [0.44, 0]]); L([[-0.06, 0.06], [0.42, -0.4]]); }
   else if (name === 'dock') { rr(c, -0.42 * s, -0.42 * s, 0.84 * s, 0.84 * s, 0.1 * s); c.stroke(); L([[0.3, -0.3], [-0.16, 0.16]]); L([[-0.2, -0.06], [-0.2, 0.2], [0.06, 0.2]]); }
   else if (name === 'copy') { rr(c, -0.4 * s, -0.4 * s, 0.56 * s, 0.56 * s, 0.08 * s); c.stroke(); rr(c, -0.16 * s, -0.16 * s, 0.56 * s, 0.56 * s, 0.08 * s); c.fill(); }   // two squares, one on the other
+  else if (name === 'warp') { for (const k of [-0.36, 0, 0.36]) { c.beginPath(); c.moveTo(k * s, -0.42 * s); c.quadraticCurveTo((k + 0.2) * s, 0, k * s, 0.42 * s); c.stroke(); c.beginPath(); c.moveTo(-0.42 * s, k * s); c.quadraticCurveTo(0, (k + 0.2) * s, 0.42 * s, k * s); c.stroke(); } }
   else if (name === 'x' || name === 'erase') { L([[-0.3, -0.3], [0.3, 0.3]]); L([[0.3, -0.3], [-0.3, 0.3]]); }
   else if (name === 'place') { L([[0, -0.38], [0, 0.38]]); L([[-0.38, 0], [0.38, 0]]); }
   else if (name === 'move') { L([[0, -0.44], [0, 0.44]]); L([[-0.44, 0], [0.44, 0]]); for (const [x, y, a] of [[0, -0.44, 0], [0.44, 0, 1], [0, 0.44, 2], [-0.44, 0, 3]]) { c.save(); c.translate(x * s, y * s); c.rotate((a * Math.PI) / 2); L([[-0.13, 0.13], [0, 0], [0.13, 0.13]]); c.restore(); } }

@@ -102,7 +102,7 @@ function infoOf(part) {
   for (const k of pos.keys()) neg.delete(k);
   const all = [...pos.values(), ...neg.values()], off = [0, 1, 2].map((i) => (all.length ? Math.min(...all.map((c) => c[i])) : 0)), size = [0, 1, 2].map((i) => (all.length ? Math.max(...all.map((c) => c[i])) + 1 - off[i] : 1));
   const rel = (M) => [...M.values()].map((c) => c.map((v, i) => v - off[i]));
-  I = { off, size, pos: rel(pos), neg: rel(neg), empty: !pos.size, geo: geoOf(S0, off), live: geoOf(S0, off, true), rc: [], sym: null, shapes: S0, key }; if (INFO2.size > 400) INFO2.clear(); INFO2.set(key, I); INFO.set(S0, I); return I;
+  I = { off, size, pos: rel(pos), neg: rel(neg), empty: !pos.size, geo: geoOf(S0, off), live: geoOf(S0, off, true), liveW: null, rc: [], sym: null, shapes: S0, key }; if (INFO2.size > 400) INFO2.clear(); INFO2.set(key, I); INFO.set(S0, I); return I;
 }
 function turned(I, r) {   // its cells after a turn, measured from the turned lowest corner
   if (I.rc[r]) return I.rc[r]; const s = I.size, sr = rotSize(r, s), f = (c) => mv(ROTS[r], c.map((v, i) => 2 * v + 1 - s[i])).map((v, i) => (v + sr[i] - 1) / 2);
@@ -169,12 +169,12 @@ function antiHit(X, at) {   // would placing X finish a forbidden arrangement? (
   return null;
 }
 // ---------- growing ----------
-const G = { on: false, occ: null, res: null, at: null, front: [], rng: null, n: 0, msg: '', fails: 0 };
+const G = { hole: null, keep: null, on: false, occ: null, res: null, at: null, front: [], rng: null, n: 0, msg: '', fails: 0 };
 // ---------- full bleed: only what the picture's square can see gets built, plus a little past its edges
 function inFrame(x, y, z, m = 0) { const F = S.gFr; if (!F || !F.length) return true; const a = (F[0] * Math.PI) / 180, e = (F[1] * Math.PI) / 180, dx = x - F[4], dy = y - F[5], dz = z - F[6], u = dx * Math.cos(a) - dz * Math.sin(a), v = -dx * Math.sin(a) * Math.sin(e) + dy * Math.cos(e) - dz * Math.cos(a) * Math.sin(e); return Math.abs(u) < F[2] / 2 + m && Math.abs(v) < F[2] / F[3] / 2 + m; }
-const bleedR = () => Math.ceil(S.gFr[2] * (S.gFr[3] < 1 ? 1 / S.gFr[3] : 1) * 1.5 + 12);
+const bleedR = () => Math.ceil(S.gFr[2] * (S.gFr[3] < 1 ? 1 / S.gFr[3] : 1) * 1.5 + 12 + S.gExt * 1.8);
 function growBox() { if (S.gBleed && S.gFr) { const R = bleedR(); return { lo: [-R + Math.round(S.gFr[4]), S.gGround ? -400 : -S.gH, -R + Math.round(S.gFr[6])], hi: [R + Math.round(S.gFr[4]), S.gH, R + Math.round(S.gFr[6])], bleed: true }; } const w = S.gW, d = S.gD; return { lo: [-Math.floor(w / 2), S.gGround ? 0 : -S.gH, -Math.floor(d / 2)], hi: [-Math.floor(w / 2) + w, S.gH, -Math.floor(d / 2) + d] }; }
-const inBox = (T, p, B, up = 0) => (!B.bleed || inFrame(p[0] + T.size[0] / 2, p[1] + 1, p[2] + T.size[2] / 2, 5)) && T.pos.every((c) => c[0] + p[0] >= B.lo[0] && c[0] + p[0] < B.hi[0] && c[1] + p[1] >= B.lo[1] && c[1] + p[1] < B.hi[1] + up + groundAt(c[0] + p[0], c[2] + p[2]) && c[2] + p[2] >= B.lo[2] && c[2] + p[2] < B.hi[2]);
+const inBox = (T, p, B, up = 0) => (!B.bleed || inFrame(p[0] + T.size[0] / 2, p[1] + 1, p[2] + T.size[2] / 2, 5 + S.gExt)) && T.pos.every((c) => c[0] + p[0] >= B.lo[0] && c[0] + p[0] < B.hi[0] && c[1] + p[1] >= B.lo[1] && c[1] + p[1] < B.hi[1] + up + groundAt(c[0] + p[0], c[2] + p[2]) && c[2] + p[2] >= B.lo[2] && c[2] + p[2] < B.hi[2]);
 function putPiece(b, onAdd) {
   const i = D.park.length; D.park.push(b); trackPiece(b, i); G.n++; if (onAdd) onAdd(b, i);
 }
@@ -186,15 +186,20 @@ function families(L) {   // parts that can reach each other through joints. Path
 function growStart(onAdd) {   // hand-placed pieces stay; everything grown before goes, and it grows again around them
   const L = learn(); S.gFace = ((Math.round((S.pAz - 45) / 90) % 4) + 4) % 4; if (S.gBleed) S.gFr = [S.pAz, S.pProj === 'iso' ? S.pEl : Math.max(20, S.pEl), S.pZoom * (S.pProj === 'iso' ? 1 : 1.5), S.pShape, S.pX, S.pY, S.pZ];
   D.park = D.park.filter((b) => b.h && partById(b.m)).map((b) => { const T = pieceBox(b).T, y = S.gGround ? groundUnder(T, b.p) : -999; return b.p[1] < y ? { ...b, p: [b.p[0], y, b.p[2]] } : b; });
-  Object.assign(G, { on: true, occ: new Map(), res: new Map(), at: new Map(), front: [], rng: mulberry32(S.gSeed * 9973 + 17), n: 0, msg: '', blocked: 0, fi: -1, nets: 0, fams: families(L) }); D.park.forEach(trackPiece);
+  Object.assign(G, { on: true, occ: new Map(), res: new Map(), at: new Map(), front: [], rng: mulberry32(S.gSeed * 9973 + 17), n: 0, msg: '', blocked: 0, fi: -1, nets: 0, fams: families(L), hole: null, keep: null }); S.gExt = 0; D.park.forEach(trackPiece);
   if (!G.fams.length) { G.on = false; G.msg = L.rel.size ? 'Every joined part is switched off.' : 'Nothing connects yet. Put parts side by side in Connect first.'; return; }
   const tw = G.fams.reduce((n, f) => n + f.w, 0); for (const f of G.fams) f.share = Math.ceil((Math.max(0, S.gMax - D.park.length) * f.w) / tw); nextFamily(onAdd);
 }
+const warpNeed = () => (WP.on && S.gBleed && S.gFr ? Math.min(15, Math.ceil(WP.max / 3) * 3) : 0);
+function growRing() {   // keeps the park as it is and grows a wider border round it, for when the warp pulls the edges into the picture
+  const L = learn(), old = S.gExt, z = S.gFr[2], area = (e) => (z + 2 * (5 + e)) ** 2; S.gExt = warpNeed(); warpBuild(); const fams = families(L); for (const f of fams) f.share = Math.ceil(D.park.filter((b) => f.ids.includes(b.m)).length * (area(S.gExt) / area(old) - 1) * 1.25) + 10;
+  Object.assign(G, { on: true, occ: new Map(), res: new Map(), at: new Map(), front: [], rng: mulberry32(S.gSeed * 6151 + S.gExt), n: 0, msg: '', blocked: 0, fi: -1, nets: D.park.reduce((n, b) => Math.max(n, (b.g || 0) + 1), 0), fams, hole: old, keep: new Set(D.park) }); D.park = D.park.slice(); D.park.forEach(trackPiece); G.redo = true; if (!fams.length) G.on = false; else nextFamily();
+}
 function nextFamily(onAdd) {   // set out this family's starting pieces
-  const f = G.fams[++G.fi]; if (!f) { G.on = false; return false; } f.upTo = D.park.length + f.share; const kept = G.fi ? [] : G.front.slice(); G.front = kept; const B = growBox(), P = Math.max(1, S.gSnap), pipes = f.ids.every((id) => allPipes(infoOf(partById(id)))), first = f.ids.includes(S.gFirst) ? S.gFirst : null, want = Math.max(kept.length ? 0 : 1, (pipes ? Math.ceil(S.gStarts * 0.6) : S.gStarts) - (kept.length ? 1 : 0)), done = [];
+  const f = G.fams[++G.fi]; if (!f) { G.on = false; return false; } f.upTo = D.park.length + f.share; let kept = G.fi ? [] : G.front.slice(); if (G.hole !== null) { G.front = []; const all = new Map(G.occ); D.park.forEach((b, i) => { if (f.ids.includes(b.m)) trackPiece(b, i); }); G.occ = all; kept = G.front; } G.front = kept; const B = growBox(), P = Math.max(1, S.gSnap), pipes = f.ids.every((id) => allPipes(infoOf(partById(id)))), first = f.ids.includes(S.gFirst) ? S.gFirst : null, want = G.hole !== null ? 40 : Math.max(kept.length ? 0 : 1, (pipes ? Math.ceil(S.gStarts * 0.6) : S.gStarts) - (kept.length ? 1 : 0)), done = [];
   for (let s = 0, tries = 0; s < want && tries < 1600; tries++) { const id = first || (pipes ? f.ids.reduce((a, b) => (partById(b).w > partById(a).w ? b : a)) : f.ids[Math.floor(G.rng() * f.ids.length)]), I = infoOf(partById(id)); let r = YAWS[Math.floor(G.rng() * 4)]; if (pipes) { const long = I.size.indexOf(Math.max(...I.size)); r = long === 0 ? RZ : long === 2 ? RX : 0; }   // (pipes come up out of the ground)
     const T = turned(I, r), z = T.size, one = want === 1 && !S.gBleed, snap = (v) => (pipes ? Math.floor(v / P) * P + Math.floor(P / 2) + 1 : Math.floor(v / P) * P), p = [0, 1, 2].map((k) => (k === 1 ? (S.gGround ? 0 : -Math.floor(z[1] / 2)) : one ? -Math.floor(z[k] / 2) : snap(B.lo[k] + G.rng() * Math.max(1, B.hi[k] - B.lo[k] - z[k] + 1))));
-    if (S.gBleed && !inFrame(p[0] + z[0] / 2, groundAt(p[0], p[2]), p[2] + z[2] / 2, 1)) continue; const far = done.length && tries < 900 ? Math.min(...done.map((q) => Math.hypot(q[0] - p[0], q[2] - p[2]))) : 99; if (far < (S.gBleed ? S.gFr[2] * 0.95 : S.gW * 0.8) / Math.sqrt(want)) continue;
+    if (S.gBleed && !inFrame(p[0] + z[0] / 2, groundAt(p[0], p[2]), p[2] + z[2] / 2, 1 + (G.hole !== null ? S.gExt + 3 : 0))) continue; if (G.hole !== null && inFrame(p[0] + z[0] / 2, groundAt(p[0], p[2]) + 1, p[2] + z[2] / 2, 5 + G.hole)) continue; const far = done.length && tries < 900 ? Math.min(...done.map((q) => Math.hypot(q[0] - p[0], q[2] - p[2]))) : 99; if (far < (S.gBleed ? S.gFr[2] * 0.95 : S.gW * 0.8) / Math.sqrt(G.hole !== null ? S.gStarts * (pipes ? 0.6 : 1) : want)) continue;
     if (tiered()) { p[1] = groundUnder(T, p); if (!S.gBleed && S.gTier !== 'steps' && tries < 500 && p[1] !== (s % S.gTierN) * S.gRise) continue; if (T.pos.some((c) => !c[1] && groundAt(c[0] + p[0], c[2] + p[2]) !== p[1])) continue; }   // (each start wholly on one platform)
     if (fits(G, id, r, p, S.gGround ? 2 : 0) && inBox(T, p, B)) { putPiece({ m: id, r, p, g: G.nets++ }, onAdd); done.push(p); s++; } }
   return G.front.length > 0 || nextFamily(onAdd);
@@ -207,7 +212,7 @@ function pickFront() {   // which piece grows next: how the whole thing spreads
 }
 function canJoin(L, b, bc2, e) {   // would joint e of piece b work here? → where the new piece goes, or null
   const r = MUL[b.r][e.rr], o = mv(ROTS[b.r], e.off), c2 = bc2.map((v, k) => v + o[k]), I = infoOf(partById(e.b)), T = turned(I, r), p = c2.map((v, k) => (v - T.size[k]) / 2), pipe = allPipes(I);
-  if (!p.every(Number.isInteger) || !inBox(T, p, growBox(), pipe ? 4 : 0) || !fits(G, e.b, r, p, S.gGround ? 2 : 0)) return null;
+  if (!p.every(Number.isInteger) || !inBox(T, p, growBox(), pipe ? 4 : 0) || !fits(G, e.b, r, p, S.gGround ? 2 : 0)) return null; if (G.hole !== null && inFrame(p[0] + T.size[0] / 2, p[1] + 1, p[2] + T.size[2] / 2, 5 + G.hole)) return null;
   if (S.gStrict) for (const c of T.pos) for (const d of DIRS) { const q = G.occ.get(ck(c[0] + p[0] + d[0], c[1] + p[1] + d[1], c[2] + p[2] + d[2])); if (q === undefined) continue; const Q = D.park[q], QB = pieceBox(Q); if (allPipes(QB.I) !== pipe || (!d[1] && Q.p[1] === p[1] && (isCourt(QB.I) || isCourt(I)))) continue; if (!L.keys.has(jointKey(Q, QB, e.b, r, c2))) return null; }   // (pipes may brush past paths, and paths may run along the side of a big platform)
   if (antiInfo().patterns.length && antiHit({ m: e.b, r, c2 }, G.at)) { G.blocked++; return null; } return { r, p, c2 };
 }
@@ -220,15 +225,18 @@ const openEnded = (I) => I.shapes.some((s) => s.k === 'deck') && !I.shapes.some(
 function finishEnds() {   // no path stops in mid-air: a stair, bridge or beam with a loose end gets a landing there, or goes
   const L = learn(), first = partById(S.gFirst); if (!first || !S.gGround) return; const near = (b) => { const B = pieceBox(b), out = new Set(); for (const c of B.T.pos) for (const d of DIRS) { const q = G.occ.get(ck(c[0] + b.p[0] + d[0], c[1] + b.p[1] + d[1], c[2] + b.p[2] + d[2])); if (q !== undefined && D.park[q] !== b && !allPipes(pieceBox(D.park[q]).I)) out.add(q); } return out.size; };
   for (const b of D.park.slice()) if (!b.h && openEnded(pieceBox(b).I) && near(b) < 2) for (const e of L.rel.get(b.m) || []) { if (e.b !== S.gFirst) continue; const q = canJoin(L, b, pieceBox(b).c2, e); if (q) { putPiece({ m: e.b, r: q.r, p: q.p, g: b.g || 0 }); if (near(b) > 1) break; } }
-  for (let k = 0; k < 3; k++) { const keep = D.park.filter((b) => { const I = pieceBox(b).I; return b.h || allPipes(I) || near(b) >= (openEnded(I) ? 2 : 1); }); if (keep.length === D.park.length) break; D.park = keep; Object.assign(G, { occ: new Map(), res: new Map(), at: new Map(), front: [] }); keep.forEach(trackPiece); }
+  for (let k = 0; k < 3; k++) { const keep = D.park.filter((b) => { const I = pieceBox(b).I; return b.h || (G.keep && G.keep.has(b)) || allPipes(I) || near(b) >= (openEnded(I) ? 2 : 1); }); if (keep.length === D.park.length) break; D.park = keep; Object.assign(G, { occ: new Map(), res: new Map(), at: new Map(), front: [] }); keep.forEach(trackPiece); }
   G.front = []; G.redo = true;
 }
 function finishPipes() {   // bends and branches that lead nowhere go too
   for (let k = 0; k < 4; k++) { const at = (b) => { const B = pieceBox(b), out = new Set(); for (const c of B.T.pos) for (const d of DIRS) { const q = G.occ.get(ck(c[0] + b.p[0] + d[0], c[1] + b.p[1] + d[1], c[2] + b.p[2] + d[2])); if (q !== undefined && D.park[q] !== b && D.park[q].g === b.g && allPipes(pieceBox(D.park[q]).I)) out.add(q); } return out.size; };
-    const keep = D.park.filter((b) => { const I = pieceBox(b).I; return b.h || !allPipes(I) || at(b) >= (I.shapes.some((s) => s.k === 'bar') ? 1 : 2); }); if (keep.length === D.park.length) break; D.park = keep; Object.assign(G, { occ: new Map(), res: new Map(), at: new Map(), front: [] }); keep.forEach(trackPiece); }
+    const keep = D.park.filter((b) => { const I = pieceBox(b).I; return b.h || (G.keep && G.keep.has(b)) || !allPipes(I) || at(b) >= (I.shapes.some((s) => s.k === 'bar') ? 1 : 2); }); if (keep.length === D.park.length) break; D.park = keep; Object.assign(G, { occ: new Map(), res: new Map(), at: new Map(), front: [] }); keep.forEach(trackPiece); }
   G.front = []; G.redo = true;
 }
 function growStep(onAdd) {   // one try. Returns false when finished
+  if (growTry(onAdd)) return true; if (G.hole === null && D.park.length && !G.msg && warpNeed() > S.gExt) { growRing(); return true; } return false;
+}
+function growTry(onAdd) {
   if (!G.on) return false; if (D.park.length > 5900) { G.on = false; return false; } const fam = G.fams[G.fi]; if (!G.front.length || D.park.length >= fam.upTo) { if (S.gEnds && !fam.done) { fam.done = true; fam.ids.every((id) => allPipes(infoOf(partById(id)))) ? finishPipes() : finishEnds(); } if (G.fi + 1 < G.fams.length) return nextFamily(onAdd); G.on = false; if (D.park.length < 3) G.msg = 'No room to grow with these joints and this space.'; return false; }
   const L = learn(), j = pickFront(), f = G.front[j], list = L.rel.get(f.b.m) || []; let tw = 0; const wt = (e) => { const p = partById(e.b); return p && p.on !== false ? p.w * Math.sqrt(e.n) : 0; };
   for (const i of f.rem) tw += wt(list[i]); if (!(tw > 0)) { G.front[j] = G.front[G.front.length - 1]; G.front.pop(); return true; }

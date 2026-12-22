@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v0.3', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v0.4', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -55,6 +55,12 @@ const SETTINGS = [
   { id: 'gStrict', d: 1, page: 'grow', sec: 'How it grows', label: 'Only neighbours I showed', type: 'toggle', def: false, help: () => 'On: every pair of touching parts must be a joint from Connect. Off: parts that end up side by side by luck are fine, unless Don’t forbids it.' },
   { id: 'gFirst', d: 1, page: 'none', label: 'First part', type: 'choice', def: 'any', opts: [['any', 'Any']] },
   { id: 'capN', page: 'none', label: 'Take in this much around it', type: 'slider', min: 0, max: 5, step: 1, def: 1, fmt: cells },
+  // Warp
+  { id: 'wKind', d: 1, page: 'none', label: 'Shape', type: 'choice', def: 'none', opts: [['none', 'Straight']] }, { id: 'wSeed', d: 1, page: 'none', type: 'slider', min: 1, max: 999, step: 1, def: 3 }, { id: 'gExt', d: 1, page: 'none', type: 'slider', min: 0, max: 15, step: 1, def: 0 },
+  { id: 'wAmt', d: 1, page: 'warp', sec: 'Shape', label: 'How much', type: 'slider', min: 0, max: 100, step: 5, def: 60, fmt: pct, show: () => S.wKind !== 'none' },
+  { id: 'wLine', d: 1, page: 'warp', sec: 'Lines', label: 'Paths run', type: 'choice', def: 'curved', opts: [['curved', 'Curved'], ['straight', 'Straight, at angles']], help: () => 'Curved: paths sweep along the bend. Straight: every path stays a straight run and turns its angle at the landings.' },
+  { id: 'wN', page: 'warp', sec: 'By hand', label: 'Gold balls', type: 'choice', def: 5, opts: [[3, 'Few'], [5, 'Some'], [8, 'Many']], help: () => 'Fewer balls make big sweeps, more balls make small local kinks.' },
+  { id: 'wGrid', page: 'warp', sec: 'By hand', label: 'Show the grid', type: 'toggle', def: true },
   // Picture
   { id: 'pShape', d: 1, page: 'pic1', sec: 'Frame', label: 'Shape', type: 'choice', def: 1, opts: [[1, 'Square'], [0.8, '4:5'], [1.5, '3:2'], [2.5, 'Wide pan']] },
   { id: 'pProj', d: 1, page: 'pic1', sec: 'Camera', label: 'View', type: 'choice', def: 'iso', opts: [['iso', 'Isometric'], ['persp', 'Perspective']] },
@@ -99,7 +105,7 @@ const SETTINGS = [
 const SET = Object.fromEntries(SETTINGS.map((s) => [s.id, s])), S = Object.fromEntries(SETTINGS.map((s) => [s.id, s.def]));
 Object.assign(S, { color: '#E8212B', shape: 'block', panelW: 400, split: 0.55, noSplash: false });
 const PCOL = { pcBg: '#FFD400', pcBg2: '#FF2D95', pcGround: '#19B34A', pcSun: '#FFF1D6', pcSky: '#DDE8FF', pcLine: '#0b0b0b', pcMist: '#ffffff', pcOne: '#ffffff' }; Object.assign(S, PCOL);
-const DESIGN_KEYS = [...SETTINGS.filter((s) => s.d).map((s) => s.id), ...Object.keys(PCOL), 'pX', 'pY', 'pZ', 'gFace', 'gFr']; Object.assign(S, { pX: 0, pY: 3, pZ: 0, gFace: 0, gFr: null });
+const DESIGN_KEYS = [...SETTINGS.filter((s) => s.d).map((s) => s.id), ...Object.keys(PCOL), 'pX', 'pY', 'pZ', 'gFace', 'gFr', 'wOff']; Object.assign(S, { pX: 0, pY: 3, pZ: 0, gFace: 0, gFr: null, wOff: null });
 const touched = new Set(), onSet = {};
 function set(id, v, quiet) {
   const d = SET[id]; if (!d) return; if (d.type === 'slider') v = clamp(+(Math.round(v / d.step) * d.step).toFixed(4), d.min, d.max);
@@ -114,7 +120,7 @@ function applyHeadsetDefaults() { for (const d of SETTINGS) if (d.heavy && !touc
 // =====================================================================================================
 const PHASES = [
   { id: 'design', name: 'Parts', icon: 'cube', col: C.orange }, { id: 'connect', name: 'Connect', icon: 'connect', col: C.blue }, { id: 'dont', name: 'Don’t', icon: 'dont', col: C.red },
-  { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'picture', name: 'Picture', icon: 'shot', col: C.yellow }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple },
+  { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'warp', name: 'Warp', icon: 'warp', col: C.pink }, { id: 'picture', name: 'Picture', icon: 'shot', col: C.yellow }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple },
   { id: 'files', name: 'Files', icon: 'save', col: C.blue, set: true }, { id: 'view', name: 'View', icon: 'eye', col: C.teal, set: true }, { id: 'app', name: 'App', icon: 'gear', col: '#3A3A3A', set: true }, { id: 'about', name: 'About', icon: 'info', col: C.blue, set: true },
 ];
 const PH = Object.fromEntries(PHASES.map((p) => [p.id, p])), PAGEINFO = {};
@@ -122,17 +128,18 @@ let curPhase = 'design', lastWork = 'design';
 function phaseNow() { return curPhase; }
 // The board you see while a settings tab (Files, View…) is open stays the one you were working on.
 const workPhase = () => (PH[curPhase] && !PH[curPhase].set ? curPhase : lastWork);
-const boardName = () => ({ connect: 'connect', dont: 'dont', grow: 'park', picture: 'park', mix: 'park' })[workPhase()] || null;
+const boardName = () => ({ connect: 'connect', dont: 'dont', grow: 'park', warp: 'park', picture: 'park', mix: 'park' })[workPhase()] || null;
 
 // ---------- the design ----------
 let D = { id: 'd' + Date.now().toString(36), name: 'First park', parts: [], connect: [], dont: [], park: [], cur: null };
 const hist = { u: [], r: [] };
-const snap = () => JSON.stringify({ parts: D.parts, connect: D.connect, dont: D.dont, park: D.park, cur: D.cur });
+const snap = () => JSON.stringify({ parts: D.parts, connect: D.connect, dont: D.dont, park: D.park, cur: D.cur, warp: Object.fromEntries(WARP_KEYS.map((k) => [k, S[k]])) });
+function unsnap(t) { const { warp, ...o } = JSON.parse(t); Object.assign(D, o); if (warp) { Object.assign(S, warp); warpBuild(); syncWarp(); applyLook(); } }
 let lockPending = false;
 function beginEdit() { if (S.lockDesign) { lockPending = true; } hist.u.push(snap()); if (hist.u.length > 60) hist.u.shift(); hist.r.length = 0; }
-function restore(t) { const o = JSON.parse(t); Object.assign(D, o); sel = null; changed(); }
+function restore(t) { unsnap(t); sel = null; changed(); }
 function changed(what) {
-  if (lockPending) { lockPending = false; toast('This design is locked. Files › Lock design turns it off.'); const u = hist.u.pop(); if (u) { Object.assign(D, JSON.parse(u)); } }
+  if (lockPending) { lockPending = false; toast('This design is locked. Files › Lock design turns it off.'); const u = hist.u.pop(); if (u) unsnap(u); }
   if (what !== 'park') rulesChanged(); syncStage(); saveSoon(); picDirty('model'); dirtyAll();
 }
 function undo() { if (!hist.u.length) return toast('Nothing to undo'); G.on = false; hist.r.push(snap()); restore(hist.u.pop()); buzz(0.4, 25); }
@@ -159,6 +166,7 @@ function takeShot() { snapPicture(); }
 PALETTE.splice(0, PALETTE.length, '#fefefe', '#E8212B', '#FF7A00', '#FFD400', '#8EDB1D', '#19B34A', '#00C2B8', '#1FA8FF', '#1E5BFF', '#7A2BFF', '#E01FC4', '#FF2D95', '#b5482b', '#ffffff', '#c9cdd4', '#8B4A1E', '#5b616b', '#0b0b0b');
 // @include engine.js
 // @include starter.js
+// @include warp.js
 
 // =====================================================================================================
 // 3D BASICS. The world moves and scales, never you, and the near plane stays at 1 cm, so nothing clips up close at any size.
@@ -199,6 +207,7 @@ onSet.capN = () => syncStage();
 // @include stage.js
 // @include headset.js
 // @include screen.js
+// @include warpui.js
 // @include picture.js
 // @include mix.js
 // @include files.js
@@ -210,19 +219,19 @@ onSet.capN = () => syncStage();
 let last = 0;
 function growFrame() {   // grows a few pieces a frame so you can watch it
   if (!G.on) return; const t0 = performance.now(), bud = inXR ? 4 : 9; let n = 0;
-  while (performance.now() - t0 < bud && n < 60) { const was = D.park.length; if (!growStep((b, i) => views.park.append(b, i))) { views.park.sync(D.park); growDone(); break; } if (G.redo) { G.redo = false; views.park.sync(D.park); } if (D.park.length > was) n++; }
+  while (performance.now() - t0 < bud && n < 60) { const was = D.park.length; if (!growStep((b, i) => views.park.append(b, i))) { views.park.sync(D.park); growDone(); break; } if (G.redo) { G.redo = false; applyLook(); views.park.sync(D.park); } if (D.park.length > was) n++; }
 }
 renderer.setAnimationLoop((t) => {
   const dt = clamp((t - last) / 1000, 0.001, 0.1); last = t; if (!started) return;
   growFrame(); if (inXR) xrTick(dt);
   if (ui.toast && performance.now() > ui.toastUntil) { ui.toast = ''; menuWin.dirty = true; }
   for (const w of wins) if (w.dirty && (inXR ? w.kind !== 'panel' : w.kind === 'panel')) drawWin(w);
-  if (inXR) { picXRTick(dt); renderer.render(scene, camera); return; }
+  if (inXR) { warpSizes(); picXRTick(dt); renderer.render(scene, camera); return; }
   const V = viewRect(); if (V.w < 4 || V.h < 4 || (phaseNow() === 'mix' && platform !== 'phone')) return;
   if (workPhase() === 'picture' || workPhase() === 'mix') { picScreen(V, dt); return; } if (PIC.busy) return;
-  camOf(); renderer.setScissorTest(false); renderer.setViewport(0, 0, V.w, V.h); camera.aspect = V.w / V.h; camera.updateProjectionMatrix(); renderer.render(scene, camera);
+  camOf(); warpSizes(); renderer.setScissorTest(false); renderer.setViewport(0, 0, V.w, V.h); camera.aspect = V.w / V.h; camera.updateProjectionMatrix(); renderer.render(scene, camera);
 });
 addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
 await filesStart();
 started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
-window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, dressing, families, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize };
+window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, dressing, families, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
