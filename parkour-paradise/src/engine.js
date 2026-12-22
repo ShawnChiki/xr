@@ -60,16 +60,17 @@ function shapeGeos(k, w, h, d) {   // one or more geometries filling a w x h x d
 const dimsOf = (s) => s.hi.map((v, i) => (v - s.lo[i]) / SUB);
 const _m4 = new THREE.Matrix4();
 const rotM4 = (r) => { const R = ROTS[r]; return new THREE.Matrix4().set(R[0], R[1], R[2], 0, R[3], R[4], R[5], 0, R[6], R[7], R[8], 0, 0, 0, 0, 1); };
-function addShape(out, s, off) {
+const LIFT = 0.0015;   // each shape in a part is a hair bigger than the one before it, so where two share a surface the later one shows cleanly
+function addShape(out, s, off, lift = 0) {
   const D3 = dimsOf(s), L = rotSize(INV[s.r || 0], D3), col = new THREE.Color(s.c), R = rotM4(s.r || 0);
   for (let g of shapeGeos(s.k, L[0], L[1], L[2])) {
-    g = toCreasedNormals(g, 0.6); g.translate(-L[0] / 2, -L[1] / 2, -L[2] / 2); g.applyMatrix4(R);
+    g = toCreasedNormals(g, 0.6); g.translate(-L[0] / 2, -L[1] / 2, -L[2] / 2); g.applyMatrix4(R); if (lift) g.scale(...D3.map((v) => (v + lift * 2) / v));
     g.translate(...[0, 1, 2].map((i) => (s.lo[i] + s.hi[i]) / 2 / SUB - off[i])); if (g.index) g = g.toNonIndexed();
     const P = g.attributes.position.array, N = g.attributes.normal.array; for (let i = 0; i < P.length; i++) { out.p.push(P[i]); out.n.push(N[i]); } for (let i = 0; i < P.length / 3; i++) out.c.push(col.r, col.g, col.b); g.dispose();
   }
 }
 function geoOf(shapes, off = [0, 0, 0]) {
-  const o = { p: [], n: [], c: [] }; for (const s of shapes) if (s.k !== 'clear') addShape(o, s, off);
+  const o = { p: [], n: [], c: [] }; shapes.forEach((s, i) => { if (s.k !== 'clear') addShape(o, s, off, Math.min(i, 12) * LIFT); });
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3)); return g;
 }
 // ---------- what a part takes up ----------
@@ -103,9 +104,16 @@ function occupancy(list, skip) { const occ = new Map(), res = new Map(); list.fo
 function occOf(list, skip = -1) {   // the same, remembered until the board or a part changes
   let m = OCC.get(list); if (!m) OCC.set(list, (m = new Map())); let O = m.get(skip); if (!O) { if (m.size > 4) m.clear(); m.set(skip, (O = occupancy(list, skip))); } return O;
 }
-function fits(O, m, r, p, floor = true) {   // can this part stand here? its solid cells must be free, and so must its keep-clear cells
+// ---------- tiered ground: how high the ground stands under each cell. It steps up away from the picture's camera corner (S.gFace)
+const FACES = [[1, 1], [1, -1], [-1, -1], [-1, 1]];   // which way the viewer is, in x and z, for corners 1 to 4
+function groundAt(x, z) {
+  if (!tiered()) return 0; const w = S.gW, d = S.gD, x0 = -Math.floor(w / 2), z0 = -Math.floor(d / 2), [fx, fz] = FACES[S.gFace] || FACES[0], a = clamp(fx > 0 ? x0 + w - 1 - x : x - x0, 0, w - 1) / w, b = clamp(fz > 0 ? z0 + d - 1 - z : z - z0, 0, d - 1) / d;
+  return Math.min(S.gTierN - 1, Math.floor((S.gTier === 'bowl' ? Math.max(a, b) : Math.min(a, b)) * S.gTierN)) * S.gRise;
+}
+const groundUnder = (T, p) => Math.max(...T.pos.map((c) => groundAt(c[0] + p[0], c[2] + p[2]) - c[1]));   // the lowest it can stand here
+function fits(O, m, r, p, floor = true) {   // can this part stand here? its solid cells must be free, and so must its keep-clear cells (floor 2 = the park's own ground, which may be tiered)
   const I = infoOf(partById(m)); if (!I || I.empty) return false; const T = turned(I, r);
-  for (const c of T.pos) { const y = c[1] + p[1]; if (floor && y < 0) return false; const k = ck(c[0] + p[0], y, c[2] + p[2]); if (O.occ.has(k) || O.res.has(k)) return false; }
+  for (const c of T.pos) { const y = c[1] + p[1]; if (floor && y < (floor === 2 ? groundAt(c[0] + p[0], c[2] + p[2]) : 0)) return false; const k = ck(c[0] + p[0], y, c[2] + p[2]); if (O.occ.has(k) || O.res.has(k)) return false; }
   for (const c of T.neg) if (O.occ.has(ck(c[0] + p[0], c[1] + p[1], c[2] + p[2]))) return false; return true;
 }
 function touching(list) {   // every pair of pieces that share a face, and where (cell, direction)
@@ -142,22 +150,25 @@ function antiHit(X, at) {   // would placing X finish a forbidden arrangement? (
 // ---------- growing ----------
 const G = { on: false, occ: null, res: null, at: null, front: [], rng: null, n: 0, msg: '', fails: 0 };
 function growBox() { const w = S.gW, d = S.gD; return { lo: [-Math.floor(w / 2), S.gGround ? 0 : -S.gH, -Math.floor(d / 2)], hi: [-Math.floor(w / 2) + w, S.gH, -Math.floor(d / 2) + d] }; }
-const inBox = (T, p, B) => T.pos.every((c) => c[0] + p[0] >= B.lo[0] && c[0] + p[0] < B.hi[0] && c[1] + p[1] >= B.lo[1] && c[1] + p[1] < B.hi[1] && c[2] + p[2] >= B.lo[2] && c[2] + p[2] < B.hi[2]);
+const inBox = (T, p, B) => T.pos.every((c) => c[0] + p[0] >= B.lo[0] && c[0] + p[0] < B.hi[0] && c[1] + p[1] >= B.lo[1] && c[1] + p[1] < B.hi[1] + groundAt(c[0] + p[0], c[2] + p[2]) && c[2] + p[2] >= B.lo[2] && c[2] + p[2] < B.hi[2]);
 function putPiece(b, onAdd) {
   const i = D.park.length; D.park.push(b); trackPiece(b, i); G.n++; if (onAdd) onAdd(b, i);
 }
 function trackPiece(b, i) { const B = pieceBox(b); if (!B) return; for (const c of B.T.pos) G.occ.set(ck(c[0] + b.p[0], c[1] + b.p[1], c[2] + b.p[2]), i); for (const c of B.T.neg) G.res.set(ck(c[0] + b.p[0], c[1] + b.p[1], c[2] + b.p[2]), i); G.at.set(atKey(b.m, B.c2), b.r); const n = (learn().rel.get(b.m) || []).length; G.front.push({ b, c2: B.c2, rem: Array.from({ length: n }, (_, k) => k) }); }
 function growStart(onAdd) {   // hand-placed pieces stay; everything grown before goes, and it grows again around them
-  const L = learn(); D.park = D.park.filter((b) => b.h && partById(b.m)); Object.assign(G, { on: true, occ: new Map(), res: new Map(), at: new Map(), front: [], rng: mulberry32(S.gSeed * 9973 + 17), n: 0, msg: '', blocked: 0 });
+  const L = learn(); S.gFace = ((Math.round((S.pAz - 45) / 90) % 4) + 4) % 4; D.park = D.park.filter((b) => b.h && partById(b.m)).map((b) => { const T = pieceBox(b).T, y = S.gGround ? groundUnder(T, b.p) : -999; return b.p[1] < y ? { ...b, p: [b.p[0], y, b.p[2]] } : b; }); Object.assign(G, { on: true, occ: new Map(), res: new Map(), at: new Map(), front: [], rng: mulberry32(S.gSeed * 9973 + 17), n: 0, msg: '', blocked: 0 });
   D.park.forEach(trackPiece); const ids = [...L.rel.keys()].filter((id) => { const p = partById(id); return p && p.on !== false && p.w > 0; });
   if (!ids.length) { G.on = false; G.msg = L.rel.size ? 'Every joined part is switched off.' : 'Nothing connects yet. Put parts side by side in Connect first.'; return; }
   const B = growBox(), want = Math.max(D.park.length ? 0 : 1, S.gStarts - (D.park.length ? 1 : 0));
-  for (let s = 0, tries = 0; s < want && tries < 600; tries++) { const id = S.gFirst !== 'any' && ids.includes(S.gFirst) ? S.gFirst : ids[Math.floor(G.rng() * ids.length)], r = YAWS[Math.floor(G.rng() * 4)], T = turned(infoOf(partById(id)), r), z = T.size;
+  for (let s = 0, tries = 0; s < want && tries < 900; tries++) { const id = S.gFirst !== 'any' && ids.includes(S.gFirst) ? S.gFirst : ids[Math.floor(G.rng() * ids.length)], r = YAWS[Math.floor(G.rng() * 4)], T = turned(infoOf(partById(id)), r), z = T.size;
     const one = want === 1, p = [0, 1, 2].map((k) => k === 1 ? (S.gGround ? 0 : -Math.floor(z[1] / 2)) : one ? -Math.floor(z[k] / 2) : B.lo[k] + Math.floor(G.rng() * Math.max(1, B.hi[k] - B.lo[k] - z[k] + 1)));
-    if (fits(G, id, r, p, S.gGround) && inBox(T, p, B)) { putPiece({ m: id, r, p }, onAdd); s++; } }
+    if (tiered()) { p[1] = groundUnder(T, p); if (tries < 500 && p[1] !== (s % S.gTierN) * S.gRise) continue; if (T.pos.some((c) => !c[1] && groundAt(c[0] + p[0], c[2] + p[2]) !== p[1])) continue; }   // (one platform after another, each start wholly on it)
+    if (fits(G, id, r, p, S.gGround ? 2 : 0) && inBox(T, p, B)) { putPiece({ m: id, r, p }, onAdd); s++; } }
 }
 function pickFront() {   // which piece grows next: how the whole thing spreads
-  const F = G.front, n = F.length; if (S.gSpread === 'any' || n < 3) return Math.floor(G.rng() * n); let best = 0, bs = Infinity;
+  const F = G.front, n = F.length; if (tiered() && S.gSpread === 'any' && n > 3) {   // tiered: aim at a random spot on the ground, so every platform fills evenly
+    const x = (G.rng() - 0.5) * S.gW * 2, z = (G.rng() - 0.5) * S.gD * 2; let b = 0, bd = Infinity; for (let i = 0; i < 12; i++) { const j = Math.floor(G.rng() * n), c = F[j].c2, d = Math.hypot(c[0] - x, c[2] - z); if (d < bd) { bd = d; b = j; } } return b; }
+  if (S.gSpread === 'any' || n < 3) return Math.floor(G.rng() * n); let best = 0, bs = Infinity;
   for (let i = 0; i < 6; i++) { const j = Math.floor(G.rng() * n), c = F[j].c2, d = Math.hypot(c[0], c[2]), v = S.gSpread === 'tight' ? Math.hypot(c[0], c[1] * 0.8, c[2]) : S.gSpread === 'tall' ? d * 0.6 - c[1] * 1.6 : c[1] * 3 - d * 0.2; if (v < bs) { bs = v; best = j; } } return best;
 }
 function growStep(onAdd) {   // one try. Returns false when finished
@@ -166,7 +177,7 @@ function growStep(onAdd) {   // one try. Returns false when finished
   for (const i of f.rem) tw += wt(list[i]); if (!(tw > 0)) { G.front[j] = G.front[G.front.length - 1]; G.front.pop(); return true; }
   let x = G.rng() * tw, pick = f.rem.length - 1; for (let q = 0; q < f.rem.length; q++) { x -= wt(list[f.rem[q]]); if (x <= 0) { pick = q; break; } } const e = list[f.rem[pick]]; f.rem[pick] = f.rem[f.rem.length - 1]; f.rem.pop();
   const r = MUL[f.b.r][e.rr], o = mv(ROTS[f.b.r], e.off), c2 = f.c2.map((v, k) => v + o[k]), I = infoOf(partById(e.b)), T = turned(I, r), p = c2.map((v, k) => (v - T.size[k]) / 2);
-  if (!p.every(Number.isInteger) || !inBox(T, p, growBox()) || !fits(G, e.b, r, p, S.gGround)) return true;
+  if (!p.every(Number.isInteger) || !inBox(T, p, growBox()) || !fits(G, e.b, r, p, S.gGround ? 2 : 0)) return true;
   if (S.gStrict) for (const c of T.pos) for (const d of DIRS) { const q = G.occ.get(ck(c[0] + p[0] + d[0], c[1] + p[1] + d[1], c[2] + p[2] + d[2])); if (q === undefined) continue; const Q = D.park[q], QB = pieceBox(Q), iv = INV[Q.r], k = Q.m + '|' + e.b + '|' + MUL[iv][r] + '|' + mv(ROTS[iv], c2.map((v, i) => v - QB.c2[i])).join(); if (!L.keys.has(k)) return true; }
   if (antiInfo().patterns.length && antiHit({ m: e.b, r, c2 }, G.at)) { G.blocked++; return true; }
   putPiece({ m: e.b, r, p }, onAdd); return true;

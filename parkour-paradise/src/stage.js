@@ -20,6 +20,17 @@ class PieceMeshes {   // one instanced mesh per part, so thousands of pieces sta
 const views = {}; for (const k of ['connect', 'dont', 'park']) { const g = new THREE.Group(); world.add(g); views[k] = new PieceMeshes(g); }
 const listOf = (k) => D[k];
 let sel = null;   // { shape: i } while modelling a part, { board, i } on a board
+// ---- the tiered ground: one mesh, tops and steps, shared with the picture
+function tierGeo() {
+  const P = [], N = [], x0 = -Math.floor(S.gW / 2), z0 = -Math.floor(S.gD / 2), x1 = x0 + S.gW, z1 = z0 + S.gD, at = (x, z) => (x < x0 || z < z0 || x >= x1 || z >= z1 ? -0.6 : groundAt(x, z)), q = (a, b, c, d, n) => { for (const v of [a, b, c, a, c, d]) { P.push(...v); N.push(...n); } };
+  for (let x = x0; x < x1; x++) for (let z = z0; z < z1; z++) { const h = at(x, z); q([x, h, z], [x, h, z + 1], [x + 1, h, z + 1], [x + 1, h, z], [0, 1, 0]); let l = at(x + 1, z); if (l < h) q([x + 1, l, z + 1], [x + 1, l, z], [x + 1, h, z], [x + 1, h, z + 1], [1, 0, 0]); l = at(x - 1, z); if (l < h) q([x, l, z], [x, l, z + 1], [x, h, z + 1], [x, h, z], [-1, 0, 0]); l = at(x, z + 1); if (l < h) q([x, l, z + 1], [x + 1, l, z + 1], [x + 1, h, z + 1], [x, h, z + 1], [0, 0, 1]); l = at(x, z - 1); if (l < h) q([x + 1, l, z], [x, l, z], [x, h, z], [x + 1, h, z], [0, 0, -1]); }
+  q([x0, -0.6, z0], [x1, -0.6, z0], [x1, -0.6, z1], [x0, -0.6, z1], [0, -1, 0]);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(new Float32Array(P.length).fill(1), 3)); return g;
+}
+let tierObj = null, tierKey = ''; const tierKeyNow = () => [S.gTier, S.gTierN, S.gRise, S.gW, S.gD, S.gFace].join();
+function tierMesh(on) {
+  on = on && tiered(); if (!on) { if (tierObj) tierObj.visible = false; return; } const k = tierKeyNow(); if (k !== tierKey) { tierKey = k; if (tierObj) { world.remove(tierObj); tierObj.geometry.dispose(); } const g = tierGeo(); tierObj = new THREE.Mesh(g, new THREE.MeshLambertMaterial({ color: '#0F9A3C' })); tierObj.receiveShadow = tierObj.castShadow = true; const e = new THREE.LineSegments(new THREE.EdgesGeometry(g), new THREE.LineBasicMaterial({ color: 0x0b0b0b })); e.raycast = () => {}; tierObj.add(e); world.add(tierObj); } tierObj.visible = true;
+}
 // ---- the part being modelled: its shapes, and the space around it
 const partStage = new THREE.Group(); world.add(partStage); const shapeMeshes = [];
 const shapeMat = pieceMat, clearMat = new THREE.MeshBasicMaterial({ color: 0xffffff, transparent: true, opacity: 0.28, depthWrite: false });
@@ -31,7 +42,7 @@ function shapeGeo(s) { const L = rotSize(INV[s.r || 0], dimsOf(s)), k = [s.k, L,
 function clearBox(parent, lo, hi) { const m = new THREE.Mesh(new THREE.BoxGeometry(1, 1, 1), clearMat), e = new THREE.LineSegments(EDGE, lineMat(0xffffff)); m.add(e); m.scale.set(...hi.map((v, i) => v - lo[i] - 0.02)); m.position.set(...hi.map((v, i) => (v + lo[i]) / 2)); parent.add(m); return m; }
 function syncPart() {
   for (const m of shapeMeshes) partStage.remove(m); shapeMeshes.length = 0; const p = curPart(); if (!p) return;
-  p.shapes.forEach((s, i) => { let m; if (s.k === 'clear') m = clearBox(partStage, s.lo.map((v) => v / SUB), s.hi.map((v) => v / SUB)); else { m = new THREE.Mesh(shapeGeo(s), shapeMat); m.position.set(...s.lo.map((v) => v / SUB)); m.castShadow = m.receiveShadow = true; partStage.add(m); } m.userData.i = i; shapeMeshes.push(m); });
+  p.shapes.forEach((s, i) => { let m; if (s.k === 'clear') m = clearBox(partStage, s.lo.map((v) => v / SUB), s.hi.map((v) => v / SUB)); else { m = new THREE.Mesh(shapeGeo(s), shapeMat); const e = Math.min(i, 12) * LIFT; m.position.set(...s.lo.map((v) => v / SUB - e)); m.scale.set(...dimsOf(s).map((v) => (v + e * 2) / v)); m.castShadow = m.receiveShadow = true; partStage.add(m); } m.userData.i = i; shapeMeshes.push(m); });
 }
 // ---- see-through helpers: the piece about to land, the yellow box round what's picked, joints, keep-clear space, the Don't window
 const ghostMat = new THREE.MeshStandardMaterial({ vertexColors: true, transparent: true, opacity: 0.6, roughness: 0.75 }), badMat = new THREE.MeshBasicMaterial({ color: 0xE8212B, transparent: true, opacity: 0.55 });
@@ -63,11 +74,11 @@ function addShapeBox(a, b) {   // two corners in eighths; the shape fills the bo
 function turnShape(i, rot) { beginEdit(); editShape(i, (s) => { const d = rotSize(rot, s.hi.map((v, k) => v - s.lo[k])), c = s.hi.map((v, k) => (v + s.lo[k]) / 2); s.r = MUL[rot][s.r || 0]; s.lo = c.map((v, k) => Math.round(v - d[k] / 2)); s.hi = s.lo.map((v, k) => v + d[k]); inSpace(s.lo, s.hi); shapeTurn = s.r; }); changed(); }
 function eraseShape(i) { const p = curPart(); beginEdit(); p.shapes = p.shapes.filter((_, k) => k !== i); sel = null; changed(); }
 // ---- pieces on a board
-const floorOn = (k) => k !== 'park' || S.gGround;
+const floorOn = (k) => (k !== 'park' ? true : S.gGround ? 2 : 0), lowest = (k, m, r, p) => (floorOn(k) === 2 ? groundUnder(turned(infoOf(partById(m)), r), p) : floorOn(k) ? 0 : -99);
 function placePiece(k, m, r, p, quiet) { if (!m || !fits(occOf(D[k]), m, r, p, floorOn(k))) { if (!quiet) toast('Something is already there'); return false; } beginEdit(); const b = { m, r, p: p.slice() }; if (k === 'park') { b.h = 1; G.on = false; } D[k] = [...D[k], b]; changed(k); buzz(0.5, 30); return true; }
 function movePiece(k, i, r, p) { const b = D[k][i]; if (!b) return false; if (b.r === r && b.p.every((v, j) => v === p[j])) return true; if (!fits(occOf(D[k], i), b.m, r, p, floorOn(k))) { toast('It doesn’t fit there'); return false; } beginEdit(); D[k] = D[k].map((q, j) => (j === i ? { ...q, r, p: p.slice(), ...(k === 'park' ? { h: 1 } : {}) } : q)); changed(k); buzz(0.4, 25); return true; }
 function erasePiece(k, i) { if (!D[k][i]) return; beginEdit(); G.on = false; D[k] = D[k].filter((_, j) => j !== i); sel = null; changed(k); buzz(0.4, 20); }
-function turnPiece(k, i, rot) { const b = D[k][i], B = pieceBox(b), r = MUL[rot][b.r], s = rotSize(r, B.I.size), p = B.c2.map((c, j) => Math.floor((c - s[j]) / 2)); if (floorOn(k) && p[1] < 0) p[1] = 0; movePiece(k, i, r, p); }
+function turnPiece(k, i, rot) { const b = D[k][i], B = pieceBox(b), r = MUL[rot][b.r], s = rotSize(r, B.I.size), p = B.c2.map((c, j) => Math.floor((c - s[j]) / 2)); p[1] = Math.max(p[1], lowest(k, b.m, r, p)); movePiece(k, i, r, p); }
 function turnHeld(rot = RY) { if (sel && sel.shape != null) return turnShape(sel.shape, rot); if (sel) return turnPiece(sel.board, sel.i, rot); if (workPhase() === 'design') shapeTurn = MUL[rot][shapeTurn]; else pieceTurn = MUL[rot][pieceTurn]; if (typeof hoverAgain === 'function') hoverAgain(); buzz(0.3, 15); }
 const flipHeld = () => turnHeld(RX);
 function eraseSel() { if (!sel) return; if (sel.shape != null) eraseShape(sel.shape); else erasePiece(sel.board, sel.i); }
@@ -82,7 +93,7 @@ function newPart(from) { beginEdit(); const p = from ? { ...from, id: newId('p')
 let partArm = 0;
 function deletePart() { const p = curPart(); if (!p) return; const used = [...D.connect, ...D.dont, ...D.park].some((b) => b.m === p.id); if (used && performance.now() > partArm) { partArm = performance.now() + 3500; toast('It’s used on your boards. Press again to delete it everywhere'); return; } beginEdit(); G.on = false; D.parts = D.parts.filter((q) => q !== p); for (const k of ['connect', 'dont', 'park']) D[k] = D[k].filter((b) => b.m !== p.id); D.cur = D.parts.length ? D.parts[0].id : null; changed(); }
 // ---- growing, keeping, and copying a mistake to Don't
-function growNow(seed) { if (S.lockDesign) return toast('This design is locked. Files › Lock design turns it off.'); if (seed) set('gSeed', seed); beginEdit(); sel = null; growStart(); syncStage(); picDirty('model'); if (G.msg) toast(G.msg); saveSoon(); dirtyAll(); }
+function growNow(seed) { if (S.lockDesign) return toast('This design is locked. Files › Lock design turns it off.'); if (seed) set('gSeed', seed); beginEdit(); sel = null; growStart(); applyLook(); syncStage(); picDirty('model'); if (G.msg) toast(G.msg); saveSoon(); dirtyAll(); }
 function growDone() { D.park = D.park.slice(); if (G.msg) toast(G.msg); syncStage(); picDirty('model'); saveSoon(); dirtyAll(); }
 const rollDice = () => growNow(1 + Math.floor(Math.random() * 999));
 function keepAll() { beginEdit(); D.park = D.park.map((b) => ({ ...b, h: 1 })); G.on = false; changed('park'); toast('Kept. Growing again now adds to all of this.'); }

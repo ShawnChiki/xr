@@ -21,5 +21,6 @@ photographed as a square isometric. Built from `src/`: never edit `index.html`; 
 Rules worth knowing
 - 1 cell = 1 m; shapes sit on eighths of a cell inside a 4 x 4 x 4 space. `D.connect`, `D.dont`, `D.park` are lists of `{m, r, p, h}`.
 - Arrays are replaced, never changed in place (caches hang on them). Only growing adds to `D.park` directly, and copies it when it finishes.
+- Tiered ground (Grow › Ground): `groundAt(x, z)` in `engine.js` is the height under each cell; `tierGeo()` in `stage.js` draws it for both the park and the picture. It faces the picture's corner at the moment you grow (`S.gFace`).
 - Mixes stay on the device they were made on; parks and their cameras sync.
 - No multiplayer yet.
