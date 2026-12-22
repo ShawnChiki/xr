@@ -42,7 +42,7 @@ Some apps keep their code in small files under `<app>/src/` (plus shared pieces 
 - A push that changes nothing a visitor sees has no version in its first line (`<App name>: <what changed>`), so it
   doesn't appear as an update.
 
-Apps built this way: `chiki-kit-alpha` (its tests: `python3 chiki-kit-alpha/dev/smoke.py` after rebuilding, must print OK).
+Apps built this way: `parkour-paradise` (tests: `python3 parkour-paradise/dev/smoke.py`), `chiki-kit-alpha` (its tests: `python3 chiki-kit-alpha/dev/smoke.py` after rebuilding, must print OK).
 **ChikiMovieMagic** is built this way too (`src/page.html` plus `src/captions/`, which is switched off and can be skipped):
 read `chiki-movie-magic/MAP.md` first; it also covers its tests (`dev/smoke.py`) and its Updates list (`dev/changes.py`).
 **Sanuk Site** (first called Postcard Park) is a separate copy of ChikiMovieMagic (its Build phase plus places from Shawn's photos), also one big `index.html`
@@ -60,7 +60,8 @@ Check these before you push a change to a shared file (found by searching the re
 | `updated.js` | every app page and the launcher (38 pages) |
 | `turn-config.js` | every multiplayer app (22 pages); the `games` repo keeps a matching copy |
 | `suggest.js` | Chiki Kit, Chiki Logs, Puffery, Squiggle Bender |
-| `shared/kit/`, `shared/fonts.css`, `tools/build_app.py` | Chiki Kit only, for now (rebuild it and run its tests) |
+| `shared/kit/windows.js`, `shared/fonts.css`, `tools/build_app.py` | Chiki Kit and Parkour Paradise (rebuild both and run their tests) |
+| the rest of `shared/kit/` | Chiki Kit only, for now (Parkour Paradise has its own copies of `canvas.js` and `controllers.js`) |
 | `edgewise/core.js` | the Edgewise app and Chiki Kit (both load it live) |
 
 Copies that do **not** follow each other: Ply Grammar holds its own pasted copy of the Edgewise core; Puffery holds its own

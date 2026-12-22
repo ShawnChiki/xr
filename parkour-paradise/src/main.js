@@ -1,0 +1,210 @@
+import * as THREE from 'three';
+import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
+import { zipSync, strToU8 } from 'fflate';
+let GLTFLoader = null; try { ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')); } catch (e) { /* stand-in controllers only */ }
+// =====================================================================================================
+// BASICS (same names as Chiki Kit, so the shared menu code runs as it is)
+// =====================================================================================================
+const $ = (id) => document.getElementById(id);
+const clamp = (v, a, b) => Math.min(b, Math.max(a, v));
+const C = { ink: '#0b0b0b', white: '#ffffff', red: '#E8212B', yellow: '#FFD400', blue: '#1E5BFF', blue2: '#0E3BB5', green: '#19B34A',
+  orange: '#FF7A00', pink: '#FF2D95', purple: '#6A2BFF', teal: '#00B3A6', grey: '#D9D9D9', hover: '#FFF3B0', rail: '#FF3355', railHi: '#FF6680', bar: '#2350E6', track: '#E4E4E4' };
+const HAND = '"Chiki", system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif', PLAIN = 'system-ui, -apple-system, "Segoe UI", Roboto, Helvetica, Arial, sans-serif';
+let FONT = HAND, BODY = PLAIN;
+function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
+const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
+if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v0.1', key: 'paradise' };
+const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
+const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
+let platform = screenKind(), inXR = false, xrMode = null, started = false;
+
+// =====================================================================================================
+// SETTINGS: every menu is built from this one list. `d: 1` = saved with the design; the rest is saved on this device.
+// =====================================================================================================
+const cells = (v) => v + ' m', deg = (v) => Math.round(v) + '°', pct = (v) => Math.round(v) + '%';
+const boardPhase = () => ['connect', 'dont', 'grow'].includes(phaseNow());
+const SETTINGS = [
+  { id: 'tool', page: 'tools', sec: 'Tool', label: 'Tool', type: 'choice', def: 'place', icons: true, opts: () => (phaseNow() === 'design' ? [['place', 'Add', 'place'], ['move', 'Select', 'move'], ['paint', 'Paint', 'paint'], ['erase', 'Erase', 'x']] : [['place', 'Add', 'place'], ['move', 'Select', 'move'], ['erase', 'Erase', 'x']]),
+    help: () => (inXR ? 'Trigger uses the tool. Grip on something picks it up in any tool; grip in empty space moves the world, both grips scale it. A turns, B tips over.' : 'Drag anything to move it, in any tool. R turns, F tips over, Delete erases. Right-click for quick actions.') },
+  { id: 'step', page: 'design', sec: 'Grid', label: 'Snap to', type: 'choice', def: 2, opts: [[4, '½ m'], [2, '¼ m'], [1, '⅛ m']] },
+  { id: 'hgt', page: 'design', sec: 'Grid', label: 'New shapes are this tall', type: 'slider', min: 1, max: 32, step: 1, def: 8, fmt: (v) => (v * 12.5 >= 100 ? (v / 8).toFixed(2).replace(/\.?0+$/, '') + ' m' : Math.round(v * 12.5) + ' cm'), on: 'screen' },
+  { id: 'weight', page: 'none', label: 'How often it grows', type: 'slider', min: 0, max: 5, step: 0.5, def: 1, fmt: (v) => (v === 0 ? 'Never' : '× ' + v) },
+  { id: 'upright', page: 'boards', sec: 'Placing', label: 'Keep parts upright', type: 'toggle', def: true, on: 'vr', help: () => 'On: a part you carry only turns left and right with your hand. Off: it can lie on its side or upside down.' },
+  { id: 'showJoints', page: 'boards', sec: 'Placing', label: 'Show the joints', type: 'toggle', def: true },
+  { id: 'gSym', d: 1, page: 'connect', sec: 'Joints', label: 'Count matching sides', type: 'toggle', def: true, help: () => 'A box looks the same from every side, so a joint shown on one side counts on all of them.' },
+  // Grow
+  { id: 'gSeed', d: 1, page: 'none', label: 'Version', type: 'slider', min: 1, max: 999, step: 1, def: 7 },
+  { id: 'gMax', d: 1, page: 'grow', sec: 'Size', label: 'Stop at', type: 'slider', min: 10, max: 2500, step: 10, def: 420, fmt: (v) => v + ' pieces' },
+  { id: 'gW', d: 1, page: 'grow', sec: 'Size', label: 'Width', type: 'slider', min: 4, max: 80, step: 1, def: 26, fmt: cells },
+  { id: 'gD', d: 1, page: 'grow', sec: 'Size', label: 'Depth', type: 'slider', min: 4, max: 80, step: 1, def: 26, fmt: cells },
+  { id: 'gH', d: 1, page: 'grow', sec: 'Size', label: 'Height', type: 'slider', min: 2, max: 60, step: 1, def: 14, fmt: cells },
+  { id: 'gSpread', d: 1, page: 'grow', sec: 'How it grows', label: 'It spreads', type: 'choice', def: 'any', opts: [['any', 'Any way'], ['tight', 'Tight'], ['tall', 'Tall'], ['low', 'Low and wide']] },
+  { id: 'gStarts', d: 1, page: 'grow', sec: 'How it grows', label: 'Starts from', type: 'slider', min: 1, max: 24, step: 1, def: 5, fmt: (v) => v + (v === 1 ? ' spot' : ' spots') },
+  { id: 'gGround', d: 1, page: 'grow', sec: 'How it grows', label: 'Stands on the ground', type: 'toggle', def: true, help: () => 'Off: it floats and grows below as well as above.' },
+  { id: 'gStrict', d: 1, page: 'grow', sec: 'How it grows', label: 'Only neighbours I showed', type: 'toggle', def: false, help: () => 'On: every pair of touching parts must be a joint from Connect. Off: parts that end up side by side by luck are fine, unless Don’t forbids it.' },
+  { id: 'gFirst', d: 1, page: 'none', label: 'First part', type: 'choice', def: 'any', opts: [['any', 'Any']] },
+  { id: 'capN', page: 'none', label: 'Take in this much around it', type: 'slider', min: 0, max: 5, step: 1, def: 1, fmt: cells },
+  // Picture
+  { id: 'pShape', d: 1, page: 'pic1', sec: 'Frame', label: 'Shape', type: 'choice', def: 1, opts: [[1, 'Square'], [0.8, '4:5'], [1.5, '3:2'], [2.5, 'Wide pan']] },
+  { id: 'pProj', d: 1, page: 'pic1', sec: 'Camera', label: 'View', type: 'choice', def: 'iso', opts: [['iso', 'Isometric'], ['persp', 'Perspective']] },
+  { id: 'pAz', d: 1, page: 'pic1', sec: 'Camera', label: 'Turn', type: 'slider', min: 0, max: 360, step: 1, def: 45, fmt: deg },
+  { id: 'pEl', d: 1, page: 'pic1', sec: 'Camera', label: 'Tilt', type: 'slider', min: -89, max: 90, step: 0.25, def: 35.25, fmt: (v) => (Math.abs(v - 35.25) < 0.01 ? 'True isometric' : v < 0 ? deg(v) + ' (from below)' : v === 90 ? 'Plan' : deg(v)) },
+  { id: 'pZoom', d: 1, page: 'pic1', sec: 'Camera', label: 'Shows', type: 'slider', min: 2, max: 160, step: 0.5, def: 36, fmt: cells },
+  { id: 'pLens', d: 1, page: 'pic1', sec: 'Camera', label: 'Lens', type: 'slider', min: 8, max: 90, step: 1, def: 28, fmt: deg, show: () => S.pProj === 'persp' },
+  { id: 'pAO', d: 1, page: 'pic2', sec: 'Light', label: 'Ambient occlusion', type: 'slider', min: 0, max: 100, step: 5, def: 70, fmt: pct, help: () => 'Soft shade where things meet and under overhangs. It clears up over a second or two while the camera holds still.' },
+  { id: 'pAmb', d: 1, page: 'pic2', sec: 'Light', label: 'Sky light', type: 'slider', min: 0, max: 150, step: 5, def: 75, fmt: pct },
+  { id: 'pSun', d: 1, page: 'pic2', sec: 'Light', label: 'Sun', type: 'slider', min: 0, max: 150, step: 5, def: 65, fmt: pct },
+  { id: 'pSunAz', d: 1, page: 'pic2', sec: 'Light', label: 'Sun comes from', type: 'slider', min: 0, max: 360, step: 5, def: 300, fmt: deg },
+  { id: 'pSunEl', d: 1, page: 'pic2', sec: 'Light', label: 'Sun height', type: 'slider', min: 5, max: 90, step: 1, def: 48, fmt: deg },
+  { id: 'pSoft', d: 1, page: 'pic2', sec: 'Light', label: 'Shadow edges', type: 'slider', min: 0, max: 20, step: 1, def: 2, fmt: (v) => (v === 0 ? 'Sharp' : v < 6 ? 'Soft' : 'Very soft') },
+  { id: 'pSteps', d: 1, page: 'pic2', sec: 'Light', label: 'Cartoon shading', type: 'toggle', def: false },
+  { id: 'pLines', d: 1, page: 'pic2', sec: 'Ink lines', label: 'Draw', type: 'choice', def: 'all', opts: [['none', 'None'], ['outline', 'Outlines'], ['all', 'Every edge']] },
+  { id: 'pLineW', d: 1, page: 'pic2', sec: 'Ink lines', label: 'Thickness', type: 'slider', min: 0.5, max: 6, step: 0.25, def: 1.25, show: () => S.pLines !== 'none', fmt: (v) => String(v) },
+  { id: 'pMist', d: 1, page: 'pic2', sec: 'Mist', label: 'Mist', type: 'choice', def: 'none', opts: [['none', 'None'], ['low', 'Near the ground'], ['far', 'Far away']] },
+  { id: 'pMistA', d: 1, page: 'pic2', sec: 'Mist', label: 'How thick', type: 'slider', min: 5, max: 100, step: 5, def: 50, fmt: pct, show: () => S.pMist !== 'none' },
+  { id: 'pCols', d: 1, page: 'pic3', sec: 'Colours', label: 'Parts are coloured', type: 'choice', def: 'model', opts: [['model', 'As modelled'], ['part', 'By part'], ['height', 'By height'], ['one', 'One colour']] },
+  { id: 'pGround', d: 1, page: 'pic3', sec: 'Colours', label: 'Ground', type: 'choice', def: 'slab', opts: [['slab', 'Slab'], ['endless', 'Endless'], ['none', 'None']] },
+  { id: 'pBg', d: 1, page: 'pic3', sec: 'Colours', label: 'Background', type: 'choice', def: 'flat', opts: [['flat', 'One colour'], ['fade', 'Fade'], ['clear', 'See-through']] },
+  { id: 'pWhat', page: 'pic3', sec: 'Colours', label: 'Pick the colour of', type: 'choice', def: 'pcBg', opts: () => [['pcBg', 'Background'], ...(S.pBg === 'fade' ? [['pcBg2', 'Fade to']] : []), ['pcGround', 'Ground'], ['pcSun', 'Sun'], ['pcSky', 'Sky light'], ['pcLine', 'Lines'], ...(S.pMist !== 'none' ? [['pcMist', 'Mist']] : []), ...(S.pCols === 'one' ? [['pcOne', 'Parts']] : [])] },
+  { id: 'pcol', page: 'pic3', sec: 'Colours', label: 'Colour', type: 'color', def: '' },
+  { id: 'pSize', page: 'save', sec: 'Save', label: 'Size', type: 'choice', def: 4096, opts: [[2048, '2K'], [4096, '4K'], [6000, '6K print']], help: () => '4K prints at 34 cm wide at 300 dpi, 6K at 50 cm.' },
+  { id: 'pFormat', page: 'save', sec: 'Save', label: 'Format', type: 'choice', def: 'png', opts: [['png', 'PNG'], ['jpg', 'JPG']] },
+  // View, App
+  { id: 'floor', page: 'view', sec: 'Scene', label: 'Ground', type: 'toggle', def: true },
+  { id: 'gridLines', page: 'view', sec: 'Scene', label: 'Grid lines', type: 'toggle', def: true },
+  { id: 'shadows', page: 'view', sec: 'Look', label: 'Shadows', type: 'toggle', def: true, heavy: { vrDef: false, note: 'Starts off in the headset to keep it smooth.' } },
+  { id: 'fps', page: 'view', sec: 'Look', label: 'Headset frame rate', type: 'choice', def: '72', opts: [['72', '72 fps'], ['90', '90 fps']], on: 'vr' },
+  { id: 'worldTurn', page: 'view', sec: 'Moving in the headset', label: 'Grabbing the world turns it', type: 'choice', def: 'level', opts: [['level', 'Stay level'], ['free', 'Any way'], ['none', 'No turning']], on: 'vr' },
+  { id: 'stickMove', page: 'view', sec: 'Moving in the headset', label: 'Left stick moves you', type: 'toggle', def: true, on: 'vr' },
+  { id: 'lockDesign', d: 1, page: 'none', label: 'Lock design', type: 'toggle', def: false, help: () => 'On: nothing in this design can be changed by accident.' },
+  { id: 'fonts', page: 'app', sec: 'General', label: 'Fonts', type: 'choice', def: 'mixed', opts: [['mixed', 'Mixed'], ['plain', 'Plain'], ['all', 'Hand-made']] },
+  { id: 'look', page: 'app', sec: 'General', label: 'Look', type: 'choice', def: 'classic', opts: [['classic', 'Classic'], ['bubble', 'Bubbly']] },
+  { id: 'ctrlCol', page: 'app', sec: 'Headset', label: 'Controller colour', type: 'choice', def: 'gold', opts: [['gold', 'Shiny gold'], ['#FFD400', 'Yellow'], ['#ffffff', 'White'], ['#FF0A8C', 'Pink'], ['#0047FF', 'Blue'], ['#1a1a1a', 'Black']] },
+  { id: 'haptics', page: 'app', sec: 'Headset', label: 'Buzz strength', type: 'slider', min: 0, max: 10, step: 1, def: 5, on: 'vr' },
+  { id: 'panelsOnTop', page: 'app', sec: 'Headset', label: 'Panels show through the model', type: 'toggle', def: false, on: 'vr' },
+  { id: 'vrPanelH', page: 'none', type: 'slider', min: 600, max: 1500, step: 20, def: 960 }, { id: 'vrPanelW', page: 'none', type: 'slider', min: 700, max: 1500, step: 20, def: 900 }, { id: 'vrPanelDrop', page: 'none', type: 'slider', min: 0, max: 0.3, step: 0.01, def: 0 },
+];
+const SET = Object.fromEntries(SETTINGS.map((s) => [s.id, s])), S = Object.fromEntries(SETTINGS.map((s) => [s.id, s.def]));
+Object.assign(S, { color: '#E8212B', shape: 'block', panelW: 400, split: 0.55, noSplash: false });
+const PCOL = { pcBg: '#FFD400', pcBg2: '#FF2D95', pcGround: '#19B34A', pcSun: '#FFF1D6', pcSky: '#DDE8FF', pcLine: '#0b0b0b', pcMist: '#ffffff', pcOne: '#ffffff' }; Object.assign(S, PCOL);
+const DESIGN_KEYS = [...SETTINGS.filter((s) => s.d).map((s) => s.id), ...Object.keys(PCOL), 'pX', 'pY', 'pZ']; Object.assign(S, { pX: 0, pY: 3, pZ: 0 });
+const touched = new Set(), onSet = {};
+function set(id, v, quiet) {
+  const d = SET[id]; if (!d) return; if (d.type === 'slider') v = clamp(+(Math.round(v / d.step) * d.step).toFixed(4), d.min, d.max);
+  if (S[id] === v) return; S[id] = v; if (!quiet) touched.add(id); if (onSet[id]) onSet[id](v); if (id[0] === 'p') picDirty(id); if (d.d) saveSoon(); saveSettings(); dirtyAll();
+}
+let setT = 0; function saveSettings() { clearTimeout(setT); setT = setTimeout(() => { try { const o = {}; for (const s of SETTINGS) if (!s.d) o[s.id] = S[s.id]; for (const k of ['color', 'shape', 'panelW', 'split', 'noSplash']) o[k] = S[k]; localStorage.setItem(APP.key + '.settings', JSON.stringify(o)); } catch (e) { /* fine */ } }, 300); }
+try { const o = JSON.parse(localStorage.getItem(APP.key + '.settings') || '{}'); for (const k in o) if (k in S && typeof o[k] === typeof S[k]) S[k] = o[k]; } catch (e) { /* first visit */ }
+function applyHeadsetDefaults() { for (const d of SETTINGS) if (d.heavy && !touched.has(d.id)) set(d.id, d.heavy.vrDef, true); }
+
+// =====================================================================================================
+// PHASES: the tabs down the left. ('design' is the Parts tab: the shared menu code falls back to a page of that name)
+// =====================================================================================================
+const PHASES = [
+  { id: 'design', name: 'Parts', icon: 'cube', col: C.orange }, { id: 'connect', name: 'Connect', icon: 'connect', col: C.blue }, { id: 'dont', name: 'Don’t', icon: 'dont', col: C.red },
+  { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'picture', name: 'Picture', icon: 'shot', col: C.yellow }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple },
+  { id: 'files', name: 'Files', icon: 'save', col: C.blue, set: true }, { id: 'view', name: 'View', icon: 'eye', col: C.teal, set: true }, { id: 'app', name: 'App', icon: 'gear', col: '#3A3A3A', set: true }, { id: 'about', name: 'About', icon: 'info', col: C.blue, set: true },
+];
+const PH = Object.fromEntries(PHASES.map((p) => [p.id, p])), PAGEINFO = {};
+let curPhase = 'design', lastWork = 'design';
+function phaseNow() { return curPhase; }
+// The board you see while a settings tab (Files, View…) is open stays the one you were working on.
+const workPhase = () => (PH[curPhase] && !PH[curPhase].set ? curPhase : lastWork);
+const boardName = () => ({ connect: 'connect', dont: 'dont', grow: 'park', picture: 'park', mix: 'park' })[workPhase()] || null;
+
+// ---------- the design ----------
+let D = { id: 'd' + Date.now().toString(36), name: 'First park', parts: [], connect: [], dont: [], park: [], cur: null };
+const hist = { u: [], r: [] };
+const snap = () => JSON.stringify({ parts: D.parts, connect: D.connect, dont: D.dont, park: D.park, cur: D.cur });
+let lockPending = false;
+function beginEdit() { if (S.lockDesign) { lockPending = true; } hist.u.push(snap()); if (hist.u.length > 60) hist.u.shift(); hist.r.length = 0; }
+function restore(t) { const o = JSON.parse(t); Object.assign(D, o); sel = null; changed(); }
+function changed(what) {
+  if (lockPending) { lockPending = false; toast('This design is locked. Files › Lock design turns it off.'); const u = hist.u.pop(); if (u) { Object.assign(D, JSON.parse(u)); } }
+  if (what !== 'park') rulesChanged(); syncStage(); saveSoon(); picDirty('model'); dirtyAll();
+}
+function undo() { if (!hist.u.length) return toast('Nothing to undo'); G.on = false; hist.r.push(snap()); restore(hist.u.pop()); buzz(0.4, 25); }
+function redo() { if (!hist.r.length) return toast('Nothing to redo'); G.on = false; hist.u.push(snap()); restore(hist.r.pop()); buzz(0.4, 25); }
+const curPart = () => partById(D.cur) || D.parts[0] || null;
+const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
+function pickPart(id) { D.cur = id; sel = null; const p = curPart(); if (p) { S.weight = p.w; } syncStage(); dirtyAll(); }
+onSet.weight = (v) => { const p = curPart(); if (!p) return; p.w = v; saveSoon(); };
+onSet.gSym = () => { rulesChanged(); syncStage(); };
+
+// what the shared menu code asks about
+const paintMode = () => true;   // (colours are always "to paint with")
+const paintColor = () => (phaseNow() === 'picture' ? S[S.pWhat] || '#ffffff' : S.color);
+function setPaint(hex, dragging) {
+  if (phaseNow() === 'picture') { S[S.pWhat] = hex; picDirty(S.pWhat === 'pcGround' || S.pWhat === 'pcOne' ? 'pCols' : 'pcol'); saveSoon(); }
+  else { S.color = hex; if (sel && sel.shape != null && S.tool !== 'place' && !dragging) { beginEdit(); editShape(sel.shape, (s) => { s.c = hex; }); changed(); } saveSettings(); refreshButtons(); }
+  if (!dragging) recent = [hex, ...recent.filter((h) => h !== hex)].slice(0, 8); dirtyAll();
+}
+const askIn = null, answerAsk = () => {}, pname = () => '', openChooser = () => {};
+function takeShot() { snapPicture(); }
+
+// @include canvas.js
+// @include ../../shared/kit/windows.js
+// @include engine.js
+// @include starter.js
+
+// =====================================================================================================
+// 3D BASICS. The world moves and scales, never you, and the near plane stays at 1 cm, so nothing clips up close at any size.
+// =====================================================================================================
+const glCanvas = $('gl'), renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, alpha: true });
+renderer.xr.enabled = true; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1, 0.01, 900), world = new THREE.Group(); scene.add(world);
+const scn = { mr: false };
+const sky = new THREE.Mesh(new THREE.SphereGeometry(450, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { top: { value: new THREE.Color() }, low: { value: new THREE.Color() } },
+  vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
+  fragmentShader: 'uniform vec3 top; uniform vec3 low; varying vec3 vP; void main(){ gl_FragColor = vec4(mix(low, top, smoothstep(-0.05, 0.6, vP.y)), 1.0);\n#include <colorspace_fragment>\n}' }));
+sky.renderOrder = -10; sky.frustumCulled = false; scene.add(sky);
+scene.add(new THREE.HemisphereLight(0xffffff, 0x667788, 1.7));
+const sun = new THREE.DirectionalLight(0xffffff, 2.2); sun.castShadow = true; sun.shadow.mapSize.set(2048, 2048); sun.shadow.normalBias = 0.03; world.add(sun, sun.target);
+const floor = new THREE.Mesh(new THREE.PlaneGeometry(1, 1).rotateX(-Math.PI / 2), new THREE.MeshLambertMaterial({ polygonOffset: true, polygonOffsetFactor: 2, polygonOffsetUnits: 4 })); floor.receiveShadow = true; world.add(floor);
+let gridObj = null;
+const SCENES = { design: ['#2FA8FF', '#FFB31A', 4], connect: ['#2FA8FF', '#2350E6', 40], dont: ['#FF8A7A', '#B3131C', 40], grow: ['#2FA8FF', '#19B34A', 0] };
+function applyLook() {
+  const w = workPhase(), k = SCENES[w] ? w : 'grow', [sk, gr, n0] = SCENES[k], n = n0 || Math.max(S.gW, S.gD) + 8, pass = inXR && scn.mr, c = new THREE.Color(sk);
+  sky.material.uniforms.top.value.copy(c); sky.material.uniforms.low.value.copy(c).lerp(new THREE.Color('#fff'), 0.25); sky.visible = !pass;
+  const mid = k === 'design' ? SPACE / 2 : 0; floor.scale.set(n, 1, n); floor.position.set(mid, k === 'grow' && !S.gGround ? -S.gH : 0, mid); floor.material.color.set(gr); floor.visible = S.floor && !(k === 'grow' && !S.gGround) && !(pass && k !== 'design');
+  if (gridObj) { world.remove(gridObj); gridObj.geometry.dispose(); gridObj.material.dispose(); } gridObj = new THREE.GridHelper(n, n, 0x0b0b0b, 0x0b0b0b); gridObj.material.transparent = true; gridObj.material.opacity = 0.35; gridObj.position.set(mid, floor.position.y + 0.004, mid); gridObj.visible = S.gridLines && !(k === 'grow' && !S.gGround); world.add(gridObj);
+  const R = k === 'design' ? 5 : Math.max(8, n * 0.75); sun.position.set(mid + R * 0.55, R * 1.2, mid + R * 0.35); sun.target.position.set(mid, 0, mid); Object.assign(sun.shadow.camera, { left: -R, right: R, top: R, bottom: -R, near: 0.1, far: R * 4 }); sun.shadow.camera.updateProjectionMatrix(); sun.castShadow = S.shadows; sun.shadow.needsUpdate = true;
+  renderer.setClearColor(sk, pass ? 0 : 1); document.body.style.background = sk;
+}
+for (const k of ['floor', 'gridLines', 'shadows', 'gW', 'gD', 'gH', 'gGround']) onSet[k] = applyLook;
+onSet.fps = (v) => { const s = renderer.xr.getSession(); if (s && s.updateTargetFrameRate) s.updateTargetFrameRate(+v).catch(() => {}); };
+onSet.fonts = applyFonts; onSet.look = () => { document.body.classList.toggle('bubbly', S.look === 'bubble'); dirtyAll(); };
+onSet.showJoints = () => syncStage(); onSet.tool = () => { refreshButtons(); syncStage(); };
+onSet.capN = () => syncStage();
+
+// @include stage.js
+// @include headset.js
+// @include screen.js
+// @include picture.js
+// @include mix.js
+// @include files.js
+// @include pages.js
+
+// =====================================================================================================
+// EVERY FRAME, and starting up
+// =====================================================================================================
+let last = 0;
+function growFrame() {   // grows a few pieces a frame so you can watch it
+  if (!G.on) return; const t0 = performance.now(), bud = inXR ? 4 : 9; let n = 0;
+  while (performance.now() - t0 < bud && n < 60) { const was = D.park.length; if (!growStep((b, i) => views.park.append(b, i))) { views.park.sync(D.park); growDone(); break; } if (D.park.length > was) n++; }
+}
+renderer.setAnimationLoop((t) => {
+  const dt = clamp((t - last) / 1000, 0.001, 0.1); last = t; if (!started) return;
+  growFrame(); if (inXR) xrTick(dt);
+  if (ui.toast && performance.now() > ui.toastUntil) { ui.toast = ''; menuWin.dirty = true; }
+  for (const w of wins) if (w.dirty && (inXR ? w.kind !== 'panel' : w.kind === 'panel')) drawWin(w);
+  if (inXR) { picXRTick(dt); renderer.render(scene, camera); return; }
+  const V = viewRect(); if (V.w < 4 || V.h < 4 || (phaseNow() === 'mix' && platform !== 'phone')) return;
+  if (workPhase() === 'picture' || workPhase() === 'mix') { picScreen(V, dt); return; } if (PIC.busy) return;
+  camOf(); renderer.setScissorTest(false); renderer.setViewport(0, 0, V.w, V.h); camera.aspect = V.w / V.h; camera.updateProjectionMatrix(); renderer.render(scene, camera);
+});
+addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
+await filesStart();
+started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
+window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize };
