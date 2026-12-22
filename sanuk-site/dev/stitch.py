@@ -32,6 +32,7 @@ def to_px(cam, x, y, z): return cam['W']/2 + cam['f']*x/z, cam['H']/2 - cam['f']
 # ---- every triangle of the set
 TRI = []
 for pi, p in enumerate(P['parts']):
+    if p.get('glass'): continue          # see-through: hides nothing from the photos and gets no picture of its own
     V = np.array(p['v'], float).reshape(-1, 3)
     for t in np.array(p['i']).reshape(-1, 3): TRI.append((pi, V[t]))
 print(len(P['parts']), 'parts,', len(TRI), 'triangles,', len(CAMS), 'photos', flush=True)
@@ -68,6 +69,7 @@ print('depth maps done', flush=True)
 # ---- charts: the faces of a part that face the same way
 CH = []
 for pi, p in enumerate(P['parts']):
+    if p.get('glass'): continue
     V = np.array(p['v'], float).reshape(-1, 3); T = np.array(p['i']).reshape(-1, 3); N = np.cross(V[T[:, 1]] - V[T[:, 0]], V[T[:, 2]] - V[T[:, 0]]); A = np.linalg.norm(N, axis=1)
     keep = A > 1e-10; N[keep] /= A[keep, None]; left = [k for k in range(len(T)) if keep[k]]
     while left:

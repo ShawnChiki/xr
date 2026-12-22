@@ -490,3 +490,12 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
   originals (`mesh.userData.v0`, `view.cam0`) about the origin; video cameras and mattes are multiplied when read (`PLACE.k`). Photos and videos line up at any size.
 - `siteScaleTo(k)` also moves the sculpture so it stays on its spot (or grows with it: `SZ.with`); figures stay life size; one undo covers it all (`sitek` record).
 - Anything new that uses site coordinates or a fixed far distance needs `PLACE.k` / `siteFar()`.
+
+## v0.76 Lantern Atrium (beside EmSphere giant letters); panes you see through
+- `lantern-atrium` = ChatGPT's model (dev/places/lantern_atrium.json, as given) with Claude's cameras. Its own cameras drifted by up to half a letter, so the model was
+  fitted to the LiDAR scan and every view uses the earlier 5-video solve. `dev/video/big_letters/`: `nudge_letters.py` slides, turns and sizes each letter onto its silhouette in
+  26 frames; `trace_tube.py` re-traced the last letter as a bent square tube (its 15/16/19 matched nothing); `lantern_build.py` puts it together, moving the floors to the measured levels.
+- Letters, slabs, landings and end walls hide the sculpture; everything else is `occ:false` (approximate).
+- place.json part `glass:true`: a see-through pane; it casts no shadow, hides nothing from the photos (app and `stitch.py`) and has no picture of its own.
+- `cam.sx, cam.sz`: where you stand in the headset when the photo was held out over a railing.
+- `track_anchors.py`: a top-level `k` in the trajectory = the anchors' lens bulge. Frames pulled at 2 per second sit 7 frames late: frame = (n − 1)·15 + 7 at 30 fps.
