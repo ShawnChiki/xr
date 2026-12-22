@@ -484,3 +484,9 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - `TL.trim = {a, b}` (step numbers, b null = newest) is kept in the timelapse's meta record, so it syncs with the steps; nothing is deleted. `tlRange()` gives the clean range.
 - `tlScan()` reads the steps once (then only new ones): how much there was per step, sessions (a gap over 45 min), restarts (`fresh`: down to under 12 % of the most there was).
 - `tlMerged(steps, i)` = everything there at step i as one step; `tlMake` applies it for the start, `tlPeek` uses it for the two small pictures (design saved, replaced, put back).
+
+## v0.75 SITE › Size: the place bigger or smaller
+- `state.world.siteK` (1 = real, 0.05–20) is saved with the design. `placeScaleApply(k)` multiplies the loaded shapes and photo spots from their
+  originals (`mesh.userData.v0`, `view.cam0`) about the origin; video cameras and mattes are multiplied when read (`PLACE.k`). Photos and videos line up at any size.
+- `siteScaleTo(k)` also moves the sculpture so it stays on its spot (or grows with it: `SZ.with`); figures stay life size; one undo covers it all (`sitek` record).
+- Anything new that uses site coordinates or a fixed far distance needs `PLACE.k` / `siteFar()`.
