@@ -14,7 +14,7 @@ from scipy.spatial.transform import Rotation as Rot
 
 traj, adir, fdir, out = sys.argv[1:5]
 OW, OH = map(int, (sys.argv[sys.argv.index('--out-size') + 1] if '--out-size' in sys.argv else '1080x1920').split('x'))
-T = json.load(open(traj)); S = T['samples']; fovy = S[0]['cam']['fovy']
+T = json.load(open(traj)); S = T['samples']; fovy = S[0]['cam']['fovy']; k1 = T.get('k', 0)   # k: the lens's bulge (x·(1 + k·r²)), when the anchors come from a solve that measured it
 A = sorted(glob.glob(adir + '/*.jpg')); F = sorted(glob.glob(fdir + '/*.jpg')); assert len(A) == len(S), (len(A), len(S))
 
 
@@ -29,7 +29,9 @@ def cv_pose(c):   # Sanuk cam (three.js camera-to-world, YXZ) → OpenCV world�
 sift = cv2.SIFT_create(5000); flann = cv2.FlannBasedMatcher(dict(algorithm=1, trees=4), dict(checks=64))
 def feats(p, scale_to=None):
     im = cv2.imread(p, cv2.IMREAD_GRAYSCALE); kp, de = sift.detectAndCompute(im, None)
-    return np.float32([k.pt for k in kp]), de, im.shape[1], im.shape[0]
+    pts = np.float32([k.pt for k in kp]); h, w = im.shape[:2]
+    if k1: K = Kof(w, h); pts = cv2.undistortPoints(pts.reshape(-1, 1, 2), K, np.array([k1, 0, 0, 0.0]), None, K).reshape(-1, 2).astype(np.float32)
+    return pts, de, w, h
 def match(d1, d2, ratio=0.75):
     m = flann.knnMatch(d1, d2, k=2); return [(a.queryIdx, a.trainIdx) for a, b in (x for x in m if len(x) == 2) if a.distance < ratio * b.distance]
 
@@ -88,4 +90,4 @@ for s in S:
 print('vs anchors: position median %.3f m max %.3f m; angle median %.2f° max %.2f°' % (np.median(dp), max(dp), np.median(da), max(da)))
 print('reprojection: mean %.2f px (at 540 wide), worst %.2f' % (np.mean([r['err'] for r in res]), max(r['err'] for r in res)))
 f = OH / 2 / math.tan(math.radians(fovy) / 2)
-json.dump(dict(f=f, k=0.0, W=OW, H=OH, fps=T.get('fps', 30), frames=res), open(out, 'w'))
+json.dump(dict(f=f, k=k1, W=OW, H=OH, fps=T.get('fps', 30), frames=res), open(out, 'w'))

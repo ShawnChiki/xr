@@ -471,3 +471,11 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
   `--map`. Promise: tracked from 61 anchors, glass is `occ:false`, `cam.stand` 4.65 (upper landing).
 - Face blurs in busy scenes: site_video.py finds faces → `gate_faces.py` drops hits that aren't on a person (toys, lights) →
   `head_boxes.py` adds heads the detector missed → hand boxes for people half in frame → site_video.py --reuse → look at a sheet.
+
+## v0.73 Figures: a real skin, more looks, new ones at your hand
+- No more capsule primitives: `figSkinGeo(F, cell, relax)` always makes the body. Each part only writes the grid cells near it; `FIG_MELT[i]` is
+  how far part i melts into the rest, then the mesh is relaxed (Taubin). While posing it is redone coarse (0.017 of the height), fine on release.
+- Parts are referred to by index (painted dabs, `FIG_MELT`, `FIG_U`): only ever add parts at the END of `figCaps`' list.
+- `look.sh` = shading (`FIG_SHADES`, `figMaterial`; old `look.cel` still works), `look.pat` = colour layout (`FIG_PATS`, `figPattern`), `look.c2..c4` = its other colours.
+- Headset: `figBaseAt` = where a figure goes for a hand position (floor under the hand if within its height, else floating). `figTapPose` adds one past
+  the right hand; `FIG.fresh` is the one the next tap swaps until it is grabbed. `figGhost` = the see-through preview at the hand.
