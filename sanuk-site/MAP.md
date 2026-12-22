@@ -479,3 +479,8 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - `look.sh` = shading (`FIG_SHADES`, `figMaterial`; old `look.cel` still works), `look.pat` = colour layout (`FIG_PATS`, `figPattern`), `look.c2..c4` = its other colours.
 - Headset: `figBaseAt` = where a figure goes for a hand position (floor under the hand if within its height, else floating). `figTapPose` adds one past
   the right hand; `FIG.fresh` is the one the next tap swaps until it is grabbed. `figGhost` = the see-through preview at the hand.
+
+## v0.74 Timelapse start and stop
+- `TL.trim = {a, b}` (step numbers, b null = newest) is kept in the timelapse's meta record, so it syncs with the steps; nothing is deleted. `tlRange()` gives the clean range.
+- `tlScan()` reads the steps once (then only new ones): how much there was per step, sessions (a gap over 45 min), restarts (`fresh`: down to under 12 % of the most there was).
+- `tlMerged(steps, i)` = everything there at step i as one step; `tlMake` applies it for the start, `tlPeek` uses it for the two small pictures (design saved, replaced, put back).

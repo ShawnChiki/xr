@@ -343,7 +343,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '0.73';
+const VERSION = '0.74';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -10064,9 +10064,9 @@ function drawFigures(X, W){
 
 // a design's little preview for Files: its PHOTO picture, 150 px wide, as a JPEG
 const THUMB = {rtA:null, rt:null, img:new Map()};
-function designThumb(){
+function designThumb(w = 150){
   const d = PLACE.data; if (!d || !PLACE.tex || PLACE.id !== state.world.place || POST.busy) return null;
-  const w = 150, h = Math.round(150*d.h/d.w);
+  const h = Math.round(w*d.h/d.w);
   if (!THUMB.rt || THUMB.rt.height !== h){ if (THUMB.rt){ THUMB.rt.dispose(); THUMB.rtA.dispose(); }
     THUMB.rtA = new THREE.WebGLRenderTarget(w, h, {samples:4}); THUMB.rt = new THREE.WebGLRenderTarget(w, h, {depthBuffer:false}); }
   try {
@@ -10951,7 +10951,7 @@ async function tlFromCloud(wid, replace){   // bring the design's timelapse down
     const o = JSON.parse(await new Response(new Blob([buf]).stream().pipeThrough(new DecompressionStream('gzip'))).text());
     const now = await idbGet(tlKey(wid)); if (now && now.n && !replace) return false;   // steps arrived here meanwhile: keep them
     for (let i = 0; i < o.steps.length; i++) await idbSet(tlKey(wid, i), o.steps[i]); for (let i = o.steps.length; i < n; i++) await idbSet(tlKey(wid, i), null);
-    await idbSet(tlKey(wid), o.meta); w.tlUp = o.meta.n; if (TL.wid === wid){ Object.assign(TL, {n:0, bytes:0, t0:0, t1:0}, o.meta); TL.lastLy.clear(); TL.lastFg = ''; TL.lastLt = ''; }
+    await idbSet(tlKey(wid), o.meta); w.tlUp = o.meta.n; if (TL.wid === wid){ Object.assign(TL, {n:0, bytes:0, t0:0, t1:0, trim:null}, o.meta); TL.lastLy.clear(); TL.lastFg = ''; TL.lastLt = ''; }
     toast('Got this design’s timelapse from GitHub ('+o.meta.n+' steps)'); return true;
   } catch(e){ console.warn('timelapse from GitHub', e); toast("Couldn't get the timelapse ("+e.message+')'); return false; }
   finally { TLC.busy = false; requestUI(); } }
@@ -10959,7 +10959,7 @@ function tlTouch(L, ch){ if (!L.char && !TL.busy) TL.touched.add(L.id+'|'+ch.k);
 async function tlOpen(){   // the steps kept for the design you're in
   TL.wid = state.worldId; TL.touched.clear(); TL.lastLy.clear(); TL.lastFg = ''; TL.lastLt = '';
   for (const L of worldLayers()) for (const ch of L.chunks.values()) TL.touched.add(L.id+'|'+ch.k);   // the first step after opening holds everything
-  try { const m = await idbGet(tlKey(TL.wid)); Object.assign(TL, {n:0, bytes:0, t0:0, t1:0}, m || {}); } catch(e){ TL.n = 0; }
+  try { const m = await idbGet(tlKey(TL.wid)); Object.assign(TL, {n:0, bytes:0, t0:0, t1:0, trim:null}, m || {}); } catch(e){ TL.n = 0; }
   if (!TL.n && await tlFromCloud(TL.wid)){ try { Object.assign(TL, await idbGet(tlKey(TL.wid))); } catch(e){} }
   requestUI();
 }
@@ -10983,15 +10983,75 @@ async function tlCapture(){
   const lt = tlLightNow(); if (lt !== TL.lastLt){ fr.lt = JSON.parse(lt); TL.lastLt = lt; any = true; }
   if (!any) return;
   const js = JSON.stringify(fr), wid = TL.wid;
-  try { await idbSet(tlKey(wid, TL.n), js); TL.n++; TL.bytes += js.length; if (!TL.t0) TL.t0 = fr.t; TL.t1 = fr.t; await idbSet(tlKey(wid), {n:TL.n, bytes:TL.bytes, t0:TL.t0, t1:TL.t1}); } catch(e){ console.warn('timelapse step', e); }
+  try { await idbSet(tlKey(wid, TL.n), js); TL.n++; TL.bytes += js.length; if (!TL.t0) TL.t0 = fr.t; TL.t1 = fr.t; await idbSet(tlKey(wid), tlMeta()); } catch(e){ console.warn('timelapse step', e); }
 }
 function tlTick(dt){   // a step every 8 seconds that something changed (not mid-stroke)
   TL.tm += dt; if (TL.tm < 8 || stroke || TL.busy || exporting) return; TL.tm = 0;
   if (!['build','light','place'].includes(state.phase) && TL.wid === state.worldId) return;
   tlCapture();
 }
+const tlMeta = () => ({n:TL.n, bytes:TL.bytes, t0:TL.t0, t1:TL.t1, trim:TL.trim || null});
+// ---- which part of the steps the reel shows: TL.trim = {a, b} (b null: up to the newest). Nothing is thrown away; it is kept with the design's steps
+const tlRange = (n = TL.n) => { const t = TL.trim || {}, a = clamp(t.a || 0, 0, Math.max(0, n - 2)); return {a, b:Math.max(a + 1, t.b == null ? n - 1 : clamp(t.b, 0, n - 1))}; };
+let tlTrimT = 0;
+function tlSetTrim(a, b){ const n = TL.n; if (!isFinite(a)) a = 0; if (b != null && !isFinite(b)) b = null; a = clamp(Math.round(a), 0, Math.max(0, n - 2)); b = b == null || b >= n - 1 ? null : Math.max(a + 1, Math.round(b)); TL.trim = a === 0 && b == null ? null : {a, b};
+  clearTimeout(tlTrimT); const wid = TL.wid; tlTrimT = setTimeout(() => { if (TL.wid === wid && TL.n) idbSet(tlKey(wid), tlMeta()); }, 400); requestUI(); }
+// how much there was at each step, when each one was, where you stopped for a while (sessions) and where you wiped it and started over. Read once, then only the new steps
+const TL_SCAN = {key:null, at:0, busy:false, amt:[], t:[], sess:[], fresh:[], ch:new Map(), ly:new Map(), fg:0, max:0};
+async function tlSteps(wid, i0, i1){ const js = await Promise.all(Array.from({length:Math.max(0, i1 - i0)}, (_, k) => idbGet(tlKey(wid, i0 + k)))); return js.map(j => { try { return j ? JSON.parse(j) : null; } catch(e){ return null; } }); }
+async function tlScan(){
+  const S = TL_SCAN, wid = TL.wid, first = TL.t0; if (S.busy || !TL.n) return; const key = wid + '|' + first;
+  if (S.key !== key) Object.assign(S, {key, at:0, amt:[], t:[], sess:[], fresh:[], ch:new Map(), ly:new Map(), fg:0, max:0}); if (S.at >= TL.n) return;
+  S.busy = true;
+  try { while (S.at < TL.n && S.key === key){ const from = S.at, many = await tlSteps(wid, from, Math.min(TL.n, from + 32)); if (S.key !== key) return; for (const f of many){ const i = S.at;
+      if (f){ for (const [id, m] of Object.entries(f.ly || {})){ if (m) S.ly.set(id, (m.strokes || []).length); else { S.ly.delete(id); for (const k of [...S.ch.keys()]) if (k.startsWith(id + '|')) S.ch.delete(k); } }
+        for (const [k, c] of Object.entries(f.ch || {})) c ? S.ch.set(k, 1) : S.ch.delete(k); if (f.fg) S.fg = f.fg.length; }
+      let n = S.ch.size + S.fg; for (const v of S.ly.values()) n += v*0.6; const t = f ? f.t : S.t[i-1] || 0;
+      if (!i || t - S.t[i-1] > 45*60000) S.sess.push({a:i, t}); if (S.max >= 4 && n < S.max*0.12){ S.fresh.push(i); S.max = n; } S.max = Math.max(S.max, n);
+      S.amt.push(n); S.t.push(t); S.at++; } requestUI(); } }
+  finally { S.busy = false; requestUI(); }
+}
+function tlMerged(steps, i){   // steps 0 … i as one step: what was there at that moment
+  const M = {ch:{}, ly:{}}; for (let k = 0; k <= i; k++){ const f = steps[k]; if (!f) continue; for (const [id, m] of Object.entries(f.ly || {})){ M.ly[id] = m; if (!m) for (const q in M.ch) if (q.startsWith(id + '|')) delete M.ch[q]; }
+    for (const q in f.ch || {}) if (f.ch[q]) M.ch[q] = f.ch[q]; else delete M.ch[q]; if (f.fg) M.fg = f.fg; if (f.lt) M.lt = f.lt; }
+  for (const id in M.ly) if (!M.ly[id]) delete M.ly[id]; return M; }
+const TL_PEEK = {key:'', a:null, b:null};
+async function tlPeek(){   // small pictures of the first and last moment you picked: your design steps aside for a second, then comes back
+  if (TL.busy || TL.n < 2 || !PLACE.data) return; const {a, b} = tlRange(), wid = TL.wid;
+  TL.busy = true; TL.prog = 0; TL.peeking = true; requestUI(); await yieldNow(); let keep = null;
+  try { await saveLocal(true); keep = await idbGet('world:' + state.worldId); if (!keep) throw new Error('nothing saved yet');
+    const steps = []; for (let i = 0; i <= b; i += 32) steps.push(...await tlSteps(wid, i, Math.min(b + 1, i + 32)));
+    for (const [k, i] of [['a', a], ['b', b]]){ for (const L of worldLayers()) removeLayer(L); figRestore([]); tlApply(tlMerged(steps, i)); while (dirty.size) processRemesh(1e6);
+      const u = designThumb(300); if (u){ const im = new Image(); im.onload = () => requestUI(); im.src = u; TL_PEEK[k] = im; } }
+    TL_PEEK.key = wid + '|' + a + '|' + b;
+  } catch(e){ console.error(e); toast('Couldn’t show those moments: ' + (e.message || e)); }
+  finally { if (keep){ deserialize(JSON.parse(keep)); sceneDirty = false; } while (dirty.size) processRemesh(1e6); TL.touched.clear(); TL.busy = false; TL.peeking = false; requestUI(); }
+}
+const tlWhen = t => { if (!t) return ''; const d = new Date(t); return d.toLocaleDateString('en-GB', {day:'numeric', month:'short'}) + ' ' + String(d.getHours()).padStart(2, '0') + ':' + String(d.getMinutes()).padStart(2, '0'); };
+function tlTrimUI(X, y, W){   // the start and stop: a hill of how much there was, two sliders, one-tap picks
+  if (TL.n < 3) return y; tlScan(); const S = TL_SCAN, n = TL.n, {a, b} = tlRange(), h = 58, ready = S.at >= n && S.key === TL.wid + '|' + TL.t0;
+  txt('Start and stop', X, y + 10, 16, UI.label, 'left', 700); txt((b - a + 1) + ' of ' + n + ' steps', X + W, y + 10, 14, UI.yellow, 'right', 700); y += 22;
+  rr(X, y, W, h, 10, '#1b0f5c'); const px = i => X + 6 + (W - 12)*i/(n - 1);
+  if (ready){ const mx = Math.max(1, ...S.amt), top = i => y + h - 5 - (h - 14)*Math.sqrt(S.amt[i]/mx);
+    const hill = (i0, i1, col) => { g.beginPath(); g.moveTo(px(i0), y + h - 4); const st = Math.max(1, Math.floor((i1 - i0)/300)); for (let i = i0; i < i1; i += st) g.lineTo(px(i), top(i)); g.lineTo(px(i1), top(i1)); g.lineTo(px(i1), y + h - 4); g.closePath(); g.fillStyle = col; g.fill(); };
+    hill(0, n - 1, '#5b4bb0'); hill(a, b, '#34c759');
+    for (const s of S.sess.slice(1)){ g.fillStyle = 'rgba(255,255,255,0.45)'; g.fillRect(px(s.a) - 0.75, y + 4, 1.5, h - 8); } }
+  else txt('Reading the steps…', X + W/2, y + h/2 + 5, 13, UI.hint, 'center', 700);
+  g.fillStyle = '#ffd400'; g.fillRect(px(a) - 2, y - 2, 4, h + 4); g.fillStyle = '#ff2d95'; g.fillRect(px(b) - 2, y - 2, 4, h + 4); y += h + 20;
+  const when = i => ready ? tlWhen(S.t[i]) : 'step ' + (i + 1);
+  slider(X, y, W, 'Start', a, 0, n - 1, v => { const {b} = tlRange(); tlSetTrim(Math.min(v, b - 1), b); }, UI.yellow, when(a)); y += 54;
+  slider(X, y, W, 'Stop', b, 0, n - 1, v => { const {a} = tlRange(); tlSetTrim(a, Math.max(v, a + 1)); }, UI.pink, when(b)); y += 54;
+  const picks = [['Everything', 0, null]]; if (ready){ const fr = S.fresh[S.fresh.length - 1]; if (fr != null && fr < n - 1) picks.push(['Since my restart', fr, null]); const ls = S.sess[S.sess.length - 1]; if (S.sess.length > 1 && ls.a < n - 1) picks.push(['Last session', ls.a, null]); }
+  { const w = (W - 8*(picks.length - 1))/picks.length; if (picks.length > 1 || TL.trim){ picks.forEach(([l, p, q], i) => button(X + i*(w + 8), y, w, 38, l, a === p && b === n - 1, () => tlSetTrim(p, q), UI.green)); y += 46; } }
+  if (ready && S.sess.length > 2){ const list = S.sess.map((s, i) => ({...s, b:i + 1 < S.sess.length ? S.sess[i+1].a - 1 : n - 1, i})).filter(s => s.b > s.a).slice(-6), w3 = (W - 16)/3; txt('One session', X, y + 10, 14, UI.label, 'left', 700); y += 22;
+    list.forEach((s, i) => button(X + (i % 3)*(w3 + 8), y + Math.floor(i/3)*44, w3, 38, tlWhen(s.t), a === s.a && b === s.b, () => tlSetTrim(s.a, s.b), UI.violet)); y += Math.ceil(list.length/3)*44 + 4; }
+  const pk = TL_PEEK.key === TL.wid + '|' + a + '|' + b && TL_PEEK.a && TL_PEEK.b;
+  if (pk){ const w2 = (W - 8)/2, ih = Math.min(230, w2*TL_PEEK.a.height/Math.max(1, TL_PEEK.a.width)), iw = ih*TL_PEEK.a.width/Math.max(1, TL_PEEK.a.height); [[TL_PEEK.a, 'Start', '#ffd400'], [TL_PEEK.b, 'Stop', '#ff2d95']].forEach(([im, l, c], i) => { const x = X + i*(w2 + 8) + (w2 - iw)/2; if (im.complete && im.width) g.drawImage(im, x, y, iw, ih); g.strokeStyle = c; g.lineWidth = 3; g.strokeRect(x, y, iw, ih); }); y += ih + 12; }
+  else { button(X, y, W, 40, TL.peeking ? 'Looking…' : '👁 See these two moments', !!TL.peeking, () => tlPeek(), UI.blue); y += 48; }
+  if (b < n - 1){ para(['The reel still ends on your finished picture.'], X, y + 4, 12); y += 20; }
+  return y + 8; }
 async function tlClear(){ if (!TL.wid) await tlOpen(); for (let i = 0; i < TL.n; i++) try { await idbSet(tlKey(TL.wid, i), null); } catch(e){}
-  Object.assign(TL, {n:0, bytes:0, t0:0, t1:0}); TL.lastLy.clear(); TL.lastFg = ''; TL.lastLt = ''; for (const L of worldLayers()) for (const ch of L.chunks.values()) TL.touched.add(L.id+'|'+ch.k);
+  Object.assign(TL, {n:0, bytes:0, t0:0, t1:0, trim:null}); TL_SCAN.key = null; TL.lastLy.clear(); TL.lastFg = ''; TL.lastLt = ''; for (const L of worldLayers()) for (const ch of L.chunks.values()) TL.touched.add(L.id+'|'+ch.k);
   await idbSet(tlKey(TL.wid), {n:0, bytes:0, t0:0, t1:0}); toast('Timelapse cleared: it starts again from what is here now'); requestUI(); }
 function tlLightNow(){ const w = {...state.world}; delete w.place; delete w.locked; return JSON.stringify({w, l:lights.map(l => ({id:l.id, p:l.p, col:l.col, bright:l.bright, range:l.range}))}); }   // the sun, sky and lamps
 function tlLight(lt){ if (!lt) return; Object.assign(state.world, lt.w || {}); clearLights(); for (const ld of (lt.l || [])) makeLight(ld); applyWorld(); applyStage(); }
@@ -11082,9 +11142,9 @@ async function tlMake(){
     const flashN = ic ? Math.round(TL.flash*fps) : 0; for (let k = 0; k < flashN; k++) await emit(put(ic));
     // the replay: the site empty of your work, then each step added back
     for (const L of worldLayers()) removeLayer(L); figRestore([]); actors.visible = false;
-    const steps = []; for (let i = 0; i < N; i++){ const s = await idbGet(tlKey(wid, i)); if (s) steps.push(JSON.parse(s)); }
-    let at = -1; const cam = new THREE.PerspectiveCamera(60, W/H, 0.05, 3000);
-    if (TL.lights === 'history'){ const first = steps.find(s => s.lt); if (first) tlLight(first.lt); }   // lights as they were at the start (else: as they are now, all the way through)
+    const steps = []; for (let i = 0; i < N; i += 32) steps.push(...(await tlSteps(wid, i, Math.min(N, i + 32))).map(s => s || {}));
+    const {a:A, b:B} = tlRange(N); let at = -1; if (A > 0){ tlApply(tlMerged(steps, A)); while (dirty.size) processRemesh(1e6); at = A; }   // from your start: what was there by then, all at once const cam = new THREE.PerspectiveCamera(60, W/H, 0.05, 3000);
+    if (TL.lights === 'history' && !A){ const first = steps.find(s => s.lt); if (first) tlLight(first.lt); }   // lights as they were at the start (else: as they are now, all the way through)
     if (pic){ const hf = renderer.extensions.has('EXT_color_buffer_half_float') || renderer.extensions.has('EXT_color_buffer_float');
       rtA = new THREE.WebGLRenderTarget(W, H, {samples:4, type: hf ? THREE.HalfFloatType : THREE.UnsignedByteType}); rtB = new THREE.WebGLRenderTarget(W, H, {depthBuffer:false}); cv2 = document.createElement('canvas'); cv2.width = W; cv2.height = H; }
     else { er = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true}); er.setPixelRatio(1); er.setSize(W, H, false); er.outputColorSpace = THREE.SRGBColorSpace; er.toneMapping = renderer.toneMapping; er.toneMappingExposure = renderer.toneMappingExposure; er.shadowMap.enabled = true; }
@@ -11096,7 +11156,7 @@ async function tlMake(){
     if (TL.grade){ if (MIX.wid !== state.worldId) await mixLoad(); grade = MIX.layers.filter(l => l.type === 'adj' && l.vis && l.op > 0); }
     const gcv = grade.length ? canvasWH() : null;
     const shoot = (u, i, fu, first, vk) => {   // one frame of the build (i < 0: the empty site; vk: the video frame, already sought)
-      if (i >= 0) tlShowMe(steps[i].pose, steps[Math.min(steps.length - 1, i + 1)].pose, fu); else { TL_ME.g.visible = false; if (TL_ARM) TL_ARM.obj.visible = false; }
+      if (i >= 0) tlShowMe(steps[i].pose, steps[Math.min(B, i + 1)].pose, fu); else { TL_ME.g.visible = false; if (TL_ARM) TL_ARM.obj.visible = false; }
       let src;
       if (pic){
         if (camMode === 'video'){ vidGrab(); vidCamAt(vv, vk || 0, postCam); POST.tp = VID.tex; POST.matte = vidMatte(vv); }
@@ -11108,7 +11168,7 @@ async function tlMake(){
         for (let y = 0; y < H; y++) img.data.set(buf.subarray((H - 1 - y)*W*4, (H - y)*W*4), y*W*4);   // (GL rows run bottom-up)
         cv2.getContext('2d').putImageData(img, 0, 0); src = cv2; renderer.setRenderTarget(null);
       } else {
-        const s0 = steps[Math.max(0, i)], s1 = steps[Math.min(steps.length - 1, Math.max(0, i) + 1)];
+        const s0 = steps[Math.max(A, i)], s1 = steps[Math.min(B, Math.max(A, i) + 1)];
         if (camMode === 'orbit'){ const a = -0.6 + u*Math.PI*0.9; cam.fov = 50; cam.position.set(ctr.x + Math.sin(a)*rad, ctr.y + rad*0.45, ctr.z + Math.cos(a)*rad); cam.lookAt(ctr); }
         else { const P = tlPoseLerp(s0.pose, s1.pose, Math.max(0, fu), 'h'); cam.fov = 75; if (P){ cam.position.copy(P[0]); cam.quaternion.copy(P[1]); } TL_ME.head.visible = false; if (TL_ARM) TL_ARM.head.visible = false; }
         cam.updateProjectionMatrix(); cam.updateMatrixWorld(true);
@@ -11121,7 +11181,7 @@ async function tlMake(){
     if (titleN){ if (vv) await vidSeek((vt.a + 0.5)/fps); const site = canvasWH(); site.getContext('2d').drawImage(shoot(0, -1, 0, true, vt ? vt.a : 0), 0, 0, W, H);
       for (let k = 0; k < titleN; k++) await emit(put(site, c => tcDraw(c, RW, RH, {t:k/fps, rem:titleN - k, fps, p:k/titleN, safe:SAFE}))); }
     for (let f = 0; f < frames; f++){
-      const u = f/(frames - 1), x = u*(steps.length - 1), i = Math.min(steps.length - 1, Math.floor(x)), fu = x - i;
+      const u = f/(frames - 1), x = A + u*(B - A), i = Math.min(B, Math.floor(x)), fu = x - i;
       while (at < i){ at++; tlApply(steps[at]); }
       while (dirty.size) processRemesh(1e6);
       let vk = 0; if (vv){ vk = vframe(f); await vidSeek((vk + 0.5)/vv.fps); }
@@ -11164,6 +11224,7 @@ function drawTimelapse(X, W){
     else if (!TL.n && TLC.list){ const others = TLC.list.filter(c => c.tl && (!cw || c.gid !== cw.gid)).slice(0, 4);
       if (others.length){ para(['This design has no timelapse. These do:'], X, y + 6, 14); y += 30;
         for (const c of others){ button(X, y, W, 40, 'Open “'+c.name+'” ('+c.tl+' steps)', false, () => { const w = worldList.find(x => x.gid === c.gid); if (w && !w.cloud) openWorld(w.id); else if (w) syncTake(w).then(ok => ok && openWorld(w.id)); else ghOpen(c); }, UI.blue); y += 46; } } } }
+  y = tlTrimUI(X, y, W);
   txt('Camera', X, y + 10, 16, UI.label, 'left', 700); y += 24;
   const t3 = (W - 16)/3; [['photo','📷 The photo'], ['orbit','🔄 Circling'], ['me','👀 My eyes']].forEach(([id, n], i) => button(X + i*(t3 + 8), y, t3, 42, n, TL.cam === id, () => { TL.cam = id; requestUI(); }, UI.pink)); y += 52;
   if (vidList().length){ button(X, y, W, 42, '🎬 Over the site’s video' + (vidList().length > 1 ? ' (video ' + (clamp(VID.i, 0, vidList().length - 1) + 1) + ', pick it on the Video tab)' : ''), TL.cam === 'video', () => { TL.cam = 'video'; vidOpen(); requestUI(); }, UI.pink); y += 50;
@@ -11191,7 +11252,7 @@ function drawTimelapse(X, W){
     else { const t3b = (W - 16)/3; BODY_STYLES.forEach(([id, n], i) => button(X + (i%3)*(t3b + 8), y + Math.floor(i/3)*46, t3b, 40, n, state.myArm === id, () => setMyArm(id), UI.violet)); y += 96;
       para(['Your head and hands pose it; its arms stretch', 'to reach your controllers.'], X, y + 4, 13); y += 50; } }
   y += 4;
-  if (TL.busy){ button(X, y, W, 50, 'Making it… '+Math.round(TL.prog*100)+'%  (tap to stop)', true, () => { TL.cancel = true; }, UI.red); y += 60; }
+  if (TL.busy && !TL.peeking){ button(X, y, W, 50, 'Making it… '+Math.round(TL.prog*100)+'%  (tap to stop)', true, () => { TL.cancel = true; }, UI.red); y += 60; }
   else { button(X, y, W, 50, '🎬 Make the timelapse video', true, () => tlMake(), UI.green); y += 60; }
   if (TL.ready && (lastSave || lastMP4)){ button(X, y, W, 44, TOUCH() ? '📲 Save to Photos' : '💾 Save the video again', false, () => saveMP4(), UI.blue); y += 52; }
   button(X, y, W, 38, 'Start over (forget the steps)', state.confirm === 'tlclear', () => { if (state.confirm !== 'tlclear'){ state.confirm = 'tlclear'; toast('Tap again to forget the steps kept for this design'); requestUI(); return; } state.confirm = null; tlClear(); }, UI.off); y += 46;
