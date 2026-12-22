@@ -503,3 +503,8 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 ## v0.77 Arrow keys flip photos; Lantern Atrium video1
 - ← → on PHOTO › Photo (computer) and in the Live picture = `setPlaceView(±1)`; the Video tab's frame stepping was there already.
 - `site_video.py --every 2` looks for faces on every second frame. A `--map` that ends before the source does no longer hangs.
+
+## v0.78 The sun's position and aim go together; Lantern Atrium video2
+- `applyStage()` runs every frame and put `sun.position` back to 50 m from the origin while `sun.target` stayed on the sculpture: the direction was wrong the further the work
+  was from the origin (patches in the relight pass). `sunAim()` now moves both; `sun.userData.fit` = the live shadow's sun, `sun.userData.hold` = a timelapse is using its own.
+- In tests, call `placeDefaults(); applyWorld()` after switching a site by hand, or it keeps the last site's sun.
