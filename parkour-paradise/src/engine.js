@@ -30,7 +30,8 @@ const KINDS = {
   ladder: { name: 'Ladder', sym: 'flat' }, dome: { name: 'Dome', sym: 'up' }, ball: { name: 'Ball', sym: 'all' }, cone: { name: 'Cone', sym: 'up' }, pyramid: { name: 'Pyramid', sym: 'up' },
   deck: { name: 'Path', sym: 'all' }, guard: { name: 'Handrail', sym: 'flat' }, flight: { name: 'Open stairs', sym: 'side' }, slope: { name: 'Stair rail', sym: 'side' }, leg: { name: 'Leg', sym: 'all' },
   truss: { name: 'Truss', sym: 'flat' }, net: { name: 'Net', sym: 'flat' }, holds: { name: 'Climbing holds', sym: 'side' }, elbow: { name: 'Pipe bend', sym: 'elbow' }, tee: { name: 'Pipe branch', sym: 'tee' },
-  clear: { name: 'Keep clear', sym: 'all' },
+  duct: { name: 'Square duct', sym: 'x' }, delbow: { name: 'Duct bend', sym: 'elbow' }, dtee: { name: 'Duct branch', sym: 'tee' }, grille: { name: 'Vent grille', sym: 'x' },
+  door: { name: 'Way in', sym: 'all' }, clear: { name: 'Keep clear', sym: 'all' },
 };
 const KIND_LIST = Object.keys(KINDS);
 const SYMS = {}; for (const s of ['all', 'x', 'y', 'z', 'up', 'side', 'arch', 'flat', 'elbow', 'tee']) SYMS[s] = SIGNED.filter((M) => s === 'all' ? true : s === 'x' ? M[0] : s === 'y' ? M[4] : s === 'z' ? M[8] : s === 'up' ? M[4] === 1
@@ -67,28 +68,34 @@ function shapeGeos(k, w, h, d) {   // one or more geometries filling a w x h x d
   if (k === 'holds') { const out = [], rnd = mulberry32(Math.round(w * 97 + h * 31)), n = Math.round(w * h * 1.6); for (let i = 0; i < n; i++) { const r = 0.09 + rnd() * 0.09, x = r + ((i * 0.618) % 1) * (w - 2 * r), y = r + ((i + 0.5) / n) * (h - 2 * r); out.push(new THREE.SphereGeometry(r, 7, 5).scale(1, 0.8, Math.min(1, d / r)).translate(x, y, 0)); } return out; }
   if (k === 'elbow') { const r = 0.375 * Math.min(h, 1), pts = []; for (let i = 0; i <= 8; i++) { const t = (i / 8) * Math.PI / 2; pts.push(new THREE.Vector3(w - (w / 2) * Math.sin(t), h / 2, d - (d / 2) * Math.cos(t))); } const out = [new THREE.TubeGeometry(new THREE.CatmullRomCurve3(pts), 10, r, 16)]; for (const [x, z, t] of [[w - 0.045, d / 2, 0], [w / 2, d - 0.045, 1]]) { const c = new THREE.CylinderGeometry(0.45, 0.45, 0.09, 18); t ? c.rotateX(Math.PI / 2) : c.rotateZ(Math.PI / 2); out.push(c.translate(x, h / 2, z)); } return out; }
   if (k === 'tee') { const r = 0.375 * Math.min(h, 1), out = [rod([0, h / 2, d / 2], [w, h / 2, d / 2], r, 16), rod([w / 2, h / 2, d / 2], [w / 2, h / 2, d], r, 16)]; for (const [x, z, t] of [[0.045, d / 2, 0], [w - 0.045, d / 2, 0], [w / 2, d - 0.045, 1]]) { const c = new THREE.CylinderGeometry(0.45, 0.45, 0.09, 18); t ? c.rotateX(Math.PI / 2) : c.rotateZ(Math.PI / 2); out.push(c.translate(x, h / 2, z)); } return out; }
+  if (k === 'duct' || k === 'delbow' || k === 'dtee') { const m = Math.min(h, 1) * 0.11, B = (x0, y0, z0, x1, y1, z1) => moved(new THREE.BoxGeometry(x1 - x0, y1 - y0, z1 - z0), (x0 + x1) / 2, (y0 + y1) / 2, (z0 + z1) / 2), e = 0.03, rx = (x) => B(x - 0.035, e, e, x + 0.035, h - e, d - e), rz = (z) => B(e, e, z - 0.035, w - e, h - e, z + 0.035);
+    if (k === 'duct') { const n = Math.max(1, Math.round(w / 2)), out = [B(0, m, m, w, h - m, d - m)]; for (let i = 0; i <= n; i++) out.push(rx(clamp((i * w) / n, 0.035, w - 0.035))); return out; }
+    if (k === 'dtee') return [B(0, m, m, w, h - m, d - m), B(m, m + 0.002, d / 2, w - m, h - m - 0.002, d), rx(0.035), rx(w - 0.035), rz(d - 0.035)];
+    const s = new THREE.Shape(), R0 = m, R1 = w - m; for (let i = 0; i <= 8; i++) { const t = (i / 8) * Math.PI / 2, x = w - R1 * Math.sin(t), z = d - R1 * Math.cos(t); i ? s.lineTo(x, z) : s.moveTo(x, z); } for (let i = 8; i >= 0; i--) { const t = (i / 8) * Math.PI / 2; s.lineTo(w - R0 * Math.sin(t), d - R0 * Math.cos(t)); } s.closePath(); const g = new THREE.ExtrudeGeometry(s, { depth: h - 2 * m, bevelEnabled: false }); g.rotateX(Math.PI / 2); g.translate(0, h - m, 0); return [g, rx(w - 0.035), rz(d - 0.035)]; }
+  if (k === 'grille') { const out = [], n = Math.max(2, Math.round(h / 0.13)); for (let i = 0; i < n; i++) out.push(moved(new THREE.BoxGeometry(w, (h / n) * 0.55, d), w / 2, ((i + 0.5) * h) / n, d / 2)); return out; }
+  if (k === 'door') return [moved(new THREE.BoxGeometry(w, Math.min(h, 0.06), d), w / 2, 0.03, d / 2)];
   return [];
 }
 function rod(a, b, r, seg = 7) { const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), v = B.clone().sub(A), L = v.length(), g = new THREE.CylinderGeometry(r, r, L, seg); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.divideScalar(L || 1))); return g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); }
-// ---------- colours: '#fefefe' is Rainbow: it takes the colour of its level (paths) or of its own network (pipes) when it grows
+// ---------- colours: '#fefefe' is Rainbow: it takes the piece's own colour from the scheme when it grows (colour.js)
+const SLOT = { deck: 1, flight: 1, slope: 2, truss: 2, guard: 2 }, slotOf = (s, pipe) => (pipe ? 0 : SLOT[s.k] || 3);
 const TINT = '#fefefe', RAINBOW = ['#E8212B', '#FF7A00', '#FFD400', '#8EDB1D', '#19B34A', '#00C2B8', '#1FA8FF', '#1E5BFF', '#7A2BFF', '#E01FC4', '#FF2D95'];
-const PIPES = ['bar', 'elbow', 'tee'], allPipes = (I) => I.shapes.length > 0 && I.shapes.every((s) => PIPES.includes(s.k)), DRESS = ['guard', 'leg'], THIN = ['slope', 'truss', 'net', 'ladder', 'guard'];   // (THIN: drawn without ink lines, which would swallow them)
-const rainbowFor = (b) => { const I = infoOf(partById(b.m)); return RAINBOW[allPipes(I) ? ((b.g || 0) * 3) % 11 : ((Math.floor(b.p[1] / 2) % 11) + 11) % 11]; };
+const DUCTS = ['duct', 'delbow', 'dtee'], PIPES = ['bar', 'elbow', 'tee', ...DUCTS, 'grille', 'door'], isDuct = (I) => I.shapes.some((s) => DUCTS.includes(s.k)), pipeKind = (I) => (!allPipes(I) ? 0 : isDuct(I) ? 2 : 1), allPipes = (I) => I.shapes.length > 0 && I.shapes.every((s) => PIPES.includes(s.k)), DRESS = ['guard', 'leg', 'door'], FITTED = [...DRESS, 'slope'], THIN = ['slope', 'truss', 'net', 'ladder', 'guard'];   // (THIN: drawn without ink lines, which would swallow them)
 const dimsOf = (s) => s.hi.map((v, i) => (v - s.lo[i]) / SUB);
 const _m4 = new THREE.Matrix4();
 const rotM4 = (r) => { const R = ROTS[r]; return new THREE.Matrix4().set(R[0], R[1], R[2], 0, R[3], R[4], R[5], 0, R[6], R[7], R[8], 0, 0, 0, 0, 1); };
 const LIFT = 0.0015;   // each shape in a part is a hair bigger than the one before it, so where two share a surface the later one shows cleanly
-function addShape(out, s, off, lift = 0, live = false) {
+function addShape(out, s, off, lift = 0, live = false, slot = 0) {
   const D3 = dimsOf(s), L = rotSize(INV[s.r || 0], D3), col = s.c === TINT ? (live ? { r: 2, g: 2, b: 2 } : new THREE.Color(PIPES.includes(s.k) ? '#1FA8FF' : '#FFD400')) : new THREE.Color(s.c), R = rotM4(s.r || 0);
   for (let g of shapeGeos(s.k, L[0], L[1], L[2])) {
     g = toCreasedNormals(g, 0.6); g.translate(-L[0] / 2, -L[1] / 2, -L[2] / 2); g.applyMatrix4(R); if (lift) g.scale(...D3.map((v) => (v + lift * 2) / v));
     g.translate(...[0, 1, 2].map((i) => (s.lo[i] + s.hi[i]) / 2 / SUB - off[i])); if (g.index) g = g.toNonIndexed();
-    const P = g.attributes.position.array, N = g.attributes.normal.array; for (let i = 0; i < P.length; i++) { out.p.push(P[i]); out.n.push(N[i]); } const thin = THIN.includes(s.k) ? 1 : 0; for (let i = 0; i < P.length / 3; i++) { out.c.push(col.r, col.g, col.b); out.t.push(thin); } g.dispose();
+    const P = g.attributes.position.array, N = g.attributes.normal.array; for (let i = 0; i < P.length; i++) { out.p.push(P[i]); out.n.push(N[i]); } const thin = THIN.includes(s.k) ? 1 : 0; for (let i = 0; i < P.length / 3; i++) { out.c.push(col.r, col.g, col.b); out.t.push(thin); out.s.push(slot); } g.dispose();
   }
 }
 function geoOf(shapes, off = [0, 0, 0], live = false) {   // live: for grown pieces, where handrails and legs are added afterwards (dress.js)
-  const o = { p: [], n: [], c: [], t: [] }; shapes.forEach((s, i) => { if (s.k !== 'clear' && !(live && DRESS.includes(s.k))) addShape(o, s, off, Math.min(i, 12) * LIFT, live); });
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3)); g.setAttribute('thinA', new THREE.Float32BufferAttribute(o.t, 1)); return g;
+  const pipe = shapes.length > 0 && shapes.every((s) => PIPES.includes(s.k)), o = { p: [], n: [], c: [], t: [], s: [] }; shapes.forEach((s, i) => { if (s.k !== 'clear' && !(live && FITTED.includes(s.k))) addShape(o, s, off, Math.min(i, 12) * LIFT, live, live ? slotOf(s, pipe) : 0); });
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3)); g.setAttribute('thinA', new THREE.Float32BufferAttribute(o.t, 1)); if (live) g.setAttribute('slot', new THREE.Float32BufferAttribute(o.s, 1)); return g;
 }
 // ---------- what a part takes up ----------
 function cellIn(s, x, y, z) {   // sloping things only fill the cells their slope runs through
@@ -102,11 +109,13 @@ function infoOf(part) {
   for (const k of pos.keys()) neg.delete(k);
   const all = [...pos.values(), ...neg.values()], off = [0, 1, 2].map((i) => (all.length ? Math.min(...all.map((c) => c[i])) : 0)), size = [0, 1, 2].map((i) => (all.length ? Math.max(...all.map((c) => c[i])) + 1 - off[i] : 1));
   const rel = (M) => [...M.values()].map((c) => c.map((v, i) => v - off[i]));
-  I = { off, size, pos: rel(pos), neg: rel(neg), empty: !pos.size, geo: geoOf(S0, off), live: geoOf(S0, off, true), liveW: null, rc: [], sym: null, shapes: S0, key }; if (INFO2.size > 400) INFO2.clear(); INFO2.set(key, I); INFO.set(S0, I); return I;
+  const bx = (s) => [s.lo.map((v) => Math.floor(v / SUB)), s.hi.map((v) => Math.ceil(v / SUB))], decks = [], doors = []; for (const s of S0) { const [a, b] = bx(s); if (s.k === 'deck') { const y = Math.floor((s.hi[1] - 1) / SUB); for (let x = a[0]; x < b[0]; x++) for (let z = a[2]; z < b[2]; z++) decks.push([x, y, z]); }
+    if (s.k === 'door') { const ax = s.hi[0] - s.lo[0] < s.hi[2] - s.lo[2] ? 0 : 2, up = (s.lo[ax] + s.hi[ax]) / 2 / SUB > off[ax] + size[ax] / 2 ? 1 : -1, y = Math.floor((s.lo[1] - 1) / SUB), d = { in: [], out: [] }, t = 2 - ax; for (let q = a[t]; q < b[t]; q++) { const c = [0, y, 0]; c[t] = q; c[ax] = a[ax]; d.in.push(c.map((v, i) => v - off[i])); c[ax] += up; d.out.push(c.map((v, i) => v - off[i])); } doors.push(d); } }
+  I = { off, size, decks: decks.map((c) => c.map((v, i) => v - off[i])), doors, open: !doors.length && S0.some((s) => s.k === 'guard'), pos: rel(pos), neg: rel(neg), empty: !pos.size, geo: geoOf(S0, off), live: geoOf(S0, off, true), liveW: null, rc: [], sym: null, shapes: S0, key }; if (INFO2.size > 400) INFO2.clear(); INFO2.set(key, I); INFO.set(S0, I); return I;
 }
 function turned(I, r) {   // its cells after a turn, measured from the turned lowest corner
   if (I.rc[r]) return I.rc[r]; const s = I.size, sr = rotSize(r, s), f = (c) => mv(ROTS[r], c.map((v, i) => 2 * v + 1 - s[i])).map((v, i) => (v + sr[i] - 1) / 2);
-  return (I.rc[r] = { size: sr, pos: I.pos.map(f), neg: I.neg.map(f) });
+  return (I.rc[r] = { size: sr, pos: I.pos.map(f), neg: I.neg.map(f), decks: I.decks.map(f), doors: I.doors.map((d) => ({ in: d.in.map(f), out: d.out.map(f) })) });
 }
 // The turns and mirrors (keeping up as up) that leave the whole part looking the same, so a joint shown on one side counts on its matching sides.
 function symOf(I) {
@@ -169,7 +178,7 @@ function antiHit(X, at) {   // would placing X finish a forbidden arrangement? (
   return null;
 }
 // ---------- growing ----------
-const G = { hole: null, keep: null, on: false, occ: null, res: null, at: null, front: [], rng: null, n: 0, msg: '', fails: 0 };
+const G = { cnt: new Map(), want: new Map(), deckAt: new Map(), hole: null, keep: null, on: false, occ: null, res: null, at: null, front: [], rng: null, n: 0, msg: '', fails: 0 };
 // ---------- full bleed: only what the picture's square can see gets built, plus a little past its edges
 function inFrame(x, y, z, m = 0) { const F = S.gFr; if (!F || !F.length) return true; const a = (F[0] * Math.PI) / 180, e = (F[1] * Math.PI) / 180, dx = x - F[4], dy = y - F[5], dz = z - F[6], u = dx * Math.cos(a) - dz * Math.sin(a), v = -dx * Math.sin(a) * Math.sin(e) + dy * Math.cos(e) - dz * Math.cos(a) * Math.sin(e); return Math.abs(u) < F[2] / 2 + m && Math.abs(v) < F[2] / F[3] / 2 + m; }
 const bleedR = () => Math.ceil(S.gFr[2] * (S.gFr[3] < 1 ? 1 / S.gFr[3] : 1) * 1.5 + 12 + S.gExt * 1.8);
@@ -178,27 +187,27 @@ const inBox = (T, p, B, up = 0) => (!B.bleed || inFrame(p[0] + T.size[0] / 2, p[
 function putPiece(b, onAdd) {
   const i = D.park.length; D.park.push(b); trackPiece(b, i); G.n++; if (onAdd) onAdd(b, i);
 }
-function trackPiece(b, i) { const B = pieceBox(b); if (!B) return; for (const c of B.T.pos) G.occ.set(ck(c[0] + b.p[0], c[1] + b.p[1], c[2] + b.p[2]), i); for (const c of B.T.neg) G.res.set(ck(c[0] + b.p[0], c[1] + b.p[1], c[2] + b.p[2]), i); G.at.set(atKey(b.m, B.c2), b.r); const n = (learn().rel.get(b.m) || []).length; G.front.push({ b, c2: B.c2, rem: Array.from({ length: n }, (_, k) => k) }); }
+function trackPiece(b, i) { const B = pieceBox(b); if (!B) return; for (const c of B.T.pos) G.occ.set(ck(c[0] + b.p[0], c[1] + b.p[1], c[2] + b.p[2]), i); for (const c of B.T.neg) G.res.set(ck(c[0] + b.p[0], c[1] + b.p[1], c[2] + b.p[2]), i); G.at.set(atKey(b.m, B.c2), b.r); if (!allPipes(B.I) && ROTS[b.r][4] === 1) { for (const c of B.T.decks) G.deckAt.set(cellAdd(c, b.p), i); for (const d of B.T.doors) d.out.forEach((c, k) => { const o = cellAdd(c, b.p); if (!G.want.has(o)) G.want.set(o, []); G.want.get(o).push(cellAdd(d.in[k], b.p)); }); } const n = (learn().rel.get(b.m) || []).length; G.cnt.set(b.m, (G.cnt.get(b.m) || 0) + 1); G.front.push({ b, c2: B.c2, rem: Array.from({ length: n }, (_, k) => k) }); }
 function families(L) {   // parts that can reach each other through joints. Paths and pipes are two families, grown one after the other
-  const ids = [...L.rel.keys()].filter((id) => { const p = partById(id); return p && p.on !== false && p.w > 0; }), seen = new Set(), out = []; for (const id of ids) { if (seen.has(id)) continue; const q = [id], f = []; seen.add(id); while (q.length) { const m = q.pop(); f.push(m); for (const e of L.rel.get(m) || []) if (ids.includes(e.b) && !seen.has(e.b)) { seen.add(e.b); q.push(e.b); } } out.push({ ids: f, w: f.reduce((n, m) => n + partById(m).w, 0), vol: Math.max(...f.map((m) => infoOf(partById(m)).pos.length)) }); }
+  const ids = [...L.rel.keys()].filter((id) => { const p = partById(id); return p && p.on !== false && p.w > 0; }), seen = new Set(), out = []; for (const id of ids) { if (seen.has(id)) continue; const q = [id], f = []; seen.add(id); while (q.length) { const m = q.pop(); f.push(m); for (const e of L.rel.get(m) || []) if (ids.includes(e.b) && !seen.has(e.b)) { seen.add(e.b); q.push(e.b); } } out.push({ ids: f, w: f.reduce((n, m) => n + (ender(infoOf(partById(m))) ? 0 : partById(m).w), 0), vol: Math.max(...f.map((m) => infoOf(partById(m)).pos.length)) }); }
   return out.sort((x, y) => y.vol - x.vol);
 }
 function growStart(onAdd) {   // hand-placed pieces stay; everything grown before goes, and it grows again around them
   const L = learn(); S.gFace = ((Math.round((S.pAz - 45) / 90) % 4) + 4) % 4; if (S.gBleed) S.gFr = [S.pAz, S.pProj === 'iso' ? S.pEl : Math.max(20, S.pEl), S.pZoom * (S.pProj === 'iso' ? 1 : 1.5), S.pShape, S.pX, S.pY, S.pZ];
   D.park = D.park.filter((b) => b.h && partById(b.m)).map((b) => { const T = pieceBox(b).T, y = S.gGround ? groundUnder(T, b.p) : -999; return b.p[1] < y ? { ...b, p: [b.p[0], y, b.p[2]] } : b; });
-  Object.assign(G, { on: true, occ: new Map(), res: new Map(), at: new Map(), front: [], rng: mulberry32(S.gSeed * 9973 + 17), n: 0, msg: '', blocked: 0, fi: -1, nets: 0, fams: families(L), hole: null, keep: null }); S.gExt = 0; D.park.forEach(trackPiece);
+  Object.assign(G, { on: true, occ: new Map(), res: new Map(), at: new Map(), want: new Map(), deckAt: new Map(), cnt: new Map(), front: [], rng: mulberry32(S.gSeed * 9973 + 17), n: 0, msg: '', blocked: 0, fi: -1, nets: 0, fams: families(L), hole: null, keep: null }); S.gExt = 0; D.park.forEach(trackPiece);
   if (!G.fams.length) { G.on = false; G.msg = L.rel.size ? 'Every joined part is switched off.' : 'Nothing connects yet. Put parts side by side in Connect first.'; return; }
   const tw = G.fams.reduce((n, f) => n + f.w, 0); for (const f of G.fams) f.share = Math.ceil((Math.max(0, S.gMax - D.park.length) * f.w) / tw); nextFamily(onAdd);
 }
 const warpNeed = () => (WP.on && S.gBleed && S.gFr ? Math.min(15, Math.ceil(WP.max / 3) * 3) : 0);
 function growRing() {   // keeps the park as it is and grows a wider border round it, for when the warp pulls the edges into the picture
   const L = learn(), old = S.gExt, z = S.gFr[2], area = (e) => (z + 2 * (5 + e)) ** 2; S.gExt = warpNeed(); warpBuild(); const fams = families(L); for (const f of fams) f.share = Math.ceil(D.park.filter((b) => f.ids.includes(b.m)).length * (area(S.gExt) / area(old) - 1) * 1.25) + 10;
-  Object.assign(G, { on: true, occ: new Map(), res: new Map(), at: new Map(), front: [], rng: mulberry32(S.gSeed * 6151 + S.gExt), n: 0, msg: '', blocked: 0, fi: -1, nets: D.park.reduce((n, b) => Math.max(n, (b.g || 0) + 1), 0), fams, hole: old, keep: new Set(D.park) }); D.park = D.park.slice(); D.park.forEach(trackPiece); G.redo = true; if (!fams.length) G.on = false; else nextFamily();
+  Object.assign(G, { on: true, occ: new Map(), res: new Map(), at: new Map(), want: new Map(), deckAt: new Map(), cnt: new Map(), front: [], rng: mulberry32(S.gSeed * 6151 + S.gExt), n: 0, msg: '', blocked: 0, fi: -1, nets: D.park.reduce((n, b) => Math.max(n, (b.g || 0) + 1), 0), fams, hole: old, keep: new Set(D.park) }); D.park = D.park.slice(); D.park.forEach(trackPiece); G.redo = true; if (!fams.length) G.on = false; else nextFamily();
 }
 function nextFamily(onAdd) {   // set out this family's starting pieces
-  const f = G.fams[++G.fi]; if (!f) { G.on = false; return false; } f.upTo = D.park.length + f.share; let kept = G.fi ? [] : G.front.slice(); if (G.hole !== null) { G.front = []; const all = new Map(G.occ); D.park.forEach((b, i) => { if (f.ids.includes(b.m)) trackPiece(b, i); }); G.occ = all; kept = G.front; } G.front = kept; const B = growBox(), P = Math.max(1, S.gSnap), pipes = f.ids.every((id) => allPipes(infoOf(partById(id)))), first = f.ids.includes(S.gFirst) ? S.gFirst : null, want = G.hole !== null ? 40 : Math.max(kept.length ? 0 : 1, (pipes ? Math.ceil(S.gStarts * 0.6) : S.gStarts) - (kept.length ? 1 : 0)), done = [];
-  for (let s = 0, tries = 0; s < want && tries < 1600; tries++) { const id = first || (pipes ? f.ids.reduce((a, b) => (partById(b).w > partById(a).w ? b : a)) : f.ids[Math.floor(G.rng() * f.ids.length)]), I = infoOf(partById(id)); let r = YAWS[Math.floor(G.rng() * 4)]; if (pipes) { const long = I.size.indexOf(Math.max(...I.size)); r = long === 0 ? RZ : long === 2 ? RX : 0; }   // (pipes come up out of the ground)
-    const T = turned(I, r), z = T.size, one = want === 1 && !S.gBleed, snap = (v) => (pipes ? Math.floor(v / P) * P + Math.floor(P / 2) + 1 : Math.floor(v / P) * P), p = [0, 1, 2].map((k) => (k === 1 ? (S.gGround ? 0 : -Math.floor(z[1] / 2)) : one ? -Math.floor(z[k] / 2) : snap(B.lo[k] + G.rng() * Math.max(1, B.hi[k] - B.lo[k] - z[k] + 1))));
+  const f = G.fams[++G.fi]; if (!f) { G.on = false; return false; } f.upTo = D.park.length + f.share; let kept = G.fi ? [] : G.front.slice(); if (G.hole !== null) { G.front = []; const all = new Map(G.occ); D.park.forEach((b, i) => { if (f.ids.includes(b.m)) trackPiece(b, i); }); G.occ = all; kept = G.front; } G.front = kept; const B = growBox(), P = Math.max(1, S.gSnap), pipes = f.ids.every((id) => allPipes(infoOf(partById(id)))), duct = pipes && isDuct(infoOf(partById(f.ids[0]))), first = f.ids.includes(S.gFirst) ? S.gFirst : null, want = G.hole !== null ? 40 : Math.max(kept.length ? 0 : 1, (pipes ? Math.ceil(S.gStarts * (duct ? 0.35 : 0.5)) : S.gStarts) - (kept.length ? 1 : 0)), done = [];
+  for (let s = 0, tries = 0; s < want && tries < 1600; tries++) { const id = first || (pipes ? f.ids.reduce((a, b) => (!ender(infoOf(partById(b))) && (ender(infoOf(partById(a))) || partById(b).w * infoOf(partById(b)).pos.length > partById(a).w * infoOf(partById(a)).pos.length) ? b : a)) : f.ids[Math.floor(G.rng() * f.ids.length)]), I = infoOf(partById(id)); let r = YAWS[Math.floor(G.rng() * 4)]; if (pipes) { const long = I.size.indexOf(Math.max(...I.size)); r = long === 0 ? RZ : long === 2 ? RX : 0; }   // (pipes come up out of the ground)
+    const T = turned(I, r), z = T.size, one = want === 1 && !S.gBleed, snap = (v) => (pipes ? Math.floor(v / P) * P + Math.floor(P / 2) + (duct ? 0 : 1) : Math.floor(v / P) * P), p = [0, 1, 2].map((k) => (k === 1 ? (S.gGround ? 0 : -Math.floor(z[1] / 2)) : one ? -Math.floor(z[k] / 2) : snap(B.lo[k] + G.rng() * Math.max(1, B.hi[k] - B.lo[k] - z[k] + 1))));
     if (S.gBleed && !inFrame(p[0] + z[0] / 2, groundAt(p[0], p[2]), p[2] + z[2] / 2, 1 + (G.hole !== null ? S.gExt + 3 : 0))) continue; if (G.hole !== null && inFrame(p[0] + z[0] / 2, groundAt(p[0], p[2]) + 1, p[2] + z[2] / 2, 5 + G.hole)) continue; const far = done.length && tries < 900 ? Math.min(...done.map((q) => Math.hypot(q[0] - p[0], q[2] - p[2]))) : 99; if (far < (S.gBleed ? S.gFr[2] * 0.95 : S.gW * 0.8) / Math.sqrt(G.hole !== null ? S.gStarts * (pipes ? 0.6 : 1) : want)) continue;
     if (tiered()) { p[1] = groundUnder(T, p); if (!S.gBleed && S.gTier !== 'steps' && tries < 500 && p[1] !== (s % S.gTierN) * S.gRise) continue; if (T.pos.some((c) => !c[1] && groundAt(c[0] + p[0], c[2] + p[2]) !== p[1])) continue; }   // (each start wholly on one platform)
     if (fits(G, id, r, p, S.gGround ? 2 : 0) && inBox(T, p, B)) { putPiece({ m: id, r, p, g: G.nets++ }, onAdd); done.push(p); s++; } }
@@ -213,7 +222,8 @@ function pickFront() {   // which piece grows next: how the whole thing spreads
 function canJoin(L, b, bc2, e) {   // would joint e of piece b work here? → where the new piece goes, or null
   const r = MUL[b.r][e.rr], o = mv(ROTS[b.r], e.off), c2 = bc2.map((v, k) => v + o[k]), I = infoOf(partById(e.b)), T = turned(I, r), p = c2.map((v, k) => (v - T.size[k]) / 2), pipe = allPipes(I);
   if (!p.every(Number.isInteger) || !inBox(T, p, growBox(), pipe ? 4 : 0) || !fits(G, e.b, r, p, S.gGround ? 2 : 0)) return null; if (G.hole !== null && inFrame(p[0] + T.size[0] / 2, p[1] + 1, p[2] + T.size[2] / 2, 5 + G.hole)) return null;
-  if (S.gStrict) for (const c of T.pos) for (const d of DIRS) { const q = G.occ.get(ck(c[0] + p[0] + d[0], c[1] + p[1] + d[1], c[2] + p[2] + d[2])); if (q === undefined) continue; const Q = D.park[q], QB = pieceBox(Q); if (allPipes(QB.I) !== pipe || (!d[1] && Q.p[1] === p[1] && (isCourt(QB.I) || isCourt(I)))) continue; if (!L.keys.has(jointKey(Q, QB, e.b, r, c2))) return null; }   // (pipes may brush past paths, and paths may run along the side of a big platform)
+  if (!pipe && !doorsClear(I, T, r, p)) return null;
+  if (S.gStrict) for (const c of T.pos) for (const d of DIRS) { const q = G.occ.get(ck(c[0] + p[0] + d[0], c[1] + p[1] + d[1], c[2] + p[2] + d[2])); if (q === undefined) continue; const Q = D.park[q], QB = pieceBox(Q); if (pipeKind(QB.I) !== pipeKind(I) || (!d[1] && Q.p[1] === p[1] && (isCourt(QB.I) || isCourt(I)))) continue; if (!L.keys.has(jointKey(Q, QB, e.b, r, c2))) return null; }   // (pipes may brush past paths, and paths may run along the side of a big platform)
   if (antiInfo().patterns.length && antiHit({ m: e.b, r, c2 }, G.at)) { G.blocked++; return null; } return { r, p, c2 };
 }
 const jointKey = (Q, QB, m, r, c2) => { const iv = INV[Q.r]; return Q.m + '|' + m + '|' + MUL[iv][r] + '|' + mv(ROTS[iv], c2.map((v, i) => v - QB.c2[i])).join(); };
@@ -221,24 +231,29 @@ function facesAway(I, r) {   // stairs and warped walls read best from their fro
   if (!S.gLook) return false; const s = I.shapes.find((q) => q.k === 'flight' || q.k === 'quarter'); if (!s) return false; const f = mv(ROTS[r], mv(ROTS[s.r || 0], [0, 0, 1])), a = (S.pAz * Math.PI) / 180; return f[0] * Math.sin(a) + f[2] * Math.cos(a) < -0.1;
 }
 const isCourt = (I) => I.size[0] > 3 && I.size[2] > 3 && I.shapes.some((s) => s.k === 'deck');
+const isKit = () => D.parts.some((p) => !allPipes(infoOf(p)) && infoOf(p).doors.length);
 const openEnded = (I) => I.shapes.some((s) => s.k === 'deck') && !I.shapes.some((s) => s.k === 'guard');
 function finishEnds() {   // no path stops in mid-air: a stair, bridge or beam with a loose end gets a landing there, or goes
-  const L = learn(), first = partById(S.gFirst); if (!first || !S.gGround) return; const near = (b) => { const B = pieceBox(b), out = new Set(); for (const c of B.T.pos) for (const d of DIRS) { const q = G.occ.get(ck(c[0] + b.p[0] + d[0], c[1] + b.p[1] + d[1], c[2] + b.p[2] + d[2])); if (q !== undefined && D.park[q] !== b && !allPipes(pieceBox(D.park[q]).I)) out.add(q); } return out.size; };
+  if (isKit()) return finishPaths(); const L = learn(), first = partById(S.gFirst); if (!first || !S.gGround) return; const near = (b) => { const B = pieceBox(b), out = new Set(); for (const c of B.T.pos) for (const d of DIRS) { const q = G.occ.get(ck(c[0] + b.p[0] + d[0], c[1] + b.p[1] + d[1], c[2] + b.p[2] + d[2])); if (q !== undefined && D.park[q] !== b && !allPipes(pieceBox(D.park[q]).I)) out.add(q); } return out.size; };
   for (const b of D.park.slice()) if (!b.h && openEnded(pieceBox(b).I) && near(b) < 2) for (const e of L.rel.get(b.m) || []) { if (e.b !== S.gFirst) continue; const q = canJoin(L, b, pieceBox(b).c2, e); if (q) { putPiece({ m: e.b, r: q.r, p: q.p, g: b.g || 0 }); if (near(b) > 1) break; } }
-  for (let k = 0; k < 3; k++) { const keep = D.park.filter((b) => { const I = pieceBox(b).I; return b.h || (G.keep && G.keep.has(b)) || allPipes(I) || near(b) >= (openEnded(I) ? 2 : 1); }); if (keep.length === D.park.length) break; D.park = keep; Object.assign(G, { occ: new Map(), res: new Map(), at: new Map(), front: [] }); keep.forEach(trackPiece); }
+  for (let k = 0; k < 3; k++) { const keep = D.park.filter((b) => { const I = pieceBox(b).I; return b.h || (G.keep && G.keep.has(b)) || allPipes(I) || near(b) >= (openEnded(I) ? 2 : 1); }); if (keep.length === D.park.length) break; D.park = keep; Object.assign(G, { occ: new Map(), res: new Map(), at: new Map(), want: new Map(), deckAt: new Map(), cnt: new Map(), front: [] }); keep.forEach(trackPiece); }
   G.front = []; G.redo = true;
 }
-function finishPipes() {   // bends and branches that lead nowhere go too
+function finishPipes() {   // loose ends get a vent or an open mouth where one fits; bends and branches that still lead nowhere go
+  const L = learn(); for (const b of D.park.slice()) { if (b.h || !allPipes(pieceBox(b).I) || ender(pieceBox(b).I) || (G.keep && G.keep.has(b))) continue; for (const e of L.rel.get(b.m) || []) { const p = partById(e.b), I = infoOf(p); if (!ender(I) || p.on === false || !(p.w > 0)) continue; const q = canJoin(L, b, pieceBox(b).c2, e); if (q) putPiece({ m: e.b, r: q.r, p: q.p, g: b.g || 0 }); } }
   for (let k = 0; k < 4; k++) { const at = (b) => { const B = pieceBox(b), out = new Set(); for (const c of B.T.pos) for (const d of DIRS) { const q = G.occ.get(ck(c[0] + b.p[0] + d[0], c[1] + b.p[1] + d[1], c[2] + b.p[2] + d[2])); if (q !== undefined && D.park[q] !== b && D.park[q].g === b.g && allPipes(pieceBox(D.park[q]).I)) out.add(q); } return out.size; };
-    const keep = D.park.filter((b) => { const I = pieceBox(b).I; return b.h || (G.keep && G.keep.has(b)) || !allPipes(I) || at(b) >= (I.shapes.some((s) => s.k === 'bar') ? 1 : 2); }); if (keep.length === D.park.length) break; D.park = keep; Object.assign(G, { occ: new Map(), res: new Map(), at: new Map(), front: [] }); keep.forEach(trackPiece); }
+    const keep = D.park.filter((b) => { const I = pieceBox(b).I; return b.h || (G.keep && G.keep.has(b)) || !allPipes(I) || at(b) >= (I.shapes.some((s) => s.k === 'bar' || s.k === 'duct') ? 1 : 2); }); if (keep.length === D.park.length) break; D.park = keep; Object.assign(G, { occ: new Map(), res: new Map(), at: new Map(), want: new Map(), deckAt: new Map(), cnt: new Map(), front: [] }); keep.forEach(trackPiece); }
   G.front = []; G.redo = true;
 }
 function growStep(onAdd) {   // one try. Returns false when finished
   if (growTry(onAdd)) return true; if (G.hole === null && D.park.length && !G.msg && warpNeed() > S.gExt) { growRing(); return true; } return false;
 }
+function even(p) {   // parts that are behind on their share get tried first, so the mix comes out close to what you set
+  const f = G.fams[G.fi], n = G.cnt.get(p.id) || 0, want = (p.w / f.w) * Math.max(8, D.park.length - (G.fi ? f.upTo - f.share : 0)); return clamp(((want + 1) / (n + 0.5)) ** 2, 0.05, 40);
+}
 function growTry(onAdd) {
-  if (!G.on) return false; if (D.park.length > 5900) { G.on = false; return false; } const fam = G.fams[G.fi]; if (!G.front.length || D.park.length >= fam.upTo) { if (S.gEnds && !fam.done) { fam.done = true; fam.ids.every((id) => allPipes(infoOf(partById(id)))) ? finishPipes() : finishEnds(); } if (G.fi + 1 < G.fams.length) return nextFamily(onAdd); G.on = false; if (D.park.length < 3) G.msg = 'No room to grow with these joints and this space.'; return false; }
-  const L = learn(), j = pickFront(), f = G.front[j], list = L.rel.get(f.b.m) || []; let tw = 0; const wt = (e) => { const p = partById(e.b); return p && p.on !== false ? p.w * Math.sqrt(e.n) : 0; };
+  if (!G.on) return false; if (D.park.length > 5900) { G.on = false; return false; } const fam = G.fams[G.fi]; if (!G.front.length || D.park.length >= fam.upTo) { if (S.gEnds && !fam.done) { fam.done = true; fam.ids.every((id) => allPipes(infoOf(partById(id)))) ? finishPipes() : finishEnds(); fam.round = (fam.round || 0) + 1; if (isKit() && fam.round < 4 && !allPipes(infoOf(partById(fam.ids[0]))) && D.park.length < fam.upTo - 5) { fam.done = false; const all = D.park; retrack(all); G.front = G.front.filter((f) => fam.ids.includes(f.b.m)); if (G.front.length) return true; fam.done = true; } } if (G.fi + 1 < G.fams.length) return nextFamily(onAdd); G.on = false; if (D.park.length < 3) G.msg = 'No room to grow with these joints and this space.'; return false; }
+  const L = learn(), j = pickFront(), f = G.front[j], list = L.rel.get(f.b.m) || []; let tw = 0; const wt = (e) => { const p = partById(e.b); return p && p.on !== false && !ender(infoOf(p)) ? p.w * Math.sqrt(e.n) * (isKit() ? even(p) : 1) : 0; };
   for (const i of f.rem) tw += wt(list[i]); if (!(tw > 0)) { G.front[j] = G.front[G.front.length - 1]; G.front.pop(); return true; }
   let x = G.rng() * tw, pick = f.rem.length - 1; for (let q = 0; q < f.rem.length; q++) { x -= wt(list[f.rem[q]]); if (x <= 0) { pick = q; break; } } const e = list[f.rem[pick]]; f.rem[pick] = f.rem[f.rem.length - 1]; f.rem.pop();
   const q = canJoin(L, f.b, f.c2, e); if (!q || (facesAway(infoOf(partById(e.b)), q.r))) return true;

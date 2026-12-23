@@ -2,10 +2,11 @@
 // STAGE: what stands on each board, the part being modelled, and every edit (used by mouse, finger and headset alike)
 // =====================================================================================================
 // colours in every material: a vertex colour of 2 means Rainbow (use the piece's own colour), and brick red is drawn as bricks
+// @include colour.js
 const BRICK = '#b5482b', bv = new THREE.Color(BRICK);
 function paintable(mat, unlit) {
-  mat.onBeforeCompile = (s) => {
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBp; varying vec3 vBn;').replace('#include <color_vertex>', `#include <color_vertex>\n#ifdef USE_COLOR\n#ifdef USE_INSTANCING_COLOR\n vColor = color.r > 1.5 ? instanceColor.xyz : color;\n#else\n vColor = min(color, vec3(1.0));\n#endif\n#endif`)
+  mat.onBeforeCompile = (s) => { Object.assign(s.uniforms, CU);
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBp; varying vec3 vBn; attribute float slot; uniform float cAll, cObs, cTurn, cRailM;\n' + SLOT_GLSL).replace('#include <color_vertex>', `#include <color_vertex>\n#ifdef USE_COLOR\n#ifdef USE_INSTANCING_COLOR\n vColor = cPick(color, instanceColor.xyz, slot);\n#else\n vColor = min(color, vec3(1.0));\n#endif\n#endif`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n mat4 bIm = mat4(1.0);\n#ifdef USE_INSTANCING\n bIm = instanceMatrix;\n#endif\n vBp = (bIm * vec4(position, 1.0)).xyz; vBn = mat3(bIm) * normal;`);
     s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBp; varying vec3 vBn;').replace('#include <color_fragment>', `#include <color_fragment>\n if (distance(diffuseColor.rgb, vec3(${bv.r.toFixed(5)}, ${bv.g.toFixed(5)}, ${bv.b.toFixed(5)})) < 0.02) { vec3 n = abs(vBn); vec2 q = n.y > max(n.x, n.z) ? vBp.xz : n.x > n.z ? vBp.zy : vBp.xy; q /= vec2(0.5, 0.25); float row = floor(q.y + 0.001); q.x += mod(row, 2.0) * 0.5; vec2 f = fract(q); float id = fract(sin(dot(vec2(floor(q.x), row), vec2(12.99, 78.23))) * 43758.5); float m = step(f.x, 0.07) + step(f.y, 0.14); diffuseColor.rgb = m > 0.5 ? vec3(0.80, 0.76, 0.70) : diffuseColor.rgb * (0.72 + id * 0.6); }`); };
   mat.customProgramCacheKey = () => 'paint' + mat.type; return mat;

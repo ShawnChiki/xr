@@ -11,34 +11,44 @@ function starterParts() {
   const rx = (z, x0, x1, c = WHT) => sh('guard', [x0, 8, z], [x1, 16, z + 1], c), rz = (x, z0, z1, c = WHT) => sh('guard', [x, 8, z0], [x + 1, 16, z1], c, RY), round = (W, Dp, c) => [rx(0, 0, W, c), rx(Dp - 1, 0, W, c), rz(0, 0, Dp, c), rz(W - 1, 0, Dp, c)];
   const air = (x0, y0, z0, x1, y1, z1) => sh('clear', [x0, y0, z0], [x1, y1, z1], WHT), cap = (x0, y, z0, x1, z1, c = WHT) => sh('block', [x0, y - 1, z0], [x1, y, z1], c);
   const box = (x0, z0, x1, z1, top, c, c2 = WHT) => [sh('block', [x0, 8, z0], [x1, top - 1, z1], c), cap(x0, top, z0, x1, z1, c2)];
+  const way = (z, x0 = 2, x1 = 14, y = 8) => sh('door', [x0, y, z], [x1, y + 1, z + 1], GRN);   // (a side that has to be joined)
   const court = (c) => [deck(0, 0, 32, 32, c), ...round(32, 32), ...legs(32, 32)];
   return [
     P('landing', 'Landing', 2, deck(0, 0, 16, 16), round(16, 16), legs(16, 16), air(0, 8, 0, 16, 24, 16)),
     P('path', 'Path', 1.2, deck(0, 0, 16, 32), round(16, 32), air(0, 8, 0, 16, 24, 32)),
-    P('stairs2', 'Stairs + handrails', 3, deck(0, 31, 16, 32, WHT), sh('deck', [0, 22, 0], [16, 24, 1], WHT), sh('flight', [1, 8, 0], [15, 24, 32], WHT), sh('slope', [0, 8, 0], [1, 32, 32], RED), sh('slope', [15, 8, 0], [16, 32, 32], RED), air(0, 24, 0, 16, 40, 16), air(0, 16, 16, 16, 32, 32)),
-    P('bridge', 'Long bridge', 2.4, sh('deck', [0, 6, 0], [16, 8, 80], TINT), sh('truss', [0, 6, 0], [1, 18, 80], WHT, RY), sh('truss', [15, 6, 0], [16, 18, 80], WHT, RY), air(0, 8, 0, 16, 24, 80)),
-    P('monkey', 'Monkey bars', 1, deck(0, 0, 16, 4, WHT), deck(0, 28, 16, 32, WHT), [[0, 2], [14, 2], [0, 28], [14, 28]].map(([x, z]) => sh('post', [x, 8, z], [x + 2, 28, z + 2], PNK)), sh('ladder', [0, 27, 1], [16, 29, 31], PNK, RX), air(0, 8, 4, 16, 24, 28)),
-    P('beam', 'Balance beam', 0.7, deck(0, 0, 16, 4, WHT), deck(0, 28, 16, 32, WHT), sh('block', [6, 5, 4], [10, 8, 28], ORA), air(0, 8, 0, 16, 24, 32)),
-    P('stones', 'Stepping posts', 0.8, deck(0, 0, 16, 3, WHT), deck(0, 29, 16, 32, WHT), sh('post', [2, 0, 5], [8, 8, 11], LIM_), sh('post', [8, 0, 13], [14, 8, 19], TEA), sh('post', [2, 0, 21], [8, 8, 27], SKY), sh('leg', [3, 0, 6], [7, 6, 10], LIM_), sh('leg', [9, 0, 14], [13, 6, 18], TEA), sh('leg', [3, 0, 22], [7, 6, 26], SKY), air(0, 8, 0, 16, 24, 32)),
+    P('stairs2', 'Stairs + handrails', 3, deck(0, 31, 16, 32, WHT), sh('deck', [0, 22, 0], [16, 24, 1], WHT), sh('flight', [1, 8, 0], [15, 24, 32], WHT), sh('slope', [0, 8, 0], [1, 32, 32], WHT), sh('slope', [15, 8, 0], [16, 32, 32], WHT), way(31), way(0, 2, 14, 24), air(0, 24, 0, 16, 40, 16), air(0, 16, 16, 16, 32, 32)),
+    P('bridge', 'Long bridge', 2.4, sh('deck', [0, 6, 0], [16, 8, 80], TINT), sh('truss', [0, 6, 0], [1, 18, 80], WHT, RY), sh('truss', [15, 6, 0], [16, 18, 80], WHT, RY), way(0), way(79), air(0, 8, 0, 16, 24, 80)),
+    P('monkey', 'Monkey bars', 1, deck(0, 0, 16, 4, WHT), deck(0, 28, 16, 32, WHT), [[0, 2], [14, 2], [0, 28], [14, 28]].map(([x, z]) => sh('post', [x, 8, z], [x + 2, 28, z + 2], PNK)), sh('ladder', [0, 27, 1], [16, 29, 31], PNK, RX), way(0), way(31), air(0, 8, 4, 16, 24, 28)),
+    P('beam', 'Balance beam', 0.7, deck(0, 0, 16, 4, WHT), deck(0, 28, 16, 32, WHT), sh('block', [6, 5, 4], [10, 8, 28], ORA), way(0), way(31), air(0, 8, 0, 16, 24, 32)),
+    P('stones', 'Stepping posts', 0.8, deck(0, 0, 16, 3, WHT), deck(0, 29, 16, 32, WHT), sh('post', [2, 0, 5], [8, 8, 11], LIM_), sh('post', [8, 0, 13], [14, 8, 19], TEA), sh('post', [2, 0, 21], [8, 8, 27], SKY), sh('leg', [3, 0, 6], [7, 6, 10], LIM_), sh('leg', [9, 0, 14], [13, 6, 18], TEA), sh('leg', [3, 0, 22], [7, 6, 26], SKY), way(0), way(31), air(0, 8, 0, 16, 24, 32)),
     P('vaults', 'Vault boxes', 1.6, court(SKY), box(3, 4, 11, 12, 14, RED), box(3, 18, 11, 28, 18, ORA), box(20, 5, 29, 13, 20, YEL), box(20, 20, 29, 27, 15, PNK), air(0, 16, 0, 32, 24, 32)),
     P('gym', 'Bar gym', 1.4, court(VIO), [[4, 4], [26, 4], [4, 26], [26, 26], [15, 15]].map(([x, z]) => sh('post', [x, 8, z], [x + 2, 30, z + 2], YEL)), sh('bar', [4, 28, 4], [28, 30, 6], YEL), sh('bar', [4, 20, 26], [28, 22, 28], YEL), sh('bar', [4, 24, 4], [6, 26, 28], YEL, RY), sh('bar', [26, 16, 4], [28, 18, 28], YEL, RY), sh('bar', [4, 26, 15], [28, 28, 17], YEL)),
     P('climb', 'Climbing wall', 0.9, court(LIM_), sh('block', [3, 8, 14], [29, 34, 18], WHT), sh('holds', [4, 9, 18], [28, 34, 20], RED), sh('holds', [4, 9, 12], [28, 34, 14], BLU, MUL[RY][RY])),
-    P('warped', 'Warped wall', 2.2, court(ORA), sh('quarter', [5, 8, 6], [27, 32, 24], BLU), sh('block', [5, 8, 3], [27, 32, 6], BLU), cap(5, 33, 3, 27, 7)),
+    P('warped', 'Warped wall', 2.2, deck(0, 0, 32, 32, ORA), rx(0, 0, 32), rz(0, 0, 32), rz(31, 0, 32), rx(31, 0, 8), rx(31, 24, 32), ...legs(32, 32), sh('quarter', [4, 8, 5], [28, 32, 20], BLU), sh('block', [4, 8, 2], [28, 32, 5], BLU), cap(4, 33, 2, 28, 6), way(31, 10, 22), air(8, 8, 20, 24, 24, 32)),
     P('net', 'Cargo net', 0.9, court(TEA), sh('post', [3, 8, 15], [5, 34, 17], RED), sh('post', [27, 8, 15], [29, 34, 17], RED), sh('bar', [3, 32, 15], [29, 34, 17], RED), sh('net', [5, 8, 15], [27, 32, 17], WHT)),
     P('steps', 'Brick steps', 1.3, court(WHT), box(4, 4, 14, 14, 14, BR), box(14, 4, 28, 14, 20, BR), box(14, 14, 28, 28, 26, BR)),
     P('pipe', 'Short pipe', 0.9, sh('bar', [0, 1, 1], [24, 7, 7], TINT), sh('bar', [0, 0, 0], [1, 8, 8], WHT), sh('bar', [23, 0, 0], [24, 8, 8], WHT)),
     P('pipeL', 'Long pipe', 1.6, sh('bar', [0, 1, 1], [40, 7, 7], TINT), sh('bar', [0, 0, 0], [1, 8, 8], WHT), sh('bar', [39, 0, 0], [40, 8, 8], WHT)),
     P('bend', 'Pipe bend', 1.6, sh('elbow', [0, 0, 0], [8, 8, 8], TINT)),
     P('branch', 'Pipe branch', 2.2, sh('tee', [0, 0, 0], [8, 8, 8], TINT)),
+    P('mouth', 'Open pipe end', 1, sh('bar', [0, 1, 1], [6, 7, 7], TINT), sh('bar', [5, 0, 0], [8, 8, 8], WHT), sh('bar', [7, 1, 1], [8, 7, 7], INK), sh('door', [0, 1, 1], [1, 7, 7], GRN)),
+    P('duct', 'Short duct', 0.5, sh('duct', [0, 0, 0], [24, 8, 8], TINT)),
+    P('ductL', 'Long duct', 1, sh('duct', [0, 0, 0], [40, 8, 8], TINT)),
+    P('ductB', 'Duct bend', 1, sh('delbow', [0, 0, 0], [8, 8, 8], TINT)),
+    P('ductT', 'Duct branch', 1, sh('dtee', [0, 0, 0], [8, 8, 8], TINT)),
+    P('vent', 'Air vent', 1, sh('duct', [0, 0, 0], [8, 8, 8], TINT), sh('grille', [7, 1, 1], [8, 7, 7], INK), sh('door', [0, 1, 1], [1, 7, 7], GRN)),
   ];
 }
 function starterConnect() {   // one example of each joint: two parts side by side, in rows
   const out = [], Y2 = YAWS[2], put = (x, z, a, ra, b, rb, d) => { out.push({ m: a, r: ra, p: [x, 0, z] }, { m: b, r: rb, p: [x + d[0], d[1], z + d[2]] }); };
   let x = 0; for (const m of ['path', 'monkey', 'beam', 'stones', 'bridge']) { put(x, 0, 'landing', 0, m, 0, [0, 0, 2]); x += 4; if (m === 'beam') out.push({ m: 'landing', r: 0, p: [x - 4, 0, 6] }); }
   put(x, 4, 'landing', 0, 'stairs2', 0, [0, 0, -4]); x += 4; put(x, 0, 'landing', 0, 'stairs2', 0, [0, -2, 2]); out[out.length - 2].p[1] = 2; out[out.length - 1].p[1] = 0; x += 5;
-  let z = 14; x = 0; for (const m of ['vaults', 'gym', 'climb', 'warped', 'net', 'steps']) { put(x + 1, z, 'landing', 0, m, 0, [-1, 0, 2]); out.push({ m: 'landing', r: 0, p: [x + 1, 0, z + 6] }); x += 7; }
+  let z = 14; x = 0; for (const m of ['vaults', 'gym', 'climb', 'warped', 'net', 'steps']) { if (m === 'warped') out.push({ m, r: 0, p: [x, 0, z + 2] }); else put(x + 1, z, 'landing', 0, m, 0, [-1, 0, 2]); out.push({ m: 'landing', r: 0, p: [x + 1, 0, z + 6] }); x += 7; }
   z = 30; put(0, z, 'pipeL', 0, 'bend', 0, [-1, 0, 0]); put(8, z, 'pipeL', 0, 'branch', 0, [5, 0, 0]); put(16, z, 'branch', 0, 'pipeL', RY, [0, 0, 1]);
   z = 26; put(8, z, 'pipe', 0, 'bend', 0, [-1, 0, 0]); put(14, z, 'pipe', 0, 'branch', 0, [3, 0, 0]); put(20, z, 'branch', 0, 'pipe', RY, [0, 0, 1]);
+  put(27, 30, 'pipeL', 0, 'mouth', 0, [5, 0, 0]); put(27, 26, 'branch', 0, 'mouth', YAWS[3], [0, 0, 1]); put(34, 26, 'bend', 0, 'mouth', 0, [1, 0, 0]); put(34, 30, 'pipe', 0, 'mouth', 0, [3, 0, 0]);
+  z = 38; put(0, z, 'ductL', 0, 'ductB', 0, [-1, 0, 0]); put(8, z, 'ductL', 0, 'ductT', 0, [5, 0, 0]); put(16, z, 'ductT', 0, 'ductL', RY, [0, 0, 1]); put(20, z, 'ductL', 0, 'vent', 0, [5, 0, 0]); put(28, z, 'ductT', 0, 'vent', YAWS[3], [0, 0, 1]); put(32, z, 'ductB', 0, 'vent', 0, [1, 0, 0]);
+  z = 34; put(1, z, 'duct', 0, 'ductB', 0, [-1, 0, 0]); put(8, z, 'duct', 0, 'ductT', 0, [3, 0, 0]); put(20, z, 'duct', 0, 'vent', 0, [3, 0, 0]); put(26, z, 'ductT', 0, 'duct', RY, [0, 0, 1]);
   return out;
 }
-const starterSet = () => ({ gBleed: true, gFr: [45, 35.25, 34, 1, 0, 0, 0], gTier: 'steps', gSnap: 6, gStepD: 2, gRise: 2, gH: 6, gMax: 620, gStarts: 26, gFirst: 'landing', gStrict: true, gEnds: true, gSym: true, gGround: true, gSeed: 7, gW: 26, gD: 26, pZoom: 34, pAz: 45, pEl: 35.25, pX: 0, pY: 0, pZ: 0, pSunAz: 70, pSunEl: 52, pcGround: '#ffffff', pcBg: '#1FA8FF', pLineW: 0.9, pAO: 60, pWalls: 'brick' });
+const starterSet = () => ({ gBleed: true, gFr: [45, 35.25, 34, 1, 0, 0, 0], gTier: 'steps', gSnap: 6, gStepD: 2, gRise: 2, gH: 6, gMax: 620, gStarts: 26, gFirst: 'landing', gStrict: true, gEnds: true, gSym: true, gGround: true, gSeed: 7, gW: 26, gD: 26, pZoom: 34, pAz: 45, pEl: 35.25, pX: 0, pY: 0, pZ: 0, pSunAz: 70, pSunEl: 52, pcGround: '#ffffff', pcBg: '#1FA8FF', pLineW: 0.9, pAO: 60, pWalls: 'brick', cOver: 'all', cBy: 'height', cStart: 70, cRange: -70, kPal: 'candy', kDuct: 'metal', rKinds: 'bars,concrete,pickets,mesh' });

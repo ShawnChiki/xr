@@ -9,6 +9,8 @@ photographed as a square isometric. Built from `src/`: never edit `index.html`; 
 | `src/main.js` | Settings list (`d: 1` = saved with the design), tabs, the design `D`, undo, the 3D basics, the frame loop, `window.PP` for tests |
 | `src/engine.js` | No drawing: shape kinds and geometry, what cells a part fills or keeps clear, `learn()` (joints from Connect), `antiInfo()` (Don't), `growStart` / `growStep` |
 | `src/dress.js` | What's fitted once pieces are down: handrails on every open path edge (gaps where paths join), legs down to the ground |
+| `src/joints.js` | Ways in: which sides of a part must be joined, who leads to whom, closing loose ends |
+| `src/colour.js` | The Colour tab's schemes: the rainbow and its variables for platforms (`c…`), a separate one for pipes (`k…`), colour by slot inside a piece |
 | `src/warp.js` | The warp: one map from the straight plan to the bent one (a table, one shift per metre), its shaders, `warpXZ` / `unwarpXZ`, and `gridCut` (cuts geometry so it can bend) |
 | `src/warpui.js` | The Warp tab: gold balls, grid lines, dragging by mouse, touch and controller |
 | `src/starter.js` | The path kit ("Rainbow paths"): 17 parts, their joints, and its settings (`starterSet`) |
@@ -28,9 +30,14 @@ Rules worth knowing
 - Scale: paths are 2 m wide, rails 1 m, levels 2 m, landings 6 m apart (`gSnap`), so loops close. New connectors should be 4 or 10 m long, platforms 4 x 4.
 - Growth runs family by family (`families()`): paths first, then pipes. `finishEnds` / `finishPipes` then close or remove loose ends (No loose ends).
 - Full bleed (`gBleed`): the picture's camera at grow time is kept in `S.gFr`; only cells inside that frame plus a margin are built (`inFrame`).
-- Colours: `#fefefe` is Rainbow (`rainbowFor`: paths by level, pipes by network) and `#b5482b` is Brick (pattern drawn by `paintable()` in `stage.js`). White is `#ffffff`.
+- Colours: `#fefefe` is Rainbow (`rainbowFor` in `colour.js`; with `cOver: 'all'` the whole piece takes it) and `#b5482b` is Brick (pattern drawn by `paintable()` in `stage.js`). White is `#ffffff`.
 - Kinds in `THIN` get no ink lines, which would swallow them.
 - Warp never changes the park: cells, joints and rules stay on the straight grid, and only drawing, pointing and exporting go through the map. New materials for the park must be wrapped in `warpable()`, their geometry in `withMid()`, and shadows need `customDepthMaterial = warpDepth`. New pointing code uses `unwarpV` when `inPark()`.
 - When a warp pulls the edges into a full-bleed picture, `growRing()` grows a wider border (`S.gExt`) without touching the pieces already there.
+- Ways in: a `door` shape lies on an edge that must be joined (both ends of stairs and bridges, the run-up of a warped wall). `canJoin` never blocks one, `finishPaths` closes or removes what's left, and rails only open where `leads()` says you can step across. A pipe part with one door is an end cap (vent, open mouth) and is only fitted at the end.
+- Rails are kinds in `RAILS` (`dress.js`), one metre each; stairs lean the same pieces over. To add a kind, add it there.
+- Round pipes and square ducts are separate families (`pipeKind`).
+- `even()` keeps the mix close to the set weights.
+- A changed starter kit reaches existing users as a new design (`kit5` in `files.js`).
 - Mixes stay on the device they were made on; parks and their cameras sync.
 - No multiplayer yet.

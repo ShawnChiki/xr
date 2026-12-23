@@ -127,7 +127,7 @@ function paintButtons(model, st) {
 function pressButtons(model, bits) {
   [['trigger', 1], ['grip', 2], ['lower', 4], ['upper', 8], ['stick', 16]].forEach(([k, b]) => { for (const m of partMeshes(model, k)) if (m.material && m.material.color && m.userData.base) { m.material.color.copy(m.userData.base); if (bits & b) m.material.color.lerp(WHITE3, 0.55); } });
 }
-const myLook = () => ({ tool: S.tool, pic: phaseNow() === 'picture' || phaseNow() === 'mix' });
+const myLook = () => ({ tool: S.tool, pic: phaseNow() === 'picture' || phaseNow() === 'colour' || phaseNow() === 'mix' });
 function refreshButtons() { paintButtons(models.left, myLook()); paintButtons(models.right, myLook()); tip.material.color.set(S.tool === 'place' ? S.color : TOOLINFO[S.tool].col); }
 if (GLTFLoader) {
   const base = 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0/dist/profiles/meta-quest-touch-plus/', ld = new GLTFLoader();
