@@ -61,3 +61,11 @@ Rules worth knowing
 - `frameOf` / `brickHouse`: a structure is either framed concrete or load-bearing brick (footing and slab only, brick parapets). Never bring back noise patches.
 - Settings `bFill`, `bPave`, `tVary` (thickness: `wallThick`, `frameOf`, `batter` = thicker foot on retaining walls). Old `bWall`/`bFloor` are gone.
 - `ramp` part: 4 runs of 6 m rising 0.5 m (1:12), level landings, `handrail` shapes both sides; seeded with room at both ends in `nextFamily`.
+
+## Wide parks, ramps, isometric view (v0.9)
+- `growOut(f, roll)` (engine.js) widens the frame f times round the same centre; `S.gOld = [pieces, roll, frame x7, border]` marks the middle, which never changes
+  (pieces, brick or concrete, paving, colours all look at it first). `S.gWide` alone = a park rolled wide from the start. UI: Picture > Zoom out, `wider()`.
+- Big pictures: `picShoot` tiles; in a wide park each tile gets `PIC.aim` (lights and camera brought close) and `tileCull` (only draws what's near).
+- `rampPath('FRrR…')` lays out ramps: R run, F level, r / l corner. Add one line to `RAMPS` for a new shape; foot and head must sit a multiple of 6 m apart.
+- `eye()` = the camera on screen: isometric unless View says perspective; the headset always uses `camera`.
+- `parks/wide.json`: the wide rainbow park, opened from Files.

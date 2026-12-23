@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v0.8', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v0.9', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -28,7 +28,7 @@ const boardPhase = () => ['connect', 'dont', 'grow'].includes(phaseNow());
 const SETTINGS = [
   { id: 'tool', page: 'tools', sec: 'Tool', label: 'Tool', type: 'choice', def: 'place', icons: true, opts: () => (phaseNow() === 'design' ? [['place', 'Add', 'place'], ['move', 'Select', 'move'], ['paint', 'Paint', 'paint'], ['erase', 'Erase', 'x']] : [['place', 'Add', 'place'], ['move', 'Select', 'move'], ['erase', 'Erase', 'x']]),
     help: () => (inXR ? 'Trigger uses the tool. Grip on something picks it up in any tool; grip in empty space moves the world, both grips scale it. A turns, B tips over.' : 'Drag anything to move it, in any tool. R turns, F tips over, Delete erases. Right-click for quick actions.') },
-  { id: 'space', page: 'design', sec: 'Grid', label: 'Build space', type: 'choice', def: 4, opts: [[4, '4 m'], [6, '6 m'], [10, '10 m']] },
+  { id: 'space', page: 'design', sec: 'Grid', label: 'Build space', type: 'choice', def: 4, opts: [[4, '4 m'], [6, '6 m'], [10, '10 m'], [20, '20 m']] },
   { id: 'step', page: 'design', sec: 'Grid', label: 'Snap to', type: 'choice', def: 2, opts: [[4, '½ m'], [2, '¼ m'], [1, '⅛ m']] },
   { id: 'hgt', page: 'design', sec: 'Grid', label: 'New shapes are this tall', type: 'slider', min: 1, max: 48, step: 1, def: 8, fmt: (v) => (v * 12.5 >= 100 ? (v / 8).toFixed(2).replace(/\.?0+$/, '') + ' m' : Math.round(v * 12.5) + ' cm'), on: 'screen' },
   { id: 'weight', page: 'none', label: 'How often it grows', type: 'slider', min: 0, max: 5, step: 0.5, def: 1, fmt: (v) => (v === 0 ? 'Never' : '× ' + v) },
@@ -58,7 +58,7 @@ const SETTINGS = [
   { id: 'gFirst', d: 1, page: 'none', label: 'First part', type: 'choice', def: 'any', opts: [['any', 'Any']] },
   { id: 'capN', page: 'none', label: 'Take in this much around it', type: 'slider', min: 0, max: 5, step: 1, def: 1, fmt: cells },
   // Warp
-  { id: 'wKind', d: 1, page: 'none', label: 'Shape', type: 'choice', def: 'none', opts: [['none', 'Straight']] }, { id: 'wSeed', d: 1, page: 'none', type: 'slider', min: 1, max: 999, step: 1, def: 3 }, { id: 'gExt', d: 1, page: 'none', type: 'slider', min: 0, max: 15, step: 1, def: 0 },
+  { id: 'wKind', d: 1, page: 'none', label: 'Shape', type: 'choice', def: 'none', opts: [['none', 'Straight']] }, { id: 'wSeed', d: 1, page: 'none', type: 'slider', min: 1, max: 999, step: 1, def: 3 }, { id: 'gWide', d: 1, page: 'none', type: 'slider', min: 1, max: 4, step: 1, def: 1 }, { id: 'gExt', d: 1, page: 'none', type: 'slider', min: 0, max: 15, step: 1, def: 0 },
   { id: 'wAmt', d: 1, page: 'warp', sec: 'Shape', label: 'How much', type: 'slider', min: 0, max: 100, step: 5, def: 60, fmt: pct, show: () => S.wKind !== 'none' },
   { id: 'wLine', d: 1, page: 'warp', sec: 'Lines', label: 'Paths run', type: 'choice', def: 'curved', opts: [['curved', 'Curved'], ['straight', 'Straight, at angles']], help: () => 'Curved: paths sweep along the bend. Straight: every path stays a straight run and turns its angle at the landings.' },
   { id: 'wN', page: 'warp', sec: 'By hand', label: 'Gold balls', type: 'choice', def: 5, opts: [[3, 'Few'], [5, 'Some'], [8, 'Many']], help: () => 'Fewer balls make big sweeps, more balls make small local kinks.' },
@@ -134,9 +134,10 @@ const SETTINGS = [
   { id: 'pBg', d: 1, page: 'pic3', sec: 'Colours', label: 'Background', type: 'choice', def: 'flat', opts: [['flat', 'One colour'], ['fade', 'Fade'], ['clear', 'See-through']] },
   { id: 'pWhat', page: 'pic3', sec: 'Colours', label: 'Pick the colour of', type: 'choice', def: 'pcBg', opts: () => [['pcBg', 'Background'], ...(S.pBg === 'fade' ? [['pcBg2', 'Fade to']] : []), ['pcGround', 'Ground'], ['pcSun', 'Sun'], ['pcSky', 'Sky light'], ['pcLine', 'Lines'], ...(S.pMist !== 'none' ? [['pcMist', 'Mist']] : []), ...(S.pCols === 'one' ? [['pcOne', 'Parts']] : [])] },
   { id: 'pcol', page: 'pic3', sec: 'Colours', label: 'Colour', type: 'color', def: '' },
-  { id: 'pSize', page: 'save', sec: 'Save', label: 'Size', type: 'choice', def: 4096, opts: [[2048, '2K'], [4096, '4K'], [6000, '6K print']], help: () => '4K prints at 34 cm wide at 300 dpi, 6K at 50 cm.' },
+  { id: 'pSize', page: 'save', sec: 'Save', label: 'Size', type: 'choice', def: 4096, opts: [[2048, '2K'], [4096, '4K'], [6000, '6K print'], [7200, '7K wide']], help: () => '4K prints at 34 cm wide at 300 dpi, 6K at 50 cm, 7K at 61 cm. A park four times as wide needs 7K to keep its small details.' },
   { id: 'pFormat', page: 'save', sec: 'Save', label: 'Format', type: 'choice', def: 'png', opts: [['png', 'PNG'], ['jpg', 'JPG']] },
   // View, App
+  { id: 'vProj', page: 'view', sec: 'Look', label: '3D view', type: 'choice', def: 'iso', opts: [['iso', 'Isometric'], ['persp', 'Perspective']] },
   { id: 'floor', page: 'view', sec: 'Scene', label: 'Ground', type: 'toggle', def: true },
   { id: 'gridLines', page: 'view', sec: 'Scene', label: 'Grid lines', type: 'toggle', def: true },
   { id: 'shadows', page: 'view', sec: 'Look', label: 'Shadows', type: 'toggle', def: true, heavy: { vrDef: false, note: 'Starts off in the headset to keep it smooth.' } },
@@ -154,7 +155,7 @@ const SETTINGS = [
 const SET = Object.fromEntries(SETTINGS.map((s) => [s.id, s])), S = Object.fromEntries(SETTINGS.map((s) => [s.id, s.def]));
 Object.assign(S, { color: '#E8212B', shape: 'block', panelW: 400, split: 0.55, noSplash: false });
 const PCOL = { pcBg: '#FFD400', pcBg2: '#FF2D95', pcGround: '#19B34A', pcSun: '#FFF1D6', pcSky: '#DDE8FF', pcLine: '#0b0b0b', pcMist: '#ffffff', pcOne: '#ffffff', pcPipe: '#FF2D95' }; Object.assign(S, PCOL);
-const DESIGN_KEYS = [...SETTINGS.filter((s) => s.d).map((s) => s.id), ...Object.keys(PCOL), 'pX', 'pY', 'pZ', 'gFace', 'gFr', 'wOff']; Object.assign(S, { pX: 0, pY: 3, pZ: 0, gFace: 0, gFr: null, wOff: null });
+const DESIGN_KEYS = [...SETTINGS.filter((s) => s.d).map((s) => s.id), ...Object.keys(PCOL), 'pX', 'pY', 'pZ', 'gFace', 'gFr', 'gOld', 'wOff']; Object.assign(S, { pX: 0, pY: 3, pZ: 0, gFace: 0, gFr: null, gOld: null, wOff: null });
 const touched = new Set(), onSet = {};
 function set(id, v, quiet) {
   const d = SET[id]; if (!d) return; if (d.type === 'slider') v = clamp(+(Math.round(v / d.step) * d.step).toFixed(4), d.min, d.max);
@@ -182,8 +183,9 @@ const boardName = () => ({ connect: 'connect', dont: 'dont', grow: 'park', warp:
 // ---------- the design ----------
 let D = { id: 'd' + Date.now().toString(36), name: 'First park', parts: [], connect: [], dont: [], park: [], cur: null };
 const hist = { u: [], r: [] };
-const snap = () => JSON.stringify({ parts: D.parts, connect: D.connect, dont: D.dont, park: D.park, cur: D.cur, warp: Object.fromEntries(WARP_KEYS.map((k) => [k, S[k]])) });
-function unsnap(t) { const { warp, ...o } = JSON.parse(t); Object.assign(D, o); if (warp) { Object.assign(S, warp); warpBuild(); syncWarp(); applyLook(); } }
+const WIDE_KEYS = ['gWide', 'gOld', 'gFr', 'gExt', 'pZoom', 'pX', 'pY', 'pZ'];
+const snap = () => JSON.stringify({ parts: D.parts, connect: D.connect, dont: D.dont, park: D.park, cur: D.cur, wide: Object.fromEntries(WIDE_KEYS.map((k) => [k, S[k]])), warp: Object.fromEntries(WARP_KEYS.map((k) => [k, S[k]])) });
+function unsnap(t) { const { warp, wide, ...o } = JSON.parse(t); Object.assign(D, o); if (wide) { Object.assign(S, wide); colourSetup(); } if (warp) { Object.assign(S, warp); warpBuild(); syncWarp(); applyLook(); } }
 let lockPending = false;
 function beginEdit() { if (S.lockDesign) { lockPending = true; } hist.u.push(snap()); if (hist.u.length > 60) hist.u.shift(); hist.r.length = 0; }
 function restore(t) { unsnap(t); sel = null; changed(); }
@@ -195,7 +197,7 @@ function undo() { if (!hist.u.length) return toast('Nothing to undo'); G.on = fa
 function redo() { if (!hist.r.length) return toast('Nothing to redo'); G.on = false; hist.u.push(snap()); restore(hist.r.pop()); buzz(0.4, 25); }
 const curPart = () => partById(D.cur) || D.parts[0] || null;
 const newId = (p) => p + Date.now().toString(36) + Math.random().toString(36).slice(2, 5);
-function pickPart(id) { D.cur = id; sel = null; const p = curPart(); if (p) { S.weight = p.w; const need = Math.max(...p.shapes.flatMap((s) => s.hi), 1) / SUB, sp = need > 6 ? 10 : need > 4 ? 6 : S.space; if (sp > S.space) { S.space = sp; onSet.space(); } } syncStage(); dirtyAll(); }
+function pickPart(id) { D.cur = id; sel = null; const p = curPart(); if (p) { S.weight = p.w; const need = Math.max(...p.shapes.flatMap((s) => s.hi), 1) / SUB, sp = need > 10 ? 20 : need > 6 ? 10 : need > 4 ? 6 : S.space; if (sp > S.space) { S.space = sp; onSet.space(); } } syncStage(); dirtyAll(); }
 onSet.weight = (v) => { const p = curPart(); if (!p) return; p.w = v; saveSoon(); };
 onSet.gSym = () => { rulesChanged(); syncStage(); };
 
@@ -224,7 +226,7 @@ PALETTE.splice(0, PALETTE.length, '#fefefe', '#E8212B', '#FF7A00', '#FFD400', '#
 // =====================================================================================================
 const glCanvas = $('gl'), renderer = new THREE.WebGLRenderer({ canvas: glCanvas, antialias: true, alpha: true });
 renderer.xr.enabled = true; renderer.shadowMap.enabled = true; renderer.shadowMap.type = THREE.PCFShadowMap; renderer.setPixelRatio(Math.min(devicePixelRatio || 1, 2));
-const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1, 0.01, 900), world = new THREE.Group(); scene.add(world);
+const scene = new THREE.Scene(), camera = new THREE.PerspectiveCamera(45, 1, 0.01, 900), isoCam = new THREE.OrthographicCamera(-1, 1, 1, -1, 0.1, 1400), eye = () => (S.vProj === 'iso' && !inXR ? isoCam : camera), world = new THREE.Group(); scene.add(world);
 const scn = { mr: false };
 const sky = new THREE.Mesh(new THREE.SphereGeometry(450, 32, 16), new THREE.ShaderMaterial({ side: THREE.BackSide, depthWrite: false, uniforms: { top: { value: new THREE.Color() }, low: { value: new THREE.Color() } },
   vertexShader: 'varying vec3 vP; void main(){ vP = normalize(position); gl_Position = projectionMatrix * modelViewMatrix * vec4(position,1.0); }',
@@ -281,9 +283,9 @@ renderer.setAnimationLoop((t) => {
   if (inXR) { warpSizes(); picXRTick(dt); renderer.render(scene, camera); return; }
   const V = viewRect(); if (V.w < 4 || V.h < 4 || (phaseNow() === 'mix' && platform !== 'phone')) return;
   if (workPhase() === 'picture' || workPhase() === 'mix') { picScreen(V, dt); return; } if (PIC.busy) return;
-  camOf(); warpSizes(); renderer.setScissorTest(false); renderer.setViewport(0, 0, V.w, V.h); camera.aspect = V.w / V.h; camera.updateProjectionMatrix(); renderer.render(scene, camera);
+  camOf(); warpSizes(); renderer.setScissorTest(false); renderer.setViewport(0, 0, V.w, V.h); camera.aspect = V.w / V.h; camera.updateProjectionMatrix(); { const h = orbNow().r * 0.4142, w = (h * V.w) / V.h; Object.assign(isoCam, { left: -w, right: w, top: h, bottom: -h }); isoCam.updateProjectionMatrix(); } renderer.render(scene, eye());
 });
 addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
 await filesStart();
 started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
-window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
+window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
