@@ -11,6 +11,8 @@ photographed as a square isometric. Built from `src/`: never edit `index.html`; 
 | `src/dress.js` | What's fitted once pieces are down: handrails on every open path edge (gaps where paths join), legs down to the ground |
 | `src/joints.js` | Ways in: which sides of a part must be joined, who leads to whom, closing loose ends |
 | `src/colour.js` | The Colour tab's schemes: the rainbow and its variables for platforms (`c…`), a separate one for pipes (`k…`), colour by slot inside a piece |
+| `src/works.js` | Steel trusses and loose bricks: worked out from the finished park, never pieces |
+| `src/anim.js` | The Play tab: regrows the park with a log (`simulate`), turns it into a plan, `animAt(t)`, saving an MP4 (`filmSave`) |
 | `src/warp.js` | The warp: one map from the straight plan to the bent one (a table, one shift per metre), its shaders, `warpXZ` / `unwarpXZ`, and `gridCut` (cuts geometry so it can bend) |
 | `src/warpui.js` | The Warp tab: gold balls, grid lines, dragging by mouse, touch and controller |
 | `src/starter.js` | The path kit ("Rainbow paths"): 17 parts, their joints, and its settings (`starterSet`) |
@@ -39,5 +41,10 @@ Rules worth knowing
 - Round pipes and square ducts are separate families (`pipeKind`).
 - `even()` keeps the mix close to the set weights.
 - A changed starter kit reaches existing users as a new design (`kit5` in `files.js`).
+- Smooth gradient: an instance colour can be a sign (`@4` platforms, `@5` pipes, `@6` opposite, `@7` red); the shader then reads the colour from `gTex` at that spot. Always go through `instKey` / `setCol`; `colAt` gives real colours for exports.
+- Slots: 4 pipes and 5 ducts get shine, 6 is the ground (brick patches), 7 is a real brick.
+- Concrete rails are finished in `squareCorners`; copings are a separate list (`d.cope`).
+- `solid` meshes share one id, so no ink lines are drawn between them where they're level.
+- Play only touches the picture's copy (`psV`, `psD`, `pGround`); `animOff` puts it back.
 - Mixes stay on the device they were made on; parks and their cameras sync.
 - No multiplayer yet.

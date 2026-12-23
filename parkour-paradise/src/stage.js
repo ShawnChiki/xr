@@ -4,18 +4,25 @@
 // colours in every material: a vertex colour of 2 means Rainbow (use the piece's own colour), and brick red is drawn as bricks
 // @include colour.js
 const BRICK = '#b5482b', bv = new THREE.Color(BRICK);
-function paintable(mat, unlit) {
+function paintable(mat) {
   mat.onBeforeCompile = (s) => { Object.assign(s.uniforms, CU);
-    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBp; varying vec3 vBn; attribute float slot; uniform float cAll, cObs, cTurn, cRailM;\n' + SLOT_GLSL).replace('#include <color_vertex>', `#include <color_vertex>\n#ifdef USE_COLOR\n#ifdef USE_INSTANCING_COLOR\n vColor = cPick(color, instanceColor.xyz, slot);\n#else\n vColor = min(color, vec3(1.0));\n#endif\n#endif`)
+    s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\nvarying vec3 vBp; varying vec3 vBn; varying vec2 vGr; attribute float slot; uniform float cAll, cObs, cTurn, cRailM;\n' + SLOT_GLSL).replace('#include <color_vertex>', `#include <color_vertex>\n vGr = vec2(0.0);\n#ifdef USE_COLOR\n#ifdef USE_INSTANCING_COLOR\n vColor = cPick(color, instanceColor.xyz, slot, vGr);\n#else\n vColor = min(color, vec3(1.0));\n#endif\n#endif`)
       .replace('#include <begin_vertex>', `#include <begin_vertex>\n mat4 bIm = mat4(1.0);\n#ifdef USE_INSTANCING\n bIm = instanceMatrix;\n#endif\n vBp = (bIm * vec4(position, 1.0)).xyz; vBn = mat3(bIm) * normal;`);
-    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBp; varying vec3 vBn;').replace('#include <color_fragment>', `#include <color_fragment>\n if (distance(diffuseColor.rgb, vec3(${bv.r.toFixed(5)}, ${bv.g.toFixed(5)}, ${bv.b.toFixed(5)})) < 0.02) { vec3 n = abs(vBn); vec2 q = n.y > max(n.x, n.z) ? vBp.xz : n.x > n.z ? vBp.zy : vBp.xy; q /= vec2(0.5, 0.25); float row = floor(q.y + 0.001); q.x += mod(row, 2.0) * 0.5; vec2 f = fract(q); float id = fract(sin(dot(vec2(floor(q.x), row), vec2(12.99, 78.23))) * 43758.5); float m = step(f.x, 0.07) + step(f.y, 0.14); diffuseColor.rgb = m > 0.5 ? vec3(0.80, 0.76, 0.70) : diffuseColor.rgb * (0.72 + id * 0.6); }`); };
+    s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\nvarying vec3 vBp; varying vec3 vBn; varying vec2 vGr;\n' + GRAD_GLSL).replace('#include <color_fragment>', `#include <color_fragment>
+      bool isB = distance(diffuseColor.rgb, vec3(${bv.r.toFixed(5)}, ${bv.g.toFixed(5)}, ${bv.b.toFixed(5)})) < 0.02, gnd = vGr.x < -1.5, plain = true;
+      if (vGr.x > 0.5) { diffuseColor.rgb = texture2D(gTex, vec2((gT(vBp, vGr.x < 1.5 ? gRowA : gRowB) * 511.0 + 0.5) / 512.0, vGr.x < 1.5 ? 0.25 : 0.75)).rgb; if (vGr.y != 0.0) diffuseColor.rgb = cHue(diffuseColor.rgb, vGr.y); }
+      else if (gnd || (isB && vGr.x > -0.5)) { vec3 n = abs(vBn); bool top = n.y > max(n.x, n.z); vec2 q = top ? vBp.xz : n.x > n.z ? vBp.zy : vBp.xy; q /= vec2(0.5, 0.25); float row = floor(q.y + 0.001); q.x += mod(row, 2.0) * 0.5; vec2 f = fract(q), ce = vec2(floor(q.x) + 0.5 - mod(row, 2.0) * 0.5, row + 0.5) * vec2(0.5, 0.25); float id = fract(sin(dot(vec2(floor(q.x), row), vec2(12.99, 78.23))) * 43758.5); bool on = true;
+        if (gnd) { vec3 c = top ? vec3(ce.x, vBp.y, ce.y) : n.x > n.z ? vec3(vBp.x, ce.y, ce.x) : vec3(ce.x, ce.y, vBp.z); float w = bN(c * vec3(0.33, 0.55, 0.33) + 7.3) * 0.72 + bN(c * 1.4) * 0.2 + id * 0.08; on = top ? w < bFloorK : isB && w < bWallK; }
+        if (on) { plain = false; float m = step(f.x, 0.07) + step(f.y, 0.14); diffuseColor.rgb = m > 0.5 ? vec3(0.80, 0.76, 0.70) : vec3(${bv.r.toFixed(5)}, ${bv.g.toFixed(5)}, ${bv.b.toFixed(5)}) * (0.72 + id * 0.6); } else if (isB) diffuseColor.rgb = gGnd; }
+      if (cWash < 0.999 && plain && vGr.x > -0.5) diffuseColor.rgb = mix(vec3(0.82), diffuseColor.rgb, smoothstep(0.0, 0.12, cWash * 1.12 - gT(vBp, gRowA)));`); };
   mat.customProgramCacheKey = () => 'paint' + mat.type; return mat;
 }
 const pieceMat = paintable(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })); const WHITE = new THREE.Color(1, 1, 1);
-const parkMat = warpable(paintable(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 })));
-const thinFlag = function (r, s, c, g, m) { if (m.uniforms && m.uniforms.thin) { m.uniforms.thin.value = this.userData.thin ? 1 : 0; m.uniformsNeedUpdate = true; } };
+const parkMat = warpable(paintable(new THREE.MeshStandardMaterial({ vertexColors: true, roughness: 0.75 }))); { const was = parkMat.onBeforeCompile; parkMat.onBeforeCompile = function (s, r) { was.call(this, s, r); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + SHINE_V).replace('#include <project_vertex>', '#include <project_vertex>').replace('vec4 mvPosition = modelViewMatrix * wP;', SHINE_VM + ' vec4 mvPosition = modelViewMatrix * wP;'); s.fragmentShader = s.fragmentShader.replace('#include <common>', '#include <common>\n' + SHINE_GLSL).replace('#include <emissivemap_fragment>', '#include <emissivemap_fragment>\n totalEmissiveRadiance += vec3(0.75 * shineOf(normal, inverseTransformDirection(normal, viewMatrix)));'); }; }
+const thinFlag = function (r, s, c, g, m) { if (m.uniforms && m.uniforms.thin) { m.uniforms.thin.value = this.userData.thin ? 1 : 0; m.uniforms.solid.value = this.userData.solid ? 1 : 0; m.uniformsNeedUpdate = true; } };
 const _c = new THREE.Color();
 // @include dress.js
+// @include works.js
 class PieceMeshes {   // one instanced mesh per part, so thousands of pieces stay quick
   constructor(parent, mat = pieceMat, live = false) { this.live = live; this.g = new THREE.Group(); parent.add(this.g); this.mat = mat; this.m = new Map(); }
   mesh(id, need) {
@@ -26,9 +33,9 @@ class PieceMeshes {   // one instanced mesh per part, so thousands of pieces sta
   sync(list, colourOf) {
     const by = new Map(); list.forEach((b, i) => { const I = infoOf(partById(b.m)); if (!I || I.empty) return; if (!by.has(b.m)) by.set(b.m, []); by.get(b.m).push(i); });
     for (const [id, e] of this.m) if (!by.has(id)) { e.mesh.count = 0; e.idx = []; }
-    for (const [id, idx] of by) { const e = this.mesh(id, idx.length), I = infoOf(partById(id)); idx.forEach((li, k) => { e.mesh.setMatrixAt(k, pieceMatrix(I, list[li].r, list[li].p, _m4)); e.mesh.setColorAt(k, colourOf ? colourOf(list[li]) : this.live ? _c.set(rainbowFor(list[li])) : WHITE); }); e.idx = idx; e.mesh.count = idx.length; e.mesh.instanceMatrix.needsUpdate = true; if (e.mesh.instanceColor) e.mesh.instanceColor.needsUpdate = true; e.mesh.boundingSphere = null; }
+    for (const [id, idx] of by) { const e = this.mesh(id, idx.length), I = infoOf(partById(id)); idx.forEach((li, k) => { e.mesh.setMatrixAt(k, pieceMatrix(I, list[li].r, list[li].p, _m4)); e.mesh.setColorAt(k, colourOf ? colourOf(list[li]) : this.live ? setCol(_c, instKey(list[li])) : WHITE); }); e.idx = idx; e.mesh.count = idx.length; e.mesh.instanceMatrix.needsUpdate = true; if (e.mesh.instanceColor) e.mesh.instanceColor.needsUpdate = true; e.mesh.boundingSphere = null; }
   }
-  append(b, i) { const have = this.m.get(b.m), n = have ? have.mesh.count : 0; if (!have || have.cap <= n) { this.sync(D.park); return; } have.mesh.setMatrixAt(n, pieceMatrix(infoOf(partById(b.m)), b.r, b.p, _m4)); have.mesh.setColorAt(n, _c.set(rainbowFor(b))); have.mesh.instanceColor.needsUpdate = true; have.mesh.count = n + 1; have.idx.push(i); have.mesh.instanceMatrix.needsUpdate = true; have.mesh.boundingSphere = null; }
+  append(b, i) { const have = this.m.get(b.m), n = have ? have.mesh.count : 0; if (!have || have.cap <= n) { this.sync(D.park); return; } have.mesh.setMatrixAt(n, pieceMatrix(infoOf(partById(b.m)), b.r, b.p, _m4)); have.mesh.setColorAt(n, setCol(_c, instKey(b))); have.mesh.instanceColor.needsUpdate = true; have.mesh.count = n + 1; have.idx.push(i); have.mesh.instanceMatrix.needsUpdate = true; have.mesh.boundingSphere = null; }
   ray(rc, skip) {   // (straight boards only: see warpHit for a warped park)
     let best = null; for (const e of this.m.values()) { if (!e.mesh.count) continue; for (const h of rc.intersectObject(e.mesh, false)) { const i = e.idx[h.instanceId]; if (i === skip) continue; if (!best || h.distance < best.distance) best = { distance: h.distance, point: h.point, i, h }; break; } } return best; }
 }
@@ -41,9 +48,9 @@ function tierGeo() {
   const base = low - 0.6, at = (x, z) => (has(x, z) ? groundAt(x, z) : base), top = [2, 2, 2], wall = S.pWalls === 'brick' ? [bv.r, bv.g, bv.b] : [2, 2, 2], q = (a, b, c, d, n) => { for (const v of [a, b, c, a, c, d]) { P.push(...v); N.push(...n); K.push(...(n[1] > 0 ? top : wall)); } };
   for (let x = x0; x < x1; x++) for (let z = z0; z < z1; z++) { if (!has(x, z)) continue; const h = at(x, z); q([x, h, z], [x, h, z + 1], [x + 1, h, z + 1], [x + 1, h, z], [0, 1, 0]); let l = at(x + 1, z); if (l < h) q([x + 1, l, z + 1], [x + 1, l, z], [x + 1, h, z], [x + 1, h, z + 1], [1, 0, 0]); l = at(x - 1, z); if (l < h) q([x, l, z], [x, l, z + 1], [x, h, z + 1], [x, h, z], [-1, 0, 0]); l = at(x, z + 1); if (l < h) q([x, l, z + 1], [x + 1, l, z + 1], [x + 1, h, z + 1], [x, h, z + 1], [0, 0, 1]); l = at(x, z - 1); if (l < h) q([x + 1, l, z], [x, l, z], [x, h, z], [x + 1, h, z], [0, 0, -1]); }
   if (!bl) q([x0, -0.6, z0], [x1, -0.6, z0], [x1, -0.6, z1], [x0, -0.6, z1], [0, -1, 0]);
-  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(K, 3)); g.userData.low = low; return withMid(g);
+  const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(N, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(K, 3)); g.userData.low = low; return slotted(withMid(g), 6);
 }
-let tierObj = null, tierKey = ''; const tierKeyNow = () => [S.gTier, S.gTierN, S.gRise, S.gW, S.gD, S.gFace, S.gSnap, S.gStepD, S.gBleed && S.gFr, S.pWalls, S.pcGround, S.gExt].join();
+let tierObj = null, tierKey = ''; const tierKeyNow = () => [S.gTier, S.gTierN, S.gRise, S.gW, S.gD, S.gFace, S.gSnap, S.gStepD, S.gBleed && S.gFr, S.pWalls, S.pcGround, S.gExt, S.gRough, S.gRough ? S.gSeed : 0].join();
 function tierMesh(on) {
   on = on && (tiered() || (S.gBleed && S.gGround && !!S.gFr)); if (!on) { if (tierObj) tierObj.visible = false; return; } const k = tierKeyNow(); if (k !== tierKey) { tierKey = k; if (tierObj) { world.remove(tierObj); tierObj.geometry.dispose(); } const g = tierGeo(); tierObj = new THREE.InstancedMesh(g, parkMat, 1); tierObj.customDepthMaterial = warpDepth; tierObj.setMatrixAt(0, new THREE.Matrix4()); tierObj.setColorAt(0, new THREE.Color(S.pcGround)); tierObj.frustumCulled = false; tierObj.receiveShadow = tierObj.castShadow = true; world.add(tierObj); } tierObj.visible = true;
 }
@@ -73,7 +80,7 @@ function showJoints(k) {
   jointMesh.geometry.dispose(); jointMesh.geometry = new THREE.BufferGeometry(); jointMesh.geometry.setAttribute('position', new THREE.Float32BufferAttribute(P, 3)); jointMesh.geometry.setAttribute('color', new THREE.Float32BufferAttribute(N, 3)); jointMesh.visible = P.length > 0;
 }
 function syncStage() {
-  const k = boardName(), w = workPhase(); partStage.visible = w === 'design'; for (const n in views) views[n].g.parent.visible = n === k; if (w === 'design') syncPart(); else if (k) { views[k].sync(D[k]); if (k === 'park') parkDress.sync(G.on ? { rails: [], legs: [] } : dressing(D.park)); }
+  const k = boardName(), w = workPhase(); partStage.visible = w === 'design'; for (const n in views) views[n].g.parent.visible = n === k; if (w === 'design') syncPart(); else if (k) { if (k === 'park') gradSync(); views[k].sync(D[k]); if (k === 'park') parkDress.sync(G.on ? { rails: [], legs: [] } : dressing(D.park)); }
   showJoints(k); clearG.clear(); if (k === 'connect' || k === 'dont') for (const b of D[k]) { const B = pieceBox(b); if (B) for (const c of B.T.neg) clearBox(clearG, c.map((v, i) => v + b.p[i]), c.map((v, i) => v + b.p[i] + 1)); }
   if (sel) { if (sel.shape != null ? w !== 'design' || !curPart() || !curPart().shapes[sel.shape] : sel.board !== k || !D[k][sel.i]) sel = null; }
   selBox.visible = capBox.visible = false; if (sel && sel.shape != null) { const s = curPart().shapes[sel.shape]; boxTo(selBox, s.lo.map((v) => v / SUB), s.hi.map((v) => v / SUB)); } else if (sel) { const B = pieceBox(D[k][sel.i]); if (B) { boxTo(selBox, B.min, B.max); if (k === 'park' && w === 'grow') { const W = capWindow(); boxTo(capBox, W.lo, W.hi); } } }

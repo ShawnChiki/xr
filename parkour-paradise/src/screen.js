@@ -18,7 +18,7 @@ function drawRail() {
 }
 function setPhase(id, first) {
   if (!PH[id]) return; const old = workPhase(); if (inXR && !first) xrView[old] = viewNow(); if (!PH[id].set) lastWork = id; curPhase = id; panelWin.page = id; menuWin.page = id; if (S.tool === 'paint' && id !== 'design') S.tool = 'place';
-  if (old !== workPhase() || first) { sel = null; hideGhost(); applyLook(); if (inXR) { useView(workPhase()); } if (workPhase() === 'picture') picEnter(); if (id === 'warp') { warpHot = -1; if (!orb.warp.set) warpView(); } } picBoard.visible = inXR && workPhase() === 'picture'; syncStage(); refreshButtons(); layoutDOM(); saveSoon();
+  if (old !== workPhase() || first) { sel = null; hideGhost(); applyLook(); if (inXR) { useView(workPhase()); } if (ANIM.on && id !== 'play') animOff(); if (workPhase() === 'picture') picEnter(); if (id === 'warp') { warpHot = -1; if (!orb.warp.set) warpView(); } } picBoard.visible = inXR && workPhase() === 'picture'; syncStage(); refreshButtons(); layoutDOM(); saveSoon();
 }
 function hookPanel(w) { const cv = w.cv, xy = (e) => { const r = cv.getBoundingClientRect(); return [((e.clientX - r.left) * w.uw) / r.width, ((e.clientY - r.top) * w.uh) / r.height]; };
   cv.addEventListener('pointerdown', (e) => { e.preventDefault(); try { cv.setPointerCapture(e.pointerId); } catch (_) { /* fine */ } uiPointer(w, 'down', ...xy(e)); }); cv.addEventListener('pointermove', (e) => uiPointer(w, 'move', ...xy(e))); cv.addEventListener('pointerup', (e) => uiPointer(w, 'up', ...xy(e)));

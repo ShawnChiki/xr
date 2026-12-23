@@ -45,13 +45,13 @@ const inPark = () => WP.on && boardName() === 'park';
 // ---- in the shaders: `wP` is the vertex on the warped plan (park space), `wJ` how the plan is stretched there, for the normals
 const WARP_PARS = `attribute vec3 mid; uniform highp sampler2D wTex; uniform vec3 wInf; uniform float wOn;
   vec2 wGet(ivec2 c){ return texelFetch(wTex, clamp(c, ivec2(0), ivec2(int(wInf.z) - 1)), 0).xy; }
-  vec2 wCell(vec2 p, out mat2 J){ vec2 q = clamp(p - wInf.xy, vec2(0.0), vec2(wInf.z - 1.001)), b = floor(q), f = q - b; ivec2 c = ivec2(b); vec2 A = wGet(c), B = wGet(c + ivec2(1, 0)), C = wGet(c + ivec2(0, 1)), D = wGet(c + ivec2(1, 1)); J = mat2(vec2(1.0, 0.0) + mix(B - A, D - C, f.y), vec2(0.0, 1.0) + mix(C - A, D - B, f.x)); return p + mix(mix(A, B, f.x), mix(C, D, f.x), f.y); }
+  vec2 wCell(vec2 p, out mat2 J){ vec2 q = clamp(p - wInf.xy, vec2(0.0), vec2(wInf.z - 1.001)), b = floor(q), f = q - b; ivec2 c = ivec2(b); vec2 A = wGet(c), B = wGet(c + ivec2(1, 0)), C = wGet(c + ivec2(0, 1)), D = wGet(c + ivec2(1, 1)); J = mat2(vec2(1.0, 0.0) + mix(B - A, D - C, f.y), vec2(0.0, 1.0) + mix(C - A, D - B, f.x)); J = mat2(1.0) * (1.0 - wOn) + J * wOn; return p + mix(mix(A, B, f.x), mix(C, D, f.x), f.y) * wOn; }
   vec3 wNorm(vec3 n, mat2 J){ return normalize(vec3(J[1].y * n.x - J[0].y * n.z, n.y * (J[0].x * J[1].y - J[0].y * J[1].x), J[0].x * n.z - J[1].x * n.x)); }\n`;
-const WARP_MAIN = `mat4 wI = mat4(1.0);\n#ifdef USE_INSTANCING\n wI = instanceMatrix;\n#endif\n vec4 wP = wI * vec4(position, 1.0); mat2 wJ = mat2(1.0); if (wOn > 0.5) { mat2 wj; vec3 wm = (wI * vec4(mid, 1.0)).xyz; wCell(mix(wP.xz, wm.xz, 0.03), wJ); wP.xz = wCell(wP.xz, wj); }\n`;
+const WARP_MAIN = `mat4 wI = mat4(1.0);\n#ifdef USE_INSTANCING\n wI = instanceMatrix;\n#endif\n vec4 wP = wI * vec4(position, 1.0); mat2 wJ = mat2(1.0); if (wOn > 0.0) { mat2 wj; vec3 wm = (wI * vec4(mid, 1.0)).xyz; wCell(mix(wP.xz, wm.xz, 0.03), wJ); wP.xz = wCell(wP.xz, wj); }\n`;
 function warpable(mat) {   // for three.js's own materials
   const was = mat.onBeforeCompile, key = mat.customProgramCacheKey ? mat.customProgramCacheKey.call(mat) : ''; mat.onBeforeCompile = function (s, r) {
     if (was) was.call(this, s, r); Object.assign(s.uniforms, WU); s.vertexShader = s.vertexShader.replace('#include <common>', '#include <common>\n' + WARP_PARS).replace('#include <uv_vertex>', '#include <uv_vertex>\n' + WARP_MAIN)
-      .replace('#include <defaultnormal_vertex>', 'mat3 wm3 = mat3(wI); vec3 wn = wm3 * (objectNormal / vec3(dot(wm3[0], wm3[0]), dot(wm3[1], wm3[1]), dot(wm3[2], wm3[2]))); if (wOn > 0.5) wn = wNorm(wn, wJ); vec3 transformedNormal = normalMatrix * wn;')
+      .replace('#include <defaultnormal_vertex>', 'mat3 wm3 = mat3(wI); vec3 wn = wm3 * (objectNormal / vec3(dot(wm3[0], wm3[0]), dot(wm3[1], wm3[1]), dot(wm3[2], wm3[2]))); if (wOn > 0.0) wn = wNorm(wn, wJ); vec3 transformedNormal = normalMatrix * wn;')
       .replace('#include <project_vertex>', 'vec4 mvPosition = modelViewMatrix * wP; gl_Position = projectionMatrix * mvPosition;').replace('#include <worldpos_vertex>', 'vec4 worldPosition = modelMatrix * wP;'); };
   mat.customProgramCacheKey = () => 'warp' + mat.type + key.length + (mat.userData.tag || ''); return mat;
 }

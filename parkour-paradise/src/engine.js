@@ -78,7 +78,7 @@ function shapeGeos(k, w, h, d) {   // one or more geometries filling a w x h x d
 }
 function rod(a, b, r, seg = 7) { const A = new THREE.Vector3(...a), B = new THREE.Vector3(...b), v = B.clone().sub(A), L = v.length(), g = new THREE.CylinderGeometry(r, r, L, seg); g.applyQuaternion(new THREE.Quaternion().setFromUnitVectors(new THREE.Vector3(0, 1, 0), v.divideScalar(L || 1))); return g.translate((a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2); }
 // ---------- colours: '#fefefe' is Rainbow: it takes the piece's own colour from the scheme when it grows (colour.js)
-const SLOT = { deck: 1, flight: 1, slope: 2, truss: 2, guard: 2 }, slotOf = (s, pipe) => (pipe ? 0 : SLOT[s.k] || 3);
+const SLOT = { deck: 1, flight: 1, slope: 2, truss: 2, guard: 2 }, slotOf = (s, pipe, duct) => (pipe ? (s.k === 'grille' ? 0 : duct ? 5 : 4) : SLOT[s.k] || 3);
 const TINT = '#fefefe', RAINBOW = ['#E8212B', '#FF7A00', '#FFD400', '#8EDB1D', '#19B34A', '#00C2B8', '#1FA8FF', '#1E5BFF', '#7A2BFF', '#E01FC4', '#FF2D95'];
 const DUCTS = ['duct', 'delbow', 'dtee'], PIPES = ['bar', 'elbow', 'tee', ...DUCTS, 'grille', 'door'], isDuct = (I) => I.shapes.some((s) => DUCTS.includes(s.k)), pipeKind = (I) => (!allPipes(I) ? 0 : isDuct(I) ? 2 : 1), allPipes = (I) => I.shapes.length > 0 && I.shapes.every((s) => PIPES.includes(s.k)), DRESS = ['guard', 'leg', 'door'], FITTED = [...DRESS, 'slope'], THIN = ['slope', 'truss', 'net', 'ladder', 'guard'];   // (THIN: drawn without ink lines, which would swallow them)
 const dimsOf = (s) => s.hi.map((v, i) => (v - s.lo[i]) / SUB);
@@ -94,7 +94,7 @@ function addShape(out, s, off, lift = 0, live = false, slot = 0) {
   }
 }
 function geoOf(shapes, off = [0, 0, 0], live = false) {   // live: for grown pieces, where handrails and legs are added afterwards (dress.js)
-  const pipe = shapes.length > 0 && shapes.every((s) => PIPES.includes(s.k)), o = { p: [], n: [], c: [], t: [], s: [] }; shapes.forEach((s, i) => { if (s.k !== 'clear' && !(live && FITTED.includes(s.k))) addShape(o, s, off, Math.min(i, 12) * LIFT, live, live ? slotOf(s, pipe) : 0); });
+  const pipe = shapes.length > 0 && shapes.every((s) => PIPES.includes(s.k)), o = { p: [], n: [], c: [], t: [], s: [] }; shapes.forEach((s, i) => { if (s.k !== 'clear' && !(live && FITTED.includes(s.k))) addShape(o, s, off, Math.min(i, 12) * LIFT, live, live ? slotOf(s, pipe, pipe && shapes.some((q) => DUCTS.includes(q.k))) : 0); });
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3)); g.setAttribute('thinA', new THREE.Float32BufferAttribute(o.t, 1)); if (live) g.setAttribute('slot', new THREE.Float32BufferAttribute(o.s, 1)); return g;
 }
 // ---------- what a part takes up ----------
@@ -136,7 +136,7 @@ function occOf(list, skip = -1) {   // the same, remembered until the board or a
 // ---------- tiered ground: how high the ground stands under each cell. It steps up away from the picture's camera corner (S.gFace)
 const FACES = [[1, 1], [1, -1], [-1, -1], [-1, 1]];   // which way the viewer is, in x and z, for corners 1 to 4
 function groundAt(x, z) {
-  if (!tiered()) return 0; if (S.gBleed || S.gTier === 'steps') { const P = Math.max(1, S.gSnap), [fx, fz] = FACES[S.gFace] || FACES[0], i = Math.floor(x / P), j = Math.floor(z / P), a = fx > 0 ? -i - 1 : i, b = fz > 0 ? -j - 1 : j; return Math.floor((a + b + 1) / S.gStepD) * S.gRise; }
+  if (!tiered()) return 0; if (S.gBleed || S.gTier === 'steps') { const P = Math.max(1, S.gSnap), [fx, fz] = FACES[S.gFace] || FACES[0], i = Math.floor(x / P), j = Math.floor(z / P), a = fx > 0 ? -i - 1 : i, b = fz > 0 ? -j - 1 : j; let u = a + b + 1; if (S.gRough) { const h = hash2(i, j, S.gSeed), q = S.gRough / 100; if (h < q * 0.62) u += (hash2(j, i, S.gSeed + 9) < 0.5 ? -1 : 1) * (h < q * 0.2 ? 2 : 1); } return Math.floor(u / S.gStepD) * S.gRise; }
   const w = S.gW, d = S.gD, x0 = -Math.floor(w / 2), z0 = -Math.floor(d / 2), [fx, fz] = FACES[S.gFace] || FACES[0], a = clamp(fx > 0 ? x0 + w - 1 - x : x - x0, 0, w - 1) / w, b = clamp(fz > 0 ? z0 + d - 1 - z : z - z0, 0, d - 1) / d;
   return Math.min(S.gTierN - 1, Math.floor((S.gTier === 'bowl' ? Math.max(a, b) : Math.min(a, b)) * S.gTierN)) * S.gRise;
 }
@@ -178,14 +178,14 @@ function antiHit(X, at) {   // would placing X finish a forbidden arrangement? (
   return null;
 }
 // ---------- growing ----------
-const G = { cnt: new Map(), want: new Map(), deckAt: new Map(), hole: null, keep: null, on: false, occ: null, res: null, at: null, front: [], rng: null, n: 0, msg: '', fails: 0 };
+const G = { cnt: new Map(), want: new Map(), deckAt: new Map(), hole: null, keep: null, log: null, on: false, occ: null, res: null, at: null, front: [], rng: null, n: 0, msg: '', fails: 0 };
 // ---------- full bleed: only what the picture's square can see gets built, plus a little past its edges
 function inFrame(x, y, z, m = 0) { const F = S.gFr; if (!F || !F.length) return true; const a = (F[0] * Math.PI) / 180, e = (F[1] * Math.PI) / 180, dx = x - F[4], dy = y - F[5], dz = z - F[6], u = dx * Math.cos(a) - dz * Math.sin(a), v = -dx * Math.sin(a) * Math.sin(e) + dy * Math.cos(e) - dz * Math.cos(a) * Math.sin(e); return Math.abs(u) < F[2] / 2 + m && Math.abs(v) < F[2] / F[3] / 2 + m; }
 const bleedR = () => Math.ceil(S.gFr[2] * (S.gFr[3] < 1 ? 1 / S.gFr[3] : 1) * 1.5 + 12 + S.gExt * 1.8);
 function growBox() { if (S.gBleed && S.gFr) { const R = bleedR(); return { lo: [-R + Math.round(S.gFr[4]), S.gGround ? -400 : -S.gH, -R + Math.round(S.gFr[6])], hi: [R + Math.round(S.gFr[4]), S.gH, R + Math.round(S.gFr[6])], bleed: true }; } const w = S.gW, d = S.gD; return { lo: [-Math.floor(w / 2), S.gGround ? 0 : -S.gH, -Math.floor(d / 2)], hi: [-Math.floor(w / 2) + w, S.gH, -Math.floor(d / 2) + d] }; }
 const inBox = (T, p, B, up = 0) => (!B.bleed || inFrame(p[0] + T.size[0] / 2, p[1] + 1, p[2] + T.size[2] / 2, 5 + S.gExt)) && T.pos.every((c) => c[0] + p[0] >= B.lo[0] && c[0] + p[0] < B.hi[0] && c[1] + p[1] >= B.lo[1] && c[1] + p[1] < B.hi[1] + up + groundAt(c[0] + p[0], c[2] + p[2]) && c[2] + p[2] >= B.lo[2] && c[2] + p[2] < B.hi[2]);
 function putPiece(b, onAdd) {
-  const i = D.park.length; D.park.push(b); trackPiece(b, i); G.n++; if (onAdd) onAdd(b, i);
+  const i = D.park.length; D.park.push(b); trackPiece(b, i); G.n++; if (G.log) G.log.push({ b }); if (onAdd) onAdd(b, i);
 }
 function trackPiece(b, i) { const B = pieceBox(b); if (!B) return; for (const c of B.T.pos) G.occ.set(ck(c[0] + b.p[0], c[1] + b.p[1], c[2] + b.p[2]), i); for (const c of B.T.neg) G.res.set(ck(c[0] + b.p[0], c[1] + b.p[1], c[2] + b.p[2]), i); G.at.set(atKey(b.m, B.c2), b.r); if (!allPipes(B.I) && ROTS[b.r][4] === 1) { for (const c of B.T.decks) G.deckAt.set(cellAdd(c, b.p), i); for (const d of B.T.doors) d.out.forEach((c, k) => { const o = cellAdd(c, b.p); if (!G.want.has(o)) G.want.set(o, []); G.want.get(o).push(cellAdd(d.in[k], b.p)); }); } const n = (learn().rel.get(b.m) || []).length; G.cnt.set(b.m, (G.cnt.get(b.m) || 0) + 1); G.front.push({ b, c2: B.c2, rem: Array.from({ length: n }, (_, k) => k) }); }
 function families(L) {   // parts that can reach each other through joints. Paths and pipes are two families, grown one after the other
@@ -252,10 +252,10 @@ function even(p) {   // parts that are behind on their share get tried first, so
   const f = G.fams[G.fi], n = G.cnt.get(p.id) || 0, want = (p.w / f.w) * Math.max(8, D.park.length - (G.fi ? f.upTo - f.share : 0)); return clamp(((want + 1) / (n + 0.5)) ** 2, 0.05, 40);
 }
 function growTry(onAdd) {
-  if (!G.on) return false; if (D.park.length > 5900) { G.on = false; return false; } const fam = G.fams[G.fi]; if (!G.front.length || D.park.length >= fam.upTo) { if (S.gEnds && !fam.done) { fam.done = true; fam.ids.every((id) => allPipes(infoOf(partById(id)))) ? finishPipes() : finishEnds(); fam.round = (fam.round || 0) + 1; if (isKit() && fam.round < 4 && !allPipes(infoOf(partById(fam.ids[0]))) && D.park.length < fam.upTo - 5) { fam.done = false; const all = D.park; retrack(all); G.front = G.front.filter((f) => fam.ids.includes(f.b.m)); if (G.front.length) return true; fam.done = true; } } if (G.fi + 1 < G.fams.length) return nextFamily(onAdd); G.on = false; if (D.park.length < 3) G.msg = 'No room to grow with these joints and this space.'; return false; }
+  if (!G.on) return false; if (D.park.length > 5900) { G.on = false; return false; } const fam = G.fams[G.fi]; if (!G.front.length || D.park.length >= fam.upTo) { if (S.gEnds && !fam.done) { fam.done = true; fam.ids.every((id) => allPipes(infoOf(partById(id)))) ? finishPipes() : finishEnds(); if (G.log) { const now = new Set(D.park); for (const q of G.log) if (!q.fail && q.cut === undefined && !now.has(q.b)) q.cut = G.log.length; } fam.round = (fam.round || 0) + 1; if (isKit() && fam.round < 4 && !allPipes(infoOf(partById(fam.ids[0]))) && D.park.length < fam.upTo - 5) { fam.done = false; const all = D.park; retrack(all); G.front = G.front.filter((f) => fam.ids.includes(f.b.m)); if (G.front.length) return true; fam.done = true; } } if (G.fi + 1 < G.fams.length) return nextFamily(onAdd); G.on = false; if (D.park.length < 3) G.msg = 'No room to grow with these joints and this space.'; return false; }
   const L = learn(), j = pickFront(), f = G.front[j], list = L.rel.get(f.b.m) || []; let tw = 0; const wt = (e) => { const p = partById(e.b); return p && p.on !== false && !ender(infoOf(p)) ? p.w * Math.sqrt(e.n) * (isKit() ? even(p) : 1) : 0; };
   for (const i of f.rem) tw += wt(list[i]); if (!(tw > 0)) { G.front[j] = G.front[G.front.length - 1]; G.front.pop(); return true; }
   let x = G.rng() * tw, pick = f.rem.length - 1; for (let q = 0; q < f.rem.length; q++) { x -= wt(list[f.rem[q]]); if (x <= 0) { pick = q; break; } } const e = list[f.rem[pick]]; f.rem[pick] = f.rem[f.rem.length - 1]; f.rem.pop();
-  const q = canJoin(L, f.b, f.c2, e); if (!q || (facesAway(infoOf(partById(e.b)), q.r))) return true;
+  const q = canJoin(L, f.b, f.c2, e); if (!q && G.log) { const r = MUL[f.b.r][e.rr], T = turned(infoOf(partById(e.b)), r), p = mv(ROTS[f.b.r], e.off).map((v, k) => (v + f.c2[k] - T.size[k]) / 2); if (p.every(Number.isInteger) && inFrame(p[0], p[1], p[2], -1) && p[1] >= groundAt(p[0], p[2])) G.log.push({ b: { m: e.b, r, p, g: f.b.g || 0 }, fail: 1 }); } if (!q || (facesAway(infoOf(partById(e.b)), q.r))) return true;
   putPiece({ m: e.b, r: q.r, p: q.p, g: f.b.g || 0 }, onAdd); return true;
 }

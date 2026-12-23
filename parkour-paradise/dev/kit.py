@@ -3,7 +3,7 @@ Same idea as chiki-kit-alpha/dev/kit.py: libraries come from local copies (npm p
 import pathlib, subprocess
 from playwright.async_api import async_playwright
 APP = pathlib.Path(__file__).resolve().parent.parent; REPO = APP.parent; DEPS = pathlib.Path('/tmp/ckit-deps')
-LIBS = {'three@0.170.0': 'three', 'fflate@0.8.2': 'fflate'}
+LIBS = {'three@0.170.0': 'three', 'fflate@0.8.2': 'fflate', 'mp4-muxer@5.2.2': 'mp4-muxer'}
 HOST = 'https://ckit.test/'
 MIME = {'.js': 'application/javascript', '.html': 'text/html', '.json': 'application/json', '.css': 'text/css', '.png': 'image/png', '.woff2': 'font/woff2'}
 def ensure_deps():
