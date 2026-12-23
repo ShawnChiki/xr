@@ -528,3 +528,14 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - Neck: `F.nk` = the head's turn from straight ahead, in the body's frame (saved as `nk`, only when turned). `figSpine` gives the skull all of it, the neck 55 %, the upper back 16 % (that moves the shoulders). `figNeckClamp` keeps it human.
   Handles: `look` (purple, in front of the face) → `figLookAt`; `head` → `figHeadPull` (a hand's turn turns the head; the back does what the neck can't). In the video the neck is its own part, `n`.
 - Shoulders lift when an arm reaches up. Faces are placed on the real surface (`figFront`). The handstand pose had left and right swapped.
+
+## v0.81 Giant burger hall (places/emsphere-burger), and how a sculpted site is made now
+- From 4 photos + 4 clips. Scripts in `dev/places/burger/` (they ran in a work folder; paths inside are that folder's). Order: COLMAP (`video/sfm_multi.py`) → `level.py` (upright, metres) → `dense.py` + `pm.c`
+  (own patch-match stereo, ~35 s a frame) → `filt.py` (keep depths other frames agree with) → `burg.py` + `tsdf.c` (fuse into a 2.5 cm volume) → `bmesh.py` (surface, 34k triangles) → `hall.py` (everything flat, modelled from
+  measurements) → `prep.py`/`prep2.py` (people masks) → `dev/bake.py` → `mkplace.py`.
+- **Trap: a sign that repeats round a column** (EM MARKET, twice) let COLMAP put the back half of the clips exactly half a turn off, with a fine-looking 0.8 px error. The tell: cameras at 4 m, and the sculpture's outline wrong from
+  that side. Fix: solve the two halves apart, turn one, refine on matches on the sculpture, drop pair matches that don't fit, re-triangulate and adjust (`join2.py`, `merge.py`). Always check the outline from every side.
+- Measuring: `rect.py` squares a photo up to any plane (floor, table height, a sign's plane, a cylinder unrolled), so outlines and positions are read straight off in metres; stripes on a floor give its exact height (`stripes.py`).
+- `dev/bake.py` (+ `bake.c`) = `stitch.py`'s bigger brother: many pictures with people masked out, curved meshes unwrapped in patches (`mesh`), each flat patch from one picture (crisp signs), plain-coloured parts in 8 shades (`flatcol`), striped floors, `nopaint` boxes.
+- `dev/video/track_model.py`: a camera for every frame straight from the COLMAP model. Heads: `vheads.py`, `vheads2.py` (person search, dropped where the 3D model says that pixel is the sculpture or a sign: no smudges on it).
+- Clip 4 stops at 12.7 s (after that the camera whips round). The chairs' exact places and colours are not from the photos; tables are.
