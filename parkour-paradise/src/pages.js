@@ -34,9 +34,9 @@ const PAGES = {
     L.section('Lines'); L.setting(SET.wLine); L.section('By hand'); L.setting(SET.wN); L.setting(SET.wGrid); small(L, [{ label: 'Straighten it all', icon: 'x', on: warpFlat, disabled: () => !WP.on }, { label: 'From above', icon: 'eye', on: () => (inXR ? bringHere() : fitView()) }]); if (inXR) small(L, [{ label: 'Stand in it, life size', on: lifeSize }]);
   },
   play(L) {
-    L.buttons([{ label: ANIM.busy ? 'Stop saving' : ANIM.play ? 'Pause' : S.aPos >= 100 ? 'Play it again' : 'Play', icon: ANIM.play || ANIM.busy ? 'x' : 'play', kind: 'primary', on: playToggle }], 84); if (ANIM.busy) { L.text('Saving the film: ' + ANIM.busy, { weight: 800 }); return; } L.slider(SET.aPos); L.help('The park builds itself from its rules, step by step. Every step is the real thing: the same tries, mistakes and fixes it was grown with.');
+    L.buttons([{ label: ANIM.busy ? 'Stop saving' : ANIM.play ? 'Pause' : S.aPos >= 100 ? 'Play it again' : 'Play', icon: ANIM.play || ANIM.busy ? 'x' : 'play', kind: 'primary', on: playToggle }], 84); if (ANIM.busy) { L.text('Saving the film: ' + ANIM.busy, { weight: 800 }); return; } L.slider(SET.aPos); L.help('Every step the park was grown with, in order. Green was just placed, red was refused, and the lines show which piece each one grew from.');
     if (ANIM.plan && !ANIM.plan.real) L.text('Your settings have changed since this park grew, so its mistakes can’t be shown. Grow › Same again brings them back.', { size: 22 });
-    L.section('Steps'); L.buttons(CHAPS.filter((c) => c.id !== 'end' && (!c.when || c.when())).map((c) => ({ label: c.name, active: () => chapOn(c.id), on: () => { const a = String(S.aChap).split(','); set('aChap', (a.includes(c.id) ? a.filter((q) => q !== c.id) : [...a, c.id]).join(',')); } })), 62, 10, 150); L.settings('play');
+    L.section('Steps'); L.buttons(CHAPS.filter((c) => c.id !== 'end' && (!c.when || c.when())).map((c) => ({ label: c.name, active: () => chapOn(c.id), on: () => { const a = String(S.aSteps).split(','); set('aSteps', (a.includes(c.id) ? a.filter((q) => q !== c.id) : [...a, c.id]).join(',')); } })), 62, 10, 150); L.settings('play');
     L.settings('film'); L.buttons([{ label: 'Save as a video', icon: 'save', on: () => filmSave() }], 74);
   },
   colour(L) {

@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v0.6', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v0.7', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -41,7 +41,8 @@ const SETTINGS = [
   { id: 'gTier', d: 1, page: 'grow', sec: 'Ground', label: 'Ground', type: 'choice', def: 'flat', opts: () => (S.gBleed ? [['flat', 'Flat'], ['steps', 'Terraces']] : [['flat', 'Flat'], ['steps', 'Terraces'], ['bowl', 'Bowl'], ['hill', 'Hill']]), show: () => S.gGround, help: () => 'Terraces, Bowl and Hill are platforms stepping up away from the picture’s camera, low in front and high at the back, so you see onto every one. They turn to face the corner the picture is set to when you grow.' },
   { id: 'gTierN', d: 1, page: 'grow', sec: 'Ground', label: 'Platforms', type: 'slider', min: 2, max: 10, step: 1, def: 5, show: () => tiered() && !S.gBleed && S.gTier !== 'steps' },
   { id: 'gStepD', d: 1, page: 'grow', sec: 'Ground', label: 'Each terrace is this deep', type: 'slider', min: 1, max: 6, step: 1, def: 2, fmt: (v) => v * Math.max(1, S.gSnap) + ' m', show: () => tiered() && (S.gBleed || S.gTier === 'steps') },
-  { id: 'gRough', d: 1, page: 'grow', sec: 'Ground', label: 'Broken-up terraces', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => tiered() && (S.gBleed || S.gTier === 'steps'), help: () => 'Pushes blocks of ground up and down at random, so the terraces lose their regular steps. The park grows again on the new ground.' },
+  { id: 'gForm', d: 1, page: 'grow', sec: 'Ground', label: 'Terraces run', type: 'choice', def: 'even', opts: [['even', 'In even steps'], ['broken', 'Irregularly']], show: () => tiered() && (S.gBleed || S.gTier === 'steps') },
+  { id: 'gRough', d: 1, page: 'grow', sec: 'Ground', label: 'How irregular', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => tiered() && (S.gBleed || S.gTier === 'steps'), help: () => 'Pushes blocks of ground up and down at random, so the terraces lose their regular steps. The park grows again on the new ground.' },
   { id: 'gSnap', d: 1, page: 'none', label: 'Line up on', type: 'slider', min: 1, max: 12, step: 1, def: 1 },
   { id: 'gRise', d: 1, page: 'grow', sec: 'Ground', label: 'Each step up', type: 'slider', min: 1, max: 5, step: 1, def: 2, fmt: cells, show: () => tiered() },
   { id: 'gMax', d: 1, page: 'grow', sec: 'Size', label: 'Stop at', type: 'slider', min: 10, max: 2500, step: 10, def: 420, fmt: (v) => v + ' pieces' },
@@ -62,6 +63,11 @@ const SETTINGS = [
   { id: 'wLine', d: 1, page: 'warp', sec: 'Lines', label: 'Paths run', type: 'choice', def: 'curved', opts: [['curved', 'Curved'], ['straight', 'Straight, at angles']], help: () => 'Curved: paths sweep along the bend. Straight: every path stays a straight run and turns its angle at the landings.' },
   { id: 'wN', page: 'warp', sec: 'By hand', label: 'Gold balls', type: 'choice', def: 5, opts: [[3, 'Few'], [5, 'Some'], [8, 'Many']], help: () => 'Fewer balls make big sweeps, more balls make small local kinks.' },
   { id: 'wGrid', page: 'warp', sec: 'By hand', label: 'Show the grid', type: 'toggle', def: true },
+  // Massing, bricks and steel
+  { id: 'mAmt', d: 1, page: 'grow', sec: 'Solid concrete', label: 'Platforms made solid', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround, help: () => 'These platforms and their stairs are filled down to the ground and become part of the terraces, with the same walls and bricks. Plazas are always solid.' },
+  { id: 'mWide', d: 1, page: 'grow', sec: 'Solid concrete', label: 'Room to land', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround && S.mAmt > 0, help: () => 'How far solid platforms spread into the free ground round them.' },
+  { id: 'mStep', d: 1, page: 'grow', sec: 'Solid concrete', label: 'Benches, plinths and parapets', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround && S.mAmt > 0 },
+  { id: 'mFloor', d: 1, page: 'grow', sec: 'Solid concrete', label: 'Solid floors are', type: 'choice', def: 'rainbow', opts: [['rainbow', 'Painted rainbow'], ['bare', 'Bare concrete']], show: () => S.gGround && S.mAmt > 0 },
   // Bricks and steel
   { id: 'bWall', d: 1, page: 'grow', sec: 'Bricks', label: 'Bricks on the terrace walls', type: 'slider', min: 0, max: 100, step: 5, def: 100, fmt: pct, show: () => (tiered() || full()) && S.pWalls === 'brick' },
   { id: 'bFloor', d: 1, page: 'grow', sec: 'Bricks', label: 'Patches of brick paving', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => tiered() || full() },
@@ -72,10 +78,10 @@ const SETTINGS = [
   { id: 'rThick', d: 1, page: 'grow', sec: 'Concrete handrails', label: 'Thickness', type: 'slider', min: 10, max: 60, step: 2, def: 30, fmt: (v) => v + ' cm', show: () => String(S.rKinds).includes('concrete') },
   // Play
   { id: 'aPos', page: 'none', label: 'Where it is', type: 'slider', min: 0, max: 100, step: 0.5, def: 0, fmt: () => chapNow() },
-  { id: 'aChap', d: 1, page: 'none', label: 'Steps', type: 'choice', def: 'rules,ground,grow,rails,pipes,bricks,warp,colour', opts: [['x', 'x']] },
+  { id: 'aSteps', d: 1, page: 'none', label: 'Steps', type: 'choice', def: 'rules,ground,grow,mass,rails,pipes,bricks,warp,colour', opts: [['x', 'x']] },
   { id: 'aFails', d: 1, page: 'play', sec: 'How it plays', label: 'Show the tries that didn’t fit', type: 'toggle', def: true },
   { id: 'aCam', d: 1, page: 'play', sec: 'How it plays', label: 'Camera', type: 'choice', def: 'still', opts: [['still', 'Still'], ['push', 'Moves in'], ['pull', 'Pulls back']] },
-  { id: 'aCap', d: 1, page: 'play', sec: 'How it plays', label: 'Captions', type: 'toggle', def: true },
+  { id: 'aCap', d: 1, page: 'play', sec: 'How it plays', label: 'Graph, boxes and counts', type: 'toggle', def: true },
   { id: 'aLen', d: 1, page: 'film', sec: 'Film', label: 'Length', type: 'choice', def: 20, opts: [[10, '10 s'], [20, '20 s'], [30, '30 s'], [60, '1 min']] },
   { id: 'aSize', page: 'film', sec: 'Film', label: 'Size', type: 'choice', def: 1080, opts: [[720, '720'], [1080, '1080'], [1440, '1440'], [2160, '4K']] },
   { id: 'aQ', page: 'film', sec: 'Film', label: 'Shading', type: 'choice', def: 12, opts: [[6, 'Quick'], [12, 'Good'], [28, 'Best']], help: () => 'More shading passes give softer shadows and take longer to save.' },
@@ -238,7 +244,7 @@ function applyLook() {
 }
 for (const k of ['floor', 'gridLines', 'shadows', 'gH', 'gGround']) onSet[k] = applyLook;
 let regrowT = 0; const regrow = () => { applyLook(); if (!tiered() && !regrow.was) return; regrow.was = tiered(); clearTimeout(regrowT); regrowT = setTimeout(() => { if (D.park.length) growNow(); }, 250); };   // the ground moved, so what stands on it grows again
-for (const k of ['gW', 'gD', 'gTierN', 'gRise', 'gStepD', 'gRough']) onSet[k] = regrow;
+for (const k of ['gW', 'gD', 'gTierN', 'gRise', 'gStepD', 'gRough', 'gForm']) onSet[k] = regrow;
 onSet.gBleed = (v) => { regrow.was = true; if (v && ['bowl', 'hill'].includes(S.gTier)) S.gTier = 'steps'; regrow(); };
 onSet.space = () => { cageSize(); applyLook(); if (!inXR) Object.assign(orb.design, { t: [S.space / 2, S.space * 0.22, S.space / 2], r: S.space * 2.2 }); };
 onSet.pWalls = () => { applyLook(); };
@@ -279,4 +285,4 @@ renderer.setAnimationLoop((t) => {
 addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
 await filesStart();
 started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
-window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, animAt, playToggle, filmSave, buildPlan, STEEL, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
+window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };

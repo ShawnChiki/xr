@@ -43,7 +43,13 @@ Rules worth knowing
 - A changed starter kit reaches existing users as a new design (`kit5` in `files.js`).
 - Smooth gradient: an instance colour can be a sign (`@4` platforms, `@5` pipes, `@6` opposite, `@7` red); the shader then reads the colour from `gTex` at that spot. Always go through `instKey` / `setCol`; `colAt` gives real colours for exports.
 - Slots: 4 pipes and 5 ducts get shine, 6 is the ground (brick patches), 7 is a real brick.
-- Concrete rails are finished in `squareCorners`; copings are a separate list (`d.cope`).
+- Concrete parapets are finished in `squareCorners`; one block each, in the terraces' own material (brick patches on the sides, bare on top).
+- `massing.js` makes terraces and concrete one solid AFTER growing: `massOf(park)` fills platforms down, spreads them, adds benches, plinths, parapets and
+  solid steps. Settings `mAmt, mWide, mStep, mFloor`. Anything that rests on the ground after growing asks `massAtOf(MS)(x, z)`; growing itself uses `groundAt`.
+  `MS.tops` = floors that couldn't be filled or are thin, drawn as one sheet so no seams show. A vertex colour of 3 = rainbow floor.
+- `gForm: 'broken'` = irregular terraces (`brokenAt` in engine.js); older designs keep `'even'`.
+- Play (`anim.js`) is a diagram by request: nothing scales, eases or drops. `animAt(t)` sets what's there, `diagram(g, W, H)` draws graph, boxes, counts and
+  the numbered steps; the page, the headset (`diaBoard`) and saved films all use it. Instance colour `@7` red, `@8` green.
 - `solid` meshes share one id, so no ink lines are drawn between them where they're level.
 - Play only touches the picture's copy (`psV`, `psD`, `pGround`); `animOff` puts it back.
 - Mixes stay on the device they were made on; parks and their cameras sync.
