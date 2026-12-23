@@ -69,3 +69,9 @@ Rules worth knowing
 - `rampPath('FRrR…')` lays out ramps: R run, F level, r / l corner. Add one line to `RAMPS` for a new shape; foot and head must sit a multiple of 6 m apart.
 - `eye()` = the camera on screen: isometric unless View says perspective; the headset always uses `camera`.
 - `parks/wide.json`: the wide rainbow park, opened from Files.
+
+## Leaning walls, holds, slides (v1.0)
+- `wallRuns(MS, top)` reads concrete walls in straight runs; `gDraft` of them lean (angles from `DRAFTS`), only where clear of paths, pieces and other walls.
+  Drawn by `lean()` in tierGeo with hips at outer corners. `climbs()` puts holds and volumes on tall runs (`gHolds`), each wall in one or two route colours.
+- `allCast`: some structures have no brick at all, so there are big plain walls to lean and climb. There is no Climbing wall part any more (old parks keep theirs).
+- Slides: shapes `chute`, `flume` (+ `R` = white rings / rims), slot 4 so they shine like pipes; parts `slideT`, `slideW` drop 4 m and are seeded like ramps (`isLink`).
