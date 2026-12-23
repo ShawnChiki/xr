@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.0', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.1', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -70,7 +70,10 @@ const SETTINGS = [
   { id: 'mFloor', d: 1, page: 'grow', sec: 'Solid concrete', label: 'Solid floors are', type: 'choice', def: 'rainbow', opts: [['rainbow', 'Painted rainbow'], ['bare', 'Bare concrete']], show: () => S.gGround && S.mAmt > 0 },
   // Bricks and steel
   { id: 'tVary', d: 1, page: 'grow', sec: 'Wall thickness', label: 'How much walls vary', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround, help: () => 'Parapets, frames, garden walls and the walls that hold back the terraces each get their own thickness. Narrow paths and ramps keep slim ones.' },
-  { id: 'gDraft', d: 1, page: 'grow', sec: 'Walls', label: 'Walls that lean out at the foot', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround && S.mAmt > 0, help: () => 'Concrete walls sloping outwards towards the ground, most often by about 15° and up to 45° where there is room. They always leave two clear metres in front.' },
+  { id: 'gOrder', d: 1, page: 'none', type: 'choice', def: '', opts: [['', 'As it comes']] },
+  { id: 'kHug', d: 1, page: 'grow', sec: 'How it grows', label: 'Pipes hug the walls', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround, help: () => 'Pipes and ducts run along walls and buildings, stay within 3 m of something that can carry them, and bend down into the ground where they would stop in mid-air.' },
+  { id: 'mUnder', d: 1, page: 'grow', sec: 'Solid concrete', label: 'Beams and columns under overhangs', type: 'toggle', def: false, show: () => S.gGround && S.mAmt > 0 },
+  { id: 'gDraft', d: 1, page: 'grow', sec: 'Walls', label: 'Walls, railings and benches that lean', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround && S.mAmt > 0, help: () => 'Concrete walls sloping outwards towards the ground, most often by about 15° and up to 45° where there is room. They always leave two clear metres in front.' },
   { id: 'gHolds', d: 1, page: 'grow', sec: 'Walls', label: 'Big walls with climbing holds', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround && S.mAmt > 0, help: () => 'Concrete walls about 3 m or taller, and at least 3 m long.' },
   { id: 'bFill', d: 1, page: 'grow', sec: 'Bricks', label: 'Structures walled in brick', type: 'slider', min: 0, max: 100, step: 5, def: 100, fmt: pct, show: () => (tiered() || full()) && S.pWalls === 'brick', help: () => 'Brick only fills the panels of a concrete frame. Floors, stairs, parapets, benches and the walls that hold back the terraces are always concrete.' },
   { id: 'bPave', d: 1, page: 'grow', sec: 'Bricks', label: 'Levels paved in brick', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => tiered() || full() },
@@ -220,6 +223,7 @@ function takeShot() { snapPicture(); }
 PALETTE.splice(0, PALETTE.length, '#fefefe', '#E8212B', '#FF7A00', '#FFD400', '#8EDB1D', '#19B34A', '#00C2B8', '#1FA8FF', '#1E5BFF', '#7A2BFF', '#E01FC4', '#FF2D95', '#b5482b', '#ffffff', '#c9cdd4', '#8B4A1E', '#5b616b', '#0b0b0b');
 // @include engine.js
 // @include joints.js
+// @include route.js
 // @include starter.js
 // @include warp.js
 
@@ -264,6 +268,7 @@ onSet.capN = () => syncStage();
 // @include screen.js
 // @include warpui.js
 // @include picture.js
+// @include vector.js
 // @include anim.js
 // @include mix.js
 // @include files.js
@@ -290,4 +295,4 @@ renderer.setAnimationLoop((t) => {
 addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
 await filesStart();
 started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
-window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
+window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };

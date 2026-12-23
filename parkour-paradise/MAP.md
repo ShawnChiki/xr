@@ -75,3 +75,11 @@ Rules worth knowing
   Drawn by `lean()` in tierGeo with hips at outer corners. `climbs()` puts holds and volumes on tall runs (`gHolds`), each wall in one or two route colours.
 - `allCast`: some structures have no brick at all, so there are big plain walls to lean and climb. There is no Climbing wall part any more (old parks keep theirs).
 - Slides: shapes `chute`, `flume` (+ `R` = white rings / rims), slot 4 so they shine like pipes; parts `slideT`, `slideW` drop 4 m and are seeded like ramps (`isLink`).
+
+## Structure, routing, order, vector (v1.1)
+- `understructure()` (massing.js): ribs, edge beams and columns with flared heads under concrete that overhangs (`mUnder`).
+- `route.js`: with `kHug` above 0, pipes and ducts are routed (A*), from ground or wall to ground or wall, hugging walls. `pipe1` and `duct1` fill the odd metres. The old
+  piece-by-piece pipe growth is still there for kits without them. `risers()` (works.js) draws last stretches, floor collars and wall brackets.
+- `gOrder` + `STEPS` (engine.js): the order things are set down in; empty = the old way. Menu rows are dragged (`orderList`, pages.js). Play follows the order.
+- `vector.js`: SVG with layers Colour, Shade, Shadow, Shine, Ink, traced from the picture's own passes. Each area keeps its holes in one path.
+- `lean` = concrete parapets whose inner face leans; benches lean via `wallRuns` (`r.low`).
