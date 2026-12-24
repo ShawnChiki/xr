@@ -116,3 +116,8 @@ Rules worth knowing
 - `G.mem` remembers ground heights and `isKit` while a park grows; `growTry` keeps joint weights per part, not per joint. Speed-ups here must leave every seed's park identical (compare a hash of `D.park` before and after). Parks wider than 1.2 times the frame do one repeat pass of paths, not three.
 - `sizeLook` zooms the picture and the Grow view while the size slider moves; growing starts on release, always round the park in the middle.
 - The rainbow runs once over the whole picture at any size (`rangeOf` looks at the whole frame); `cRep` = extra repeats, 0 by default (`cReps`, counted from 1, before v1.6).
+
+## Plazas of other shapes (v1.7)
+- `SHAPED` (engine.js): `at` = the grid spots a shape covers. `shapedJoints` lets it join whatever a landing would join at each spot, so a new shape made of rectangles only needs a line in starter.js and its spots. `seedShift` keeps the spots on the 6 m grid however it's turned.
+- Round ones are the `disc` shape: met only by landings (`near`), kept out of the concrete massing (`I.disc`), railing bent round the edge in dress.js (`q.fix`: a step's own railing choice doesn't replace it afterwards).
+- `odd_plazas` = share of plazas that aren't squares. `KITV` 15 adds the parts to older designs.
