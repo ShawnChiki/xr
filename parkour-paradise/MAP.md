@@ -95,3 +95,9 @@ Rules worth knowing
   sloping wall that stops gets a square post. Walls of one stair or ramp share a thickness; stations (`isStation`) keep slim, upright walls.
 - `rMetal` = share of concrete platforms with a steel barrier. New barrier: one line in `more` (RAILS, dress.js).
 - Ink: no line between surfaces in the same plane (`packMat`, picture.js; the geo target is 32-bit for this). `pTies` = tie holes, off.
+
+## Scissor ramps, stop bar, older kits (v1.3)
+- `RAMPS`: moves q, R, T = 3, 6, 9 m of 1:12 (`RUNS`); 'rr' / 'll' = a hairpin. Foot and head must still sit a multiple of 6 m apart. Which ramp, stair or cage a roll tries first is shuffled (`f.mix`).
+- `stop` in `gOrder` = the red bar in Grow: `inOrder` ends there, `built()` keeps the warp's border from growing what's below it.
+- `freshen(o)` (files.js) + `KITV`: designs saved by an older version get the newer look of starter parts that take up the same space, and new parts to grow with. Raise `KITV` when starter parts change.
+- Cages: black = frame, yellow = swing bars, few and long so they read from far away.
