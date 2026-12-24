@@ -115,3 +115,4 @@ Rules worth knowing
 - `picSample` turns shadow updates on for itself (`shadowMap.autoUpdate`): the live view holds shadows still while growing, and v1.4's picture smudged black because it shared that.
 - `G.mem` remembers ground heights and `isKit` while a park grows; `growTry` keeps joint weights per part, not per joint. Speed-ups here must leave every seed's park identical (compare a hash of `D.park` before and after). Parks wider than 1.2 times the frame do one repeat pass of paths, not three.
 - `sizeLook` zooms the picture and the Grow view while the size slider moves; growing starts on release, always round the park in the middle.
+- The rainbow runs once over the whole picture at any size (`rangeOf` looks at the whole frame); `cRep` = extra repeats, 0 by default (`cReps`, counted from 1, before v1.6).

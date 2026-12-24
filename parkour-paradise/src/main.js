@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.5', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.6', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -119,7 +119,7 @@ const SETTINGS = [
   { id: 'cStops', d: 1, page: 'none', label: 'The gradient’s colours', type: 'choice', def: '', opts: [['', 'Rainbow']] },
   { id: 'cStart', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Starts at', type: 'slider', min: 0, max: 100, step: 1, def: 0, fmt: pct, show: () => !ownGrad() },
   { id: 'cRange', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'How much of the rainbow', type: 'slider', min: -100, max: 100, step: 5, def: 90, fmt: (v) => Math.abs(v) + '%' + (v < 0 ? ', backwards' : ''), show: () => !ownGrad() },
-  { id: 'cReps', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Repeats', type: 'slider', min: 1, max: 8, step: 1, def: 1, fmt: (v) => (v === 1 ? 'Once' : v + ' times') },
+  { id: 'cRep', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Repeats', type: 'slider', min: 0, max: 8, step: 1, def: 0, show: () => S.cBy !== 'net', help: () => '0: one rainbow across the whole picture, however big it is.' },
   { id: 'cSteps', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Colour bands', type: 'slider', min: 1, max: 12, step: 1, def: 1, fmt: (v) => (v === 1 ? 'Smooth' : v + ' colours') },
   { id: 'cSmooth', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Smooth gradient', type: 'toggle', def: true, show: () => S.cBy !== 'net', help: () => 'On: the colour changes continuously, step by step up a stair. Off: every piece is one block of colour.' },
   { id: 'cVivid', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Vivid', type: 'slider', min: 0, max: 130, step: 5, def: 100, fmt: pct },
