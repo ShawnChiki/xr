@@ -121,3 +121,7 @@ Rules worth knowing
 - `SHAPED` (engine.js): `at` = the grid spots a shape covers. `shapedJoints` lets it join whatever a landing would join at each spot, so a new shape made of rectangles only needs a line in starter.js and its spots. `seedShift` keeps the spots on the 6 m grid however it's turned.
 - Round ones are the `disc` shape: met only by landings (`near`), kept out of the concrete massing (`I.disc`), railing bent round the edge in dress.js (`q.fix`: a step's own railing choice doesn't replace it afterwards).
 - `odd_plazas` = share of plazas that aren't squares. `KITV` 15 adds the parts to older designs.
+
+## 3D glasses (v1.8)
+- `p3…` settings. `stereo()` = on; the picture is sampled once per eye (`forEye`, `PIC.side`), `slant` shears the camera about the focus depth (same sum for isometric and perspective), `glassOut` tints and merges (`glassMat`). Off in the headset, in Play and films, thumbnails, layers and vectors.
+- `packMat`'s `spot` undoes the slant (`eye`), or flat floors would get ink lines across them.
