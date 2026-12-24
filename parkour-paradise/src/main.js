@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.3', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.4', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -36,6 +36,7 @@ const SETTINGS = [
   { id: 'showJoints', page: 'boards', sec: 'Placing', label: 'Show the joints', type: 'toggle', def: true },
   { id: 'gSym', d: 1, page: 'connect', sec: 'Joints', label: 'Count matching sides', type: 'toggle', def: true, help: () => 'A box looks the same from every side, so a joint shown on one side counts on all of them.' },
   // Grow
+  { id: 'gSize', page: 'none', label: 'How big', type: 'slider', min: 16, max: 136, step: 2, def: 34, fmt: (v) => v + ' m across' },
   { id: 'gSeed', d: 1, page: 'none', label: 'Version', type: 'slider', min: 1, max: 999, step: 1, def: 7 },
   { id: 'gBleed', d: 1, page: 'grow', sec: 'Ground', label: 'Fill the whole picture', type: 'toggle', def: false, help: () => 'Full bleed: it grows across everything the picture’s square can see and a little past the edges, so there is no background. It uses the picture’s camera at the moment you grow; after moving the camera, press Same again.' },
   { id: 'gTier', d: 1, page: 'grow', sec: 'Ground', label: 'Ground', type: 'choice', def: 'flat', opts: () => (S.gBleed ? [['flat', 'Flat'], ['steps', 'Terraces']] : [['flat', 'Flat'], ['steps', 'Terraces'], ['bowl', 'Bowl'], ['hill', 'Hill']]), show: () => S.gGround, help: () => 'Terraces, Bowl and Hill are platforms stepping up away from the picture’s camera, low in front and high at the back, so you see onto every one. They turn to face the corner the picture is set to when you grow.' },
@@ -58,7 +59,7 @@ const SETTINGS = [
   { id: 'gFirst', d: 1, page: 'none', label: 'First part', type: 'choice', def: 'any', opts: [['any', 'Any']] },
   { id: 'capN', page: 'none', label: 'Take in this much around it', type: 'slider', min: 0, max: 5, step: 1, def: 1, fmt: cells },
   // Warp
-  { id: 'wKind', d: 1, page: 'none', label: 'Shape', type: 'choice', def: 'none', opts: [['none', 'Straight']] }, { id: 'wSeed', d: 1, page: 'none', type: 'slider', min: 1, max: 999, step: 1, def: 3 }, { id: 'gWide', d: 1, page: 'none', type: 'slider', min: 1, max: 4, step: 1, def: 1 }, { id: 'gExt', d: 1, page: 'none', type: 'slider', min: 0, max: 15, step: 1, def: 0 },
+  { id: 'wKind', d: 1, page: 'none', label: 'Shape', type: 'choice', def: 'none', opts: [['none', 'Straight']] }, { id: 'wSeed', d: 1, page: 'none', type: 'slider', min: 1, max: 999, step: 1, def: 3 }, { id: 'gWide', d: 1, page: 'none', type: 'slider', min: 1, max: 4, step: 0.05, def: 1 }, { id: 'gExt', d: 1, page: 'none', type: 'slider', min: 0, max: 15, step: 1, def: 0 },
   { id: 'wAmt', d: 1, page: 'warp', sec: 'Shape', label: 'How much', type: 'slider', min: 0, max: 100, step: 5, def: 60, fmt: pct, show: () => S.wKind !== 'none' },
   { id: 'wLine', d: 1, page: 'warp', sec: 'Lines', label: 'Paths run', type: 'choice', def: 'curved', opts: [['curved', 'Curved'], ['straight', 'Straight, at angles']], help: () => 'Curved: paths sweep along the bend. Straight: every path stays a straight run and turns its angle at the landings.' },
   { id: 'wN', page: 'warp', sec: 'By hand', label: 'Gold balls', type: 'choice', def: 5, opts: [[3, 'Few'], [5, 'Some'], [8, 'Many']], help: () => 'Fewer balls make big sweeps, more balls make small local kinks.' },
@@ -71,13 +72,23 @@ const SETTINGS = [
   // Bricks and steel
   { id: 'tVary', d: 1, page: 'grow', sec: 'Wall thickness', label: 'How much walls vary', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround, help: () => 'Parapets, frames, garden walls and the walls that hold back the terraces each get their own thickness. Narrow paths and ramps keep slim ones.' },
   { id: 'gOrder', d: 1, page: 'none', type: 'choice', def: '', opts: [['', 'As it comes']] },
+  { id: 'gRolls', d: 1, page: 'none', type: 'choice', def: '', opts: [['', 'As rolled']] },
+  // The few sliders behind each row of the build order (they open under the row)
+  ...[['slides', 'How many'], ['ramps', 'How many'], ['stairs', 'How many'], ['cages', 'How many'], ['plazas', 'How many'], ['paths', 'How much'], ['pipes', 'How many'], ['ducts', 'How many']].map(([k, label]) => ({ id: 'n_' + k, d: 1, page: 'none', label, type: 'slider', min: 0, max: 300, step: 10, def: 100, fmt: (v) => (v ? v + '%' : 'None') })),
+  ...['slides', 'ramps', 'stairs', 'cages', 'plazas'].map((k) => ({ id: 'far_' + k, d: 1, page: 'none', label: 'Spread out', type: 'slider', min: 0, max: 150, step: 10, def: 100, fmt: (v) => (v < 30 ? 'Bunched up' : pct(v)) })),
+  ...['ramps', 'cages'].map((k) => ({ id: 'big_' + k, d: 1, page: 'none', label: 'Size', type: 'slider', min: -100, max: 100, step: 20, def: 0, fmt: (v) => (!v ? 'All sizes' : (Math.abs(v) > 60 ? 'Mostly ' : 'More ') + (v > 0 ? 'big ones' : 'small ones')) })),
+  { id: 'mix_slides', d: 1, page: 'none', label: 'Twisty ones', type: 'slider', min: 0, max: 100, step: 10, def: 50, fmt: pct }, { id: 'mix_stairs', d: 1, page: 'none', label: 'Spirals', type: 'slider', min: 0, max: 100, step: 10, def: 30, fmt: pct }, { id: 'mix_plazas', d: 1, page: 'none', label: 'With vault boxes', type: 'slider', min: 0, max: 100, step: 10, def: 40, fmt: pct },
+  { id: 'st_paths', d: 1, page: 'none', label: 'Stations', type: 'slider', min: 0, max: 300, step: 10, def: 100, fmt: (v) => (v ? v + '%' : 'None') }, { id: 'up_paths', d: 1, page: 'none', label: 'Stairs, ramps and bridges', type: 'slider', min: 10, max: 300, step: 10, def: 100, fmt: pct },
+  ...['pipes', 'ducts'].flatMap((k) => [{ id: 'run_' + k, d: 1, page: 'none', label: 'How far each runs', type: 'slider', min: 8, max: 60, step: 2, def: 24, fmt: (v) => v + ' m' }, { id: 'turn_' + k, d: 1, page: 'none', label: 'Bends', type: 'slider', min: 0, max: 100, step: 10, def: 50, fmt: (v) => (v < 30 ? 'Few' : v < 80 ? 'Some' : 'Many') }, { id: 'br_' + k, d: 1, page: 'none', label: 'Branches', type: 'slider', min: 0, max: 100, step: 10, def: 40, fmt: pct }]),
+  ...['ramps', 'stairs', 'cages', 'plazas', 'paths'].map((k) => ({ id: 'tint_' + k, d: 1, page: 'none', label: 'Floor colour', type: 'choice', def: '', opts: [['', 'With the rainbow']] })), ...['ramps', 'stairs', 'plazas', 'paths'].map((k) => ({ id: 'rail_' + k, d: 1, page: 'none', label: 'Railings', type: 'choice', def: 'mix', opts: [['mix', 'Mixed']] })),
   { id: 'kHug', d: 1, page: 'grow', sec: 'How it grows', label: 'Pipes hug the walls', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround, help: () => 'Pipes and ducts run along walls and buildings, stay within 3 m of something that can carry them, and bend down into the ground where they would stop in mid-air.' },
   { id: 'mUnder', d: 1, page: 'grow', sec: 'Solid concrete', label: 'Beams and columns under overhangs', type: 'toggle', def: false, show: () => S.gGround && S.mAmt > 0 },
   { id: 'gDraft', d: 1, page: 'grow', sec: 'Walls', label: 'Walls, railings and benches that lean', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround && S.mAmt > 0, help: () => 'Concrete walls sloping outwards towards the ground, most often by about 15° and up to 45° where there is room. They always leave two clear metres in front.' },
   { id: 'gHolds', d: 1, page: 'grow', sec: 'Walls', label: 'Big walls with climbing holds', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround && S.mAmt > 0, help: () => 'Concrete walls about 3 m or taller, and at least 3 m long.' },
-  { id: 'bFill', d: 1, page: 'grow', sec: 'Bricks', label: 'Structures walled in brick', type: 'slider', min: 0, max: 100, step: 5, def: 100, fmt: pct, show: () => (tiered() || full()) && S.pWalls === 'brick', help: () => 'Brick only fills the panels of a concrete frame. Floors, stairs, parapets, benches and the walls that hold back the terraces are always concrete.' },
-  { id: 'bPave', d: 1, page: 'grow', sec: 'Bricks', label: 'Levels paved in brick', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => tiered() || full() },
-  { id: 'bPiles', d: 1, page: 'grow', sec: 'Bricks', label: 'Broken walls and loose bricks', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround },
+  { id: 'bFill', d: 1, page: 'grow', sec: 'Bricks and tiles', label: 'Structures walled in brick', type: 'slider', min: 0, max: 100, step: 5, def: 100, fmt: pct, show: () => (tiered() || full()) && S.pWalls === 'brick', help: () => 'Brick only fills the panels of a concrete frame. Floors, stairs, parapets, benches and the walls that hold back the terraces are always concrete.' },
+  { id: 'bPave', d: 1, page: 'grow', sec: 'Bricks and tiles', label: 'Levels with paving', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => tiered() || full() },
+  { id: 'bTile', d: 1, page: 'grow', sec: 'Bricks and tiles', label: 'Walls with tiles', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround && S.mAmt > 0 && S.pWalls === 'brick' },
+  { id: 'bPiles', d: 1, page: 'grow', sec: 'Bricks and tiles', label: 'Broken walls and loose bricks', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround },
   { id: 'bSeed', d: 1, page: 'none', type: 'slider', min: 1, max: 999, step: 1, def: 1 },
   { id: 'tSteel', d: 1, page: 'grow', sec: 'Steel trusses', label: 'They hold up', type: 'choice', def: 'none', opts: [['none', 'Nothing'], ['ducts', 'Ducts'], ['all', 'Ducts, pipes, platforms']], show: () => S.gGround },
   { id: 'tCol', d: 1, page: 'grow', sec: 'Steel trusses', label: 'Painted', type: 'choice', def: 'steel', opts: [['steel', 'Bare steel'], ['white', 'White'], ['oxide', 'Red oxide'], ['yellow', 'Yellow'], ['black', 'Black']], show: () => S.gGround && S.tSteel !== 'none' },
@@ -92,6 +103,16 @@ const SETTINGS = [
   { id: 'aLen', d: 1, page: 'film', sec: 'Film', label: 'Length', type: 'choice', def: 20, opts: [[10, '10 s'], [20, '20 s'], [30, '30 s'], [60, '1 min']] },
   { id: 'aSize', page: 'film', sec: 'Film', label: 'Size', type: 'choice', def: 1080, opts: [[720, '720'], [1080, '1080'], [1440, '1440'], [2160, '4K']] },
   { id: 'aQ', page: 'film', sec: 'Film', label: 'Shading', type: 'choice', def: 12, opts: [[6, 'Quick'], [12, 'Good'], [28, 'Best']], help: () => 'More shading passes give softer shadows and take longer to save.' },
+  // Sketch
+  { id: 'skLayer', page: 'none', label: 'Layer', type: 'choice', def: 'concrete', opts: [['concrete', 'Concrete'], ['paths', 'Walkways'], ['pipes', 'Pipes']] },
+  { id: 'skTool', page: 'none', label: 'Tool', type: 'choice', def: 'paint', opts: [['paint', 'Paint'], ['erase', 'Erase'], ['look', 'Look round']] },
+  { id: 'skSize', page: 'none', label: 'Brush', type: 'slider', min: 1, max: 8, step: 1, def: 3, fmt: (v) => v + ' m' },
+  { id: 'skLift', page: 'none', label: 'Paint this far above', type: 'slider', min: 0, max: 16, step: 1, def: 0, fmt: (v) => (v ? v + ' m up' : 'On what I touch') },
+  { id: 'skPark', page: 'none', label: 'Show the park through it', type: 'toggle', def: false },
+  { id: 'skUse', d: 1, page: 'none', label: 'Grow along my sketch', type: 'toggle', def: true },
+  { id: 'skOnly', d: 1, page: 'none', label: 'Only my concrete, on flat ground', type: 'toggle', def: false },
+  { id: 'skFollow', d: 1, page: 'none', label: 'How closely it follows', type: 'slider', min: 20, max: 100, step: 5, def: 85, fmt: pct },
+  { id: 'vrIso', page: 'none', label: 'Isometric window', type: 'toggle', def: true },
   // Colour
   { id: 'cOver', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'The rainbow covers', type: 'choice', def: 'paths', opts: [['all', 'Everything'], ['paths', 'Rainbow parts only']], help: () => 'Everything: each platform, stair and station is one rainbow colour. Rainbow parts only: just what was painted Rainbow in Parts, the rest keeps its own colours.' },
   { id: 'cBy', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'It runs', type: 'choice', def: 'height', opts: [['height', 'By height'], ['across', 'Left to right'], ['depth', 'Front to back'], ['middle', 'From the middle'], ['net', 'By cluster']] },
@@ -146,6 +167,7 @@ const SETTINGS = [
   { id: 'pFormat', page: 'save', sec: 'Save', label: 'Format', type: 'choice', def: 'png', opts: [['png', 'PNG'], ['jpg', 'JPG']] },
   // View, App
   { id: 'vProj', page: 'view', sec: 'Look', label: '3D view', type: 'choice', def: 'iso', opts: [['iso', 'Isometric'], ['persp', 'Perspective']] },
+  { id: 'vFine', page: 'view', sec: 'Look', label: 'Grow looks like the picture', type: 'toggle', def: true },
   { id: 'floor', page: 'view', sec: 'Scene', label: 'Ground', type: 'toggle', def: true },
   { id: 'gridLines', page: 'view', sec: 'Scene', label: 'Grid lines', type: 'toggle', def: true },
   { id: 'shadows', page: 'view', sec: 'Look', label: 'Shadows', type: 'toggle', def: true, heavy: { vrDef: false, note: 'Starts off in the headset to keep it smooth.' } },
@@ -177,7 +199,7 @@ function applyHeadsetDefaults() { for (const d of SETTINGS) if (d.heavy && !touc
 // PHASES: the tabs down the left. ('design' is the Parts tab: the shared menu code falls back to a page of that name)
 // =====================================================================================================
 const PHASES = [
-  { id: 'picture', name: 'Picture', icon: 'shot', col: C.yellow }, { id: 'colour', name: 'Colour', icon: 'paint', col: C.teal }, { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'warp', name: 'Warp', icon: 'warp', col: C.pink }, { id: 'play', name: 'Play', icon: 'play', col: C.green }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple },
+  { id: 'picture', name: 'Picture', icon: 'shot', col: C.yellow }, { id: 'colour', name: 'Colour', icon: 'paint', col: C.teal }, { id: 'sketch', name: 'Sketch', icon: 'pen', col: C.orange }, { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'warp', name: 'Warp', icon: 'warp', col: C.pink }, { id: 'play', name: 'Play', icon: 'play', col: C.green }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple },
   { id: 'design', name: 'Modules', icon: 'cube', col: C.orange },
   { id: 'files', name: 'Files', icon: 'save', col: C.blue, set: true }, { id: 'view', name: 'View', icon: 'eye', col: C.teal, set: true }, { id: 'app', name: 'App', icon: 'gear', col: '#3A3A3A', set: true }, { id: 'about', name: 'About', icon: 'info', col: C.blue, set: true },
 ];
@@ -188,14 +210,14 @@ let curPhase = 'design', lastWork = 'design';
 function phaseNow() { return curPhase; }
 // The board you see while a settings tab (Files, View…) is open stays the one you were working on.
 const workPhase = () => { const w = PH[curPhase] && !PH[curPhase].set ? curPhase : lastWork; return w === 'colour' || w === 'play' ? 'picture' : w; };   // (Colour is worked on the live picture)
-const boardName = () => ({ connect: 'connect', dont: 'dont', grow: 'park', warp: 'park', picture: 'park', mix: 'park' })[workPhase()] || null;
+const boardName = () => ({ connect: 'connect', dont: 'dont', grow: 'park', sketch: 'park', warp: 'park', picture: 'park', mix: 'park' })[workPhase()] || null;
 
 // ---------- the design ----------
 let D = { id: 'd' + Date.now().toString(36), name: 'First park', parts: [], connect: [], dont: [], park: [], cur: null };
 const hist = { u: [], r: [] };
 const WIDE_KEYS = ['gWide', 'gOld', 'gFr', 'gExt', 'pZoom', 'pX', 'pY', 'pZ'];
-const snap = () => JSON.stringify({ parts: D.parts, connect: D.connect, dont: D.dont, park: D.park, cur: D.cur, wide: Object.fromEntries(WIDE_KEYS.map((k) => [k, S[k]])), warp: Object.fromEntries(WARP_KEYS.map((k) => [k, S[k]])) });
-function unsnap(t) { const { warp, wide, ...o } = JSON.parse(t); Object.assign(D, o); if (wide) { Object.assign(S, wide); colourSetup(); } if (warp) { Object.assign(S, warp); warpBuild(); syncWarp(); applyLook(); } }
+const snap = () => JSON.stringify({ parts: D.parts, connect: D.connect, dont: D.dont, park: D.park, cur: D.cur, sk: D.sk || null, skg: D.skg || null, wide: Object.fromEntries(WIDE_KEYS.map((k) => [k, S[k]])), warp: Object.fromEntries(WARP_KEYS.map((k) => [k, S[k]])) });
+function unsnap(t) { const { warp, wide, ...o } = JSON.parse(t), was = [D.sk, D.skg].map((q) => JSON.stringify(q || null)).join(); Object.assign(D, o); if ([D.sk, D.skg].map((q) => JSON.stringify(q || null)).join() !== was) { applyLook(); syncSketch(); } if (wide) { Object.assign(S, wide); colourSetup(); } if (warp) { Object.assign(S, warp); warpBuild(); syncWarp(); applyLook(); } }
 let lockPending = false;
 function beginEdit() { if (S.lockDesign) { lockPending = true; } hist.u.push(snap()); if (hist.u.length > 60) hist.u.shift(); hist.r.length = 0; }
 function restore(t) { unsnap(t); sel = null; changed(); }
@@ -259,6 +281,7 @@ function applyLook() {
 for (const k of ['floor', 'gridLines', 'shadows', 'gH', 'gGround']) onSet[k] = applyLook;
 let regrowT = 0; const regrow = () => { applyLook(); if (!tiered() && !regrow.was) return; regrow.was = tiered(); clearTimeout(regrowT); regrowT = setTimeout(() => { if (D.park.length) growNow(); }, 250); };   // the ground moved, so what stands on it grows again
 for (const k of ['gW', 'gD', 'gTierN', 'gRise', 'gStepD', 'gRough', 'gForm']) onSet[k] = regrow;
+let stepT = 0; for (const s of SETTINGS) if (/^(n|far|big|mix|st|up|run|turn|br)_/.test(s.id)) onSet[s.id] = () => { clearTimeout(stepT); stepT = setTimeout(() => { if (D.park.length && !S.lockDesign) growNow(); }, 300); };   // (the same dice, so what comes before that step stays)
 onSet.gBleed = (v) => { regrow.was = true; if (v && ['bowl', 'hill'].includes(S.gTier)) S.gTier = 'steps'; regrow(); };
 onSet.space = () => { cageSize(); applyLook(); if (!inXR) Object.assign(orb.design, { t: [S.space / 2, S.space * 0.22, S.space / 2], r: S.space * 2.2 }); };
 onSet.pWalls = () => { applyLook(); };
@@ -273,6 +296,7 @@ onSet.capN = () => syncStage();
 // @include screen.js
 // @include warpui.js
 // @include picture.js
+// @include sketch.js
 // @include vector.js
 // @include anim.js
 // @include mix.js
@@ -282,22 +306,22 @@ onSet.capN = () => syncStage();
 // =====================================================================================================
 // EVERY FRAME, and starting up
 // =====================================================================================================
-let last = 0;
+let last = 0, drawn = 0;
 function growFrame() {   // grows a few pieces a frame so you can watch it
-  if (!G.on) return; const t0 = performance.now(), bud = inXR ? 4 : 9; let n = 0;
-  while (performance.now() - t0 < bud && n < 60) { const was = D.park.length; if (!growStep((b, i) => views.park.append(b, i))) { views.park.sync(D.park); growDone(); break; } if (G.redo) { G.redo = false; applyLook(); views.park.sync(D.park); } if (D.park.length > was) n++; }
+  if (!G.on) return; const t0 = performance.now(), bud = inXR ? 4 : 40; let n = 0;
+  while (performance.now() - t0 < bud && (n < 60 || !inXR)) { const was = D.park.length; if (!growStep((b, i) => views.park.append(b, i))) { views.park.sync(D.park); growDone(); break; } if (G.redo) { G.redo = false; applyLook(); views.park.sync(D.park); } if (D.park.length > was) n++; }
 }
 renderer.setAnimationLoop((t) => {
   const dt = clamp((t - last) / 1000, 0.001, 0.1); last = t; if (!started) return;
-  growFrame(); if (inXR) xrTick(dt);
+  growFrame(); if (inXR) xrTick(dt); const busy = !inXR && G.on; if (renderer.shadowMap.autoUpdate === busy) { renderer.shadowMap.autoUpdate = !busy; renderer.shadowMap.needsUpdate = true; }   // (on a screen, growing goes first: drawn ten times a second, and the shadows come when it's done)
   if (ui.toast && performance.now() > ui.toastUntil) { ui.toast = ''; menuWin.dirty = true; }
   for (const w of wins) if (w.dirty && (inXR ? w.kind !== 'panel' : w.kind === 'panel')) drawWin(w);
   if (inXR) { warpSizes(); picXRTick(dt); renderer.render(scene, camera); return; }
-  const V = viewRect(); if (V.w < 4 || V.h < 4 || (phaseNow() === 'mix' && platform !== 'phone')) return;
+  if (busy && t - drawn < 95) return; drawn = t; const V = viewRect(); if (V.w < 4 || V.h < 4 || (phaseNow() === 'mix' && platform !== 'phone')) return;
   if (workPhase() === 'picture' || workPhase() === 'mix') { picScreen(V, dt); return; } if (PIC.busy) return;
-  camOf(); warpSizes(); renderer.setScissorTest(false); renderer.setViewport(0, 0, V.w, V.h); camera.aspect = V.w / V.h; camera.updateProjectionMatrix(); { const h = orbNow().r * 0.4142, w = (h * V.w) / V.h; Object.assign(isoCam, { left: -w, right: w, top: h, bottom: -h }); isoCam.updateProjectionMatrix(); } renderer.render(scene, eye());
+  camOf(); warpSizes(); renderer.setScissorTest(false); renderer.setViewport(0, 0, V.w, V.h); camera.aspect = V.w / V.h; camera.updateProjectionMatrix(); { const h = orbNow().r * 0.4142, w = (h * V.w) / V.h; Object.assign(isoCam, { left: -w, right: w, top: h, bottom: -h }); isoCam.updateProjectionMatrix(); } if (fineView(V, dt)) return; renderer.render(scene, eye()); if (['grow', 'sketch', 'warp'].includes(workPhase())) inkOver(V);
 });
 addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
 await filesStart();
 started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
-window.PP = { shapeGeos, pathColour, starterDesign, rollDice, genBack, genOn, GEN, gradStops, setStops, GRAD, GRADS, wallThick, tabOf, get phase() { return curPhase; }, get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
+window.PP = { GLOOK, ORD, dirtyAll, paintShapes, swingBar, stepMore, INK, rollStep, rollsNow, sizeTo, groundBase, syncStage, SK, SKL, SKB, skSets, skStart, skTo, skEnd, skNear, skOn, skClear, unck, growSketch, camRig, camBody, camBall, picBoard, isoShown, camRigSync, skM, shapeGeos, pathColour, starterDesign, rollDice, genBack, genOn, GEN, gradStops, setStops, GRAD, GRADS, wallThick, tabOf, get phase() { return curPhase; }, get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };

@@ -112,6 +112,7 @@ function adoptGLB(model, hand, glb) {
 function buttonLook(hand, st) {
   if (hand === 'left') return { trigger: [C.red, 'MENU', '#fff'], lower: [C.blue, 'undo', '#fff'], upper: [C.blue, 'redo', '#fff'], grip: [C.blue2], stick: [C.blue] };
   const t = TOOLINFO[st.tool] || TOOLINFO.place;
+  if (st.sk) { const k = SKL[st.sk]; return { trigger: st.er ? [C.red, 'x', '#fff'] : [k.col, 'pen', '#fff'], lower: [st.er ? k.col : C.red, st.er ? 'pen' : 'x', '#fff'], upper: [C.purple, 'connect', '#fff'], grip: [C.blue2], stick: [k.col] }; }
   if (st.pic) return { trigger: ['#ffffff', 'move', C.ink], lower: [C.yellow, 'shot', C.ink], upper: [C.blue, 'turn', '#fff'], grip: [C.blue2], stick: ['#ffffff'] };
   return { trigger: [t.col, t.icon, t.ink], lower: [C.orange, 'turn', '#fff'], upper: [C.purple, 'flip', '#fff'], grip: [C.blue2], stick: [t.col] };
 }
@@ -127,8 +128,8 @@ function paintButtons(model, st) {
 function pressButtons(model, bits) {
   [['trigger', 1], ['grip', 2], ['lower', 4], ['upper', 8], ['stick', 16]].forEach(([k, b]) => { for (const m of partMeshes(model, k)) if (m.material && m.material.color && m.userData.base) { m.material.color.copy(m.userData.base); if (bits & b) m.material.color.lerp(WHITE3, 0.55); } });
 }
-const myLook = () => ({ tool: S.tool, pic: phaseNow() === 'picture' || phaseNow() === 'colour' || phaseNow() === 'play' || phaseNow() === 'mix' });
-function refreshButtons() { paintButtons(models.left, myLook()); paintButtons(models.right, myLook()); tip.material.color.set(S.tool === 'place' ? S.color : TOOLINFO[S.tool].col); }
+const myLook = () => ({ tool: S.tool, sk: phaseNow() === 'sketch' ? S.skLayer : '', er: S.skTool === 'erase', pic: phaseNow() === 'picture' || phaseNow() === 'colour' || phaseNow() === 'play' || phaseNow() === 'mix' });
+function refreshButtons() { paintButtons(models.left, myLook()); paintButtons(models.right, myLook()); tip.material.color.set(phaseNow() === 'sketch' ? SKL[S.skLayer].col : S.tool === 'place' ? S.color : TOOLINFO[S.tool].col); }
 if (GLTFLoader) {
   const base = 'https://cdn.jsdelivr.net/npm/@webxr-input-profiles/assets@1.0/dist/profiles/meta-quest-touch-plus/', ld = new GLTFLoader();
   for (const h of ['left', 'right']) ld.loadAsync(base + h + '.glb').then((g) => { adoptGLB(models[h], h, g.scene); adoptGLB(proxies[h], h, g.scene.clone(true)); }).catch(() => { /* keep the stand-ins */ });

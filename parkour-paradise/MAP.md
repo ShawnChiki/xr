@@ -101,3 +101,14 @@ Rules worth knowing
 - `stop` in `gOrder` = the red bar in Grow: `inOrder` ends there, `built()` keeps the warp's border from growing what's below it.
 - `freshen(o)` (files.js) + `KITV`: designs saved by an older version get the newer look of starter parts that take up the same space, and new parts to grow with. Raise `KITV` when starter parts change.
 - Cages: black = frame, yellow = swing bars, few and long so they read from far away.
+
+## Sketch, step sliders, Grow's look (v1.4)
+- `sketch.js`: rough 3D paint in `D.sk` (concrete, paths, pipes); the park grows along it (`skSpot`, `skNear`, `growSketch`). In the headset also a gold picture camera and an isometric window.
+- Each step of the build order has its own dice (`S.gRolls`, `rollStep`), so rolling one leaves everything before it alone, and its own sliders (`STEPSET` in
+  pages.js, ids like `n_slides`, `far_ramps`, `run_pipes`). `stepPick` chooses pieces for a step, `pathW` weighs parts while paths grow. "How many" counts everywhere the piece can turn up.
+- `n_paths` is 10 in new designs: Shawn finds parks with few "Paths and stations" more interesting. Keep it low.
+- Grow draws the picture itself from its own camera once nothing moves (`fineView`, `PIC.eye`), and ink over the live view while things move (`inkOver`). Never in the headset.
+- Rails: `cage` on cage platforms, `grab` = handrail on brackets off a wall or fence of its own ramp run, `hoops` only on small platforms (`smallTop`), never on ramps or stairs.
+- Tiles are marks in vertex colours (`TILE` in stage.js): paver, check, weave for floors, wall for walls. `gSize` = the size slider (`sizeTo`).
+- More options under a row (`stepMore`): `tint_<row>` and `rail_<row>` settings (`rowTint`, `rowRail` in engine.js; solid floors carry a tint as a vertex colour of 10 + red), slide and swing-bar colours are written into the parts themselves (`paintShapes`).
+- On a screen, growing gets 40 ms a frame and the view is drawn ten times a second without new shadows until it's done (`growFrame` and the loop in main.js); drawing every frame made Grow far slower than Picture.
