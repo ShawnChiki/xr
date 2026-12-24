@@ -41,8 +41,8 @@ async def main():
         r = await app.ev("(() => { markSong(3, true); setHideUsed(true); const m = {song:2}; stepSong(m, 1); const h = [songHidden(3), m.song, !!serialize().songUse['Chase!'][0]]; markSong(3, false); setHideUsed(false); return h; })()")
         check(r == [True, 4, True], f'used songs {r}')
         # people's own songs load and always play as recorded (v670)
-        r = await app.ev("(async () => { const i = SONGS.findIndex(S => S.human), m = {song:i, ext:SONGS[i].ext, speed:1.5, spk:[{u:0, v:2}]}; const b = await musicBuf(m); return [SONGS.filter(S => S.human).length, b.rate, mSpeed(m), musicKeyed(m), mRate(m, 0.5), Math.round(b.buf.duration)]; })()")
-        check(r == [3, 1, 1, False, 1, 56], f'human songs {r}')
+        r = await app.ev("(async () => { const i = SONGS.findIndex(S => S.name === 'Basically Real Wood'), m = {song:i, ext:SONGS[i].ext, speed:1.5, spk:[{u:0, v:2}]}; const b = await musicBuf(m); return [SONGS.filter(S => S.human && S.by).length === HUMAN.length, b.rate, mSpeed(m), musicKeyed(m), mRate(m, 0.5), Math.round(b.buf.duration)]; })()")
+        check(r == [True, 1, 1, False, 1, 56], f'human songs {r}')
         for p in ['build', 'characters', 'perform', 'edit']:
             await app.ev(f"setPhase('{p}')"); await app.wait(250)
         check(not app.errors, 'page errors: ' + ' | '.join(app.errors[:3]))
