@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.9', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v2.0', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -55,6 +55,7 @@ const SETTINGS = [
   { id: 'gGround', d: 1, page: 'grow', sec: 'How it grows', label: 'Stands on the ground', type: 'toggle', def: true, help: () => 'Off: it floats and grows below as well as above.' },
   { id: 'gLook', d: 1, page: 'grow', sec: 'How it grows', label: 'Stairs face the picture', type: 'toggle', def: true, help: () => 'Stairs and warped walls grow with their front towards the picture’s camera, where they read best.' },
   { id: 'gEnds', d: 1, page: 'grow', sec: 'How it grows', label: 'No loose ends', type: 'toggle', def: false, help: () => 'Stairs, bridges, beams and bars always run from one landing to another. A loose end gets a landing, or the piece is taken away.' },
+  { id: 'gJoin', d: 1, page: 'none', label: 'Everything joined up', type: 'choice', def: 'off', opts: [['off', 'No'], ['any', 'By ramps and stairs'], ['ramp', 'By ramps only']], help: () => 'You can get from any platform to any other. What can’t be reached is left out, so ramps only comes out emptier: each one needs a lot of room.' },
   { id: 'gStrict', d: 1, page: 'grow', sec: 'How it grows', label: 'Only neighbours I showed', type: 'toggle', def: false, help: () => 'On: every pair of touching parts must be a joint from Connect. Off: parts that end up side by side by luck are fine, unless Don’t forbids it.' },
   { id: 'gFirst', d: 1, page: 'none', label: 'First part', type: 'choice', def: 'any', opts: [['any', 'Any']] },
   { id: 'capN', page: 'none', label: 'Take in this much around it', type: 'slider', min: 0, max: 5, step: 1, def: 1, fmt: cells },
@@ -104,7 +105,15 @@ const SETTINGS = [
   { id: 'aFails', d: 1, page: 'play', sec: 'How it plays', label: 'Show the tries that didn’t fit', type: 'toggle', def: true },
   { id: 'aCam', d: 1, page: 'play', sec: 'How it plays', label: 'Camera', type: 'choice', def: 'still', opts: [['still', 'Still'], ['push', 'Moves in'], ['pull', 'Pulls back']] },
   { id: 'aCap', d: 1, page: 'play', sec: 'How it plays', label: 'Graph, boxes and counts', type: 'toggle', def: true },
-  { id: 'aLen', d: 1, page: 'film', sec: 'Film', label: 'Length', type: 'choice', def: 20, opts: [[10, '10 s'], [20, '20 s'], [30, '30 s'], [60, '1 min']] },
+  { id: 'aLen', d: 1, page: 'film', sec: 'Film', label: 'Length', type: 'choice', def: 20, opts: [[10, '10 s'], [15, '15 s'], [20, '20 s'], [30, '30 s'], [60, '1 min']] },
+  { id: 'aShape', d: 1, page: 'none', label: 'Film shape', type: 'choice', def: 'pic', opts: [['pic', 'Same as the picture'], ['reel', 'Reel, 9:16']] },
+  { id: 'aSong', d: 1, page: 'none', label: 'Song', type: 'choice', def: '', opts: [['', 'None']] },
+  { id: 'aTempo', d: 1, page: 'none', label: 'Tempo', type: 'slider', min: 0.5, max: 2, step: 0.01, def: 1, fmt: (v) => { const s = songOf(); return v.toFixed(2) + '×' + (s && s.bpm ? ' · ' + Math.round(s.bpm * v) + ' BPM' : ''); } },
+  { id: 'aSnap', d: 1, page: 'none', label: 'Snap to the beat', type: 'toggle', def: true },
+  { id: 'aFrom', d: 1, page: 'none', label: 'Where the song starts', type: 'slider', min: 0, max: 95, step: 1, def: 0, fmt: (v) => { const s = songOf(); return s && !s.ext ? 'Bar ' + (fromBar(songBeat(s)) + 1) : v + '%'; } },
+  { id: 'aVol', d: 1, page: 'none', label: 'Music volume', type: 'slider', min: 0, max: 100, step: 1, def: 70, unit: '%' },
+  { id: 'aPitch', d: 1, page: 'none', label: 'Faster also sounds higher', type: 'toggle', def: false },
+  { id: 'aFx', d: 1, page: 'none', label: 'Building sounds', type: 'slider', min: 0, max: 100, step: 1, def: 40, unit: '%', help: () => 'Small, dry knocks as each piece is set down. With a song on, they land on its beats.' },
   { id: 'aSize', page: 'film', sec: 'Film', label: 'Size', type: 'choice', def: 1080, opts: [[720, '720'], [1080, '1080'], [1440, '1440'], [2160, '4K']] },
   { id: 'aQ', page: 'film', sec: 'Film', label: 'Shading', type: 'choice', def: 12, opts: [[6, 'Quick'], [12, 'Good'], [28, 'Best']], help: () => 'More shading passes give softer shadows and take longer to save.' },
   // Sketch
@@ -294,6 +303,7 @@ for (const k of ['floor', 'gridLines', 'shadows', 'gH', 'gGround']) onSet[k] = a
 let regrowT = 0; const regrow = () => { applyLook(); if (!tiered() && !regrow.was) return; regrow.was = tiered(); clearTimeout(regrowT); regrowT = setTimeout(() => { if (D.park.length) regrowQuiet(); }, 250); };   // the ground moved, so what stands on it grows again
 for (const k of ['gW', 'gD', 'gTierN', 'gRise', 'gStepD', 'gRough', 'gForm']) onSet[k] = regrow;
 let stepT = 0; for (const s of SETTINGS) if (/^(n|far|big|mix|st|up|run|turn|br)_/.test(s.id)) onSet[s.id] = () => { clearTimeout(stepT); stepT = setTimeout(() => { if (D.park.length && !S.lockDesign) regrowQuiet(); }, 300); };   // (the same dice, so what comes before that step stays)
+onSet.gJoin = () => { if (D.park.length) regrowQuiet(); };
 onSet.gBleed = (v) => { regrow.was = true; if (v && ['bowl', 'hill'].includes(S.gTier)) S.gTier = 'steps'; regrow(); };
 onSet.space = () => { cageSize(); applyLook(); if (!inXR) Object.assign(orb.design, { t: [S.space / 2, S.space * 0.22, S.space / 2], r: S.space * 2.2 }); };
 onSet.pWalls = () => { applyLook(); };
@@ -311,6 +321,7 @@ onSet.capN = () => syncStage();
 // @include sketch.js
 // @include vector.js
 // @include anim.js
+// @include sound.js
 // @include mix.js
 // @include files.js
 // @include pages.js
@@ -337,4 +348,4 @@ renderer.setAnimationLoop((t) => {
 addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
 await filesStart();
 started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
-window.PP = { HOLD, regrowQuiet, linked, artRect, cageBar, eye, picCam, slant, GLOOK, ORD, dirtyAll, paintShapes, swingBar, stepMore, INK, rollStep, rollsNow, sizeTo, groundBase, syncStage, SK, SKL, SKB, skSets, skStart, skTo, skEnd, skNear, skOn, skClear, unck, growSketch, camRig, camBody, camBall, picBoard, isoShown, camRigSync, skM, shapeGeos, pathColour, starterDesign, rollDice, genBack, genOn, GEN, gradStops, setStops, GRAD, GRADS, wallThick, tabOf, get phase() { return curPhase; }, get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
+window.PP = { SND, filmGrid, filmLen, filmSound, filmHits, songTry, soundPlay, soundStop, soundPos, songsLoad, songBeat, shp, buildPlan, JOIN, hops, retrack, doorsClear, rollGroups, joinAll, HOLD, regrowQuiet, linked, artRect, cageBar, eye, picCam, slant, GLOOK, ORD, dirtyAll, paintShapes, swingBar, stepMore, INK, rollStep, rollsNow, sizeTo, groundBase, syncStage, SK, SKL, SKB, skSets, skStart, skTo, skEnd, skNear, skOn, skClear, unck, growSketch, camRig, camBody, camBall, picBoard, isoShown, camRigSync, skM, shapeGeos, pathColour, starterDesign, rollDice, genBack, genOn, GEN, gradStops, setStops, GRAD, GRADS, wallThick, tabOf, get phase() { return curPhase; }, get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };

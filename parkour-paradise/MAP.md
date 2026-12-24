@@ -130,3 +130,18 @@ Rules worth knowing
 - `linked()` (setting `vKeep`): Grow, Sketch and Warp look through the picture's camera in the picture's square. `orbNow()` then comes from the `p…` settings, `artRect()` is where the view is drawn, `port()` sets the viewport. `wTop` = Warp from above. Mouse buttons: `mRight`, `mMid`, `mLeft` (`dragKind`).
 - `regrowQuiet()` / `HOLD`: changing a step grows the park out of sight and swaps it in when done. While `HOLD.on && G.on`, nothing may sync from `D.park` (it's half built).
 - `TILE.ply` = birch plywood on whole groups of benches (`e.ply`, `mPly`). `spheres()` in works.js (`mBalls`). Cage colours are painted into the parts (`cageBar`, `swingBar`), klamps are `cKlamp` (`klampSync` makes the cages again).
+
+## Everything joined up (v2.0)
+- `gJoin` (off / any = ramps and stairs / ramp). `joinAll` (joints.js) runs once when the set pieces are down (after every step it took the room the cages need) and again after the paths: from the biggest group it searches outwards over `hops()` (path, bridge, stairs, ramps, each from one landing to the next) and lays the first way that fits to each other group. At the end what's still alone is taken away, and paths fill in again from what's left (`G.mem.fill`, up to 4 rounds, obstacles first: `FILL_FUN`). Then `refit()` puts obstacles back where there's room, up to `FUN` for every platform, and `finishPaths` tidies dead ends.
+- `mayBuild(id)`: a step set to None or below the stop bar stays out of the joins too.
+- Without the refill rules a joined park loses more than half its gyms, cages and beams, because they sat on platforms nothing could reach. The smoke test counts them.
+- Growing takes up to twice as many tries as before, so a test that stops it early leaves it running and the film never gets its plan: let `growStep` finish.
+- It only works on one grid: `landShift` moves every seed so the landing that would meet it is on the 6 m grid.
+- Floors get at most 2 `LIFT`s, or their edge shows through the concrete barrier in front (coloured stripes on ramps). Concrete barriers use `S.pcGround`, the walls' own colour.
+
+## Reels and sound (v2.0)
+- `aShape: 'reel'` makes the film 9:16: a tall slice out of the middle of the picture (`shp()`, `filmK()`), so it's always full bleed and the picture keeps its own shape. The step graph moves up to 13.5% from the top, clear of Instagram's own buttons.
+- Songs come from ChikiMovieMagic: `python3 tools/movie_songs.py` copies its song library, tempo stretch and MP4 sound code into `shared/movie-songs.js`. **Run it again after adding songs there.** It's loaded only when the Play page opens. Songs are made on the device and the last 12 are kept.
+- `songBeat(s)` reads the meter from the song's description (15/16 → bars of 3.75 beats). `filmGrid()` rounds the film to whole bars and lists the moments things may land on; `buildPlan` puts every piece on one, and each step starts on a beat or a bar. Uploaded (Shared) songs have no known beat, so they don't snap. Human songs (people's own recordings) always play as recorded, with their name shown: no tempo, no pitch.
+- `sound.js` makes the building sounds (`FXS`): short dry knocks, one of a kind at a time. `filmSound()` mixes the whole film once; Play and Save use that same mix. While it plays, the sound's clock drives the film.
+- Computers without an AAC encoder save Opus sound in the MP4; iPhones without one record the mix in real time first.
