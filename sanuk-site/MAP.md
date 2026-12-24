@@ -546,3 +546,9 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - `dev/video/track_model.py` now steadies the camera path: all frames are solved together with a smooth-motion rule (`--raw` = off, `--steady N` = strength). Shake in the whip-pans went from 186 mm to 29 mm at worst.
 - The head finder's big boxes on this clip were all wheels, windows and shadows (checked by eye); only boxes under 26 px were kept. The clip stops at 19.5 s (the camera whips away after that).
 - Not from the photos: the far side of the viaduct, the shop front's lower part, the parked pickup's back.
+
+## v0.83 Station stairs (places/station-stairs)
+- From 12 photos + 5 phone screenshots of a video, all solved in one COLMAP model (single-thread matching; people masked out first). No video in the place yet: the clip itself hasn't been sent, so only its screenshots were used (for shape and paint, not as photos).
+- Scripts in `dev/places/stairs/`. `hall.py` works in the solve's units; `mkplace.py` multiplies by 1.13 to metres (riser 0.18 m, tread 0.28-0.31 m, rails 1.0 m, metre-gauge track all agree on it). y=0 is the road below, so `cam.stand` = 8.289 (the step he stood on).
+- `prep.py` also masks near handrails, anything seen through the rails' mesh, phone buttons on the screenshots, and blue signs where they would land on the ceiling.
+- Not from the photos: undersides, the lower flight's step fronts, the floors' fine grain, the far side of the station, the top of the stairs beside the escalator.
