@@ -83,3 +83,15 @@ Rules worth knowing
 - `gOrder` + `STEPS` (engine.js): the order things are set down in; empty = the old way. Menu rows are dragged (`orderList`, pages.js). Play follows the order.
 - `vector.js`: SVG with layers Colour, Shade, Shadow, Shine, Ink, traced from the picture's own passes. Each area keeps its holes in one path.
 - `lean` = concrete parapets whose inner face leans; benches lean via `wallRuns` (`r.low`).
+
+## Cages, slides, corners, menus (v1.2)
+- Tabs: `PHASES` (main.js) starts with Picture. Parts, Connect and Don't are three pages of one tab, Modules (`MODS`, `tabOf`, `modTabs`); `connect` and `dont` are still
+  phases in `PH`, just not in the rail. `newGen` = New generation, Back one, Forward (`GEN`, stage.js); `wholeFrame` puts the whole picture back in view before rolling.
+- Gradient: `cStops` ('#hex@place,…', empty = the rainbow wheel), `GRADS`, `gradPicks`, `gradEdit` (colour.js). Everything reads it through `pathColour`.
+- Bar cages: shapes `pole`, `tube`, `rung` are always 1½ inch (`BAR15`). Build them with `scaf(xs, zs, top, colour, bars)` in starter.js: bars run from upright to upright and are cut
+  at each one, with a Kee Klamp drawn at both ends (`klamp`, always galvanised). smoke.py checks that no bar floats or runs through another. Nothing may be taller than 48 eighths, or it never grows.
+- Slides: `chute` is a hollow sweep, open both ends, with a trough over the landing. The parts carry their own clear room (`clear`), which counts terraces too (`I.slide`, `I.under`).
+- Concrete walls (`squareCorners`, dress.js): a leaning face is its own wedge (`lean`), with a hip at outside corners (`leanhip`, `leanhop`), only where there is floor under it. Every
+  sloping wall that stops gets a square post. Walls of one stair or ramp share a thickness; stations (`isStation`) keep slim, upright walls.
+- `rMetal` = share of concrete platforms with a steel barrier. New barrier: one line in `more` (RAILS, dress.js).
+- Ink: no line between surfaces in the same plane (`packMat`, picture.js; the geo target is 32-bit for this). `pTies` = tie holes, off.

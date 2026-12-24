@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.1', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.2', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -81,6 +81,7 @@ const SETTINGS = [
   { id: 'bSeed', d: 1, page: 'none', type: 'slider', min: 1, max: 999, step: 1, def: 1 },
   { id: 'tSteel', d: 1, page: 'grow', sec: 'Steel trusses', label: 'They hold up', type: 'choice', def: 'none', opts: [['none', 'Nothing'], ['ducts', 'Ducts'], ['all', 'Ducts, pipes, platforms']], show: () => S.gGround },
   { id: 'tCol', d: 1, page: 'grow', sec: 'Steel trusses', label: 'Painted', type: 'choice', def: 'steel', opts: [['steel', 'Bare steel'], ['white', 'White'], ['oxide', 'Red oxide'], ['yellow', 'Yellow'], ['black', 'Black']], show: () => S.gGround && S.tSteel !== 'none' },
+  { id: 'rMetal', d: 1, page: 'none', label: 'Concrete platforms with metal railings', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct },
   { id: 'rThick', d: 1, page: 'grow', sec: 'Wall thickness', label: 'Concrete parapets', type: 'slider', min: 10, max: 60, step: 2, def: 30, fmt: (v) => v + ' cm', show: () => String(S.rKinds).includes('concrete') },
   // Play
   { id: 'aPos', page: 'none', label: 'Where it is', type: 'slider', min: 0, max: 100, step: 0.5, def: 0, fmt: () => chapNow() },
@@ -94,8 +95,9 @@ const SETTINGS = [
   // Colour
   { id: 'cOver', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'The rainbow covers', type: 'choice', def: 'paths', opts: [['all', 'Everything'], ['paths', 'Rainbow parts only']], help: () => 'Everything: each platform, stair and station is one rainbow colour. Rainbow parts only: just what was painted Rainbow in Parts, the rest keeps its own colours.' },
   { id: 'cBy', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'It runs', type: 'choice', def: 'height', opts: [['height', 'By height'], ['across', 'Left to right'], ['depth', 'Front to back'], ['middle', 'From the middle'], ['net', 'By cluster']] },
-  { id: 'cStart', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Starts at', type: 'slider', min: 0, max: 100, step: 1, def: 0, fmt: pct },
-  { id: 'cRange', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'How much of the rainbow', type: 'slider', min: -100, max: 100, step: 5, def: 90, fmt: (v) => Math.abs(v) + '%' + (v < 0 ? ', backwards' : '') },
+  { id: 'cStops', d: 1, page: 'none', label: 'The gradient’s colours', type: 'choice', def: '', opts: [['', 'Rainbow']] },
+  { id: 'cStart', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Starts at', type: 'slider', min: 0, max: 100, step: 1, def: 0, fmt: pct, show: () => !ownGrad() },
+  { id: 'cRange', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'How much of the rainbow', type: 'slider', min: -100, max: 100, step: 5, def: 90, fmt: (v) => Math.abs(v) + '%' + (v < 0 ? ', backwards' : ''), show: () => !ownGrad() },
   { id: 'cReps', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Repeats', type: 'slider', min: 1, max: 8, step: 1, def: 1, fmt: (v) => (v === 1 ? 'Once' : v + ' times') },
   { id: 'cSteps', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Colour bands', type: 'slider', min: 1, max: 12, step: 1, def: 1, fmt: (v) => (v === 1 ? 'Smooth' : v + ' colours') },
   { id: 'cSmooth', d: 1, page: 'col', sec: 'Platforms and stairs', label: 'Smooth gradient', type: 'toggle', def: true, show: () => S.cBy !== 'net', help: () => 'On: the colour changes continuously, step by step up a stair. Off: every piece is one block of colour.' },
@@ -136,6 +138,7 @@ const SETTINGS = [
   { id: 'pCols', d: 1, page: 'pic3', sec: 'Colours', label: 'Parts are coloured', type: 'choice', def: 'model', opts: [['model', 'As modelled'], ['part', 'By part'], ['one', 'One colour']] },
   { id: 'pGround', d: 1, page: 'pic3', sec: 'Colours', label: 'Ground', type: 'choice', def: 'slab', opts: [['slab', 'Slab'], ['endless', 'Endless'], ['none', 'None']] },
   { id: 'pWalls', d: 1, page: 'pic3', sec: 'Colours', label: 'Walls', type: 'choice', def: 'brick', opts: [['brick', 'Brick in a concrete frame'], ['plain', 'All concrete']], show: () => tiered() },
+  { id: 'pTies', d: 1, page: 'pic3', sec: 'Colours', label: 'Round tie holes in the concrete', type: 'toggle', def: false },
   { id: 'pBg', d: 1, page: 'pic3', sec: 'Colours', label: 'Background', type: 'choice', def: 'flat', opts: [['flat', 'One colour'], ['fade', 'Fade'], ['clear', 'See-through']] },
   { id: 'pWhat', page: 'pic3', sec: 'Colours', label: 'Pick the colour of', type: 'choice', def: 'pcBg', opts: () => [['pcBg', 'Background'], ...(S.pBg === 'fade' ? [['pcBg2', 'Fade to']] : []), ['pcGround', 'Ground'], ['pcSun', 'Sun'], ['pcSky', 'Sky light'], ['pcLine', 'Lines'], ...(S.pMist !== 'none' ? [['pcMist', 'Mist']] : []), ...(S.pCols === 'one' ? [['pcOne', 'Parts']] : [])] },
   { id: 'pcol', page: 'pic3', sec: 'Colours', label: 'Colour', type: 'color', def: '' },
@@ -174,11 +177,13 @@ function applyHeadsetDefaults() { for (const d of SETTINGS) if (d.heavy && !touc
 // PHASES: the tabs down the left. ('design' is the Parts tab: the shared menu code falls back to a page of that name)
 // =====================================================================================================
 const PHASES = [
-  { id: 'design', name: 'Parts', icon: 'cube', col: C.orange }, { id: 'connect', name: 'Connect', icon: 'connect', col: C.blue }, { id: 'dont', name: 'Don’t', icon: 'dont', col: C.red },
-  { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'warp', name: 'Warp', icon: 'warp', col: C.pink }, { id: 'colour', name: 'Colour', icon: 'paint', col: C.teal }, { id: 'picture', name: 'Picture', icon: 'shot', col: C.yellow }, { id: 'play', name: 'Play', icon: 'play', col: C.green }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple },
+  { id: 'picture', name: 'Picture', icon: 'shot', col: C.yellow }, { id: 'colour', name: 'Colour', icon: 'paint', col: C.teal }, { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'warp', name: 'Warp', icon: 'warp', col: C.pink }, { id: 'play', name: 'Play', icon: 'play', col: C.green }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple },
+  { id: 'design', name: 'Modules', icon: 'cube', col: C.orange },
   { id: 'files', name: 'Files', icon: 'save', col: C.blue, set: true }, { id: 'view', name: 'View', icon: 'eye', col: C.teal, set: true }, { id: 'app', name: 'App', icon: 'gear', col: '#3A3A3A', set: true }, { id: 'about', name: 'About', icon: 'info', col: C.blue, set: true },
 ];
-const PH = Object.fromEntries(PHASES.map((p) => [p.id, p])), PAGEINFO = {};
+// Modules is one tab with three pages: the parts, how they connect, and what they must never do
+const MODS = [['design', 'Parts', 'cube'], ['connect', 'Connect', 'connect'], ['dont', 'Don’t', 'dont']], tabOf = (id) => (MODS.some((m) => m[0] === id) ? 'design' : id);
+const PH = { ...Object.fromEntries(PHASES.map((p) => [p.id, p])), connect: { id: 'connect', name: 'Modules', icon: 'cube', col: C.blue }, dont: { id: 'dont', name: 'Modules', icon: 'cube', col: C.red } }, PAGEINFO = {};
 let curPhase = 'design', lastWork = 'design';
 function phaseNow() { return curPhase; }
 // The board you see while a settings tab (Files, View…) is open stays the one you were working on.
@@ -208,9 +213,9 @@ onSet.gSym = () => { rulesChanged(); syncStage(); };
 
 // what the shared menu code asks about
 const paintMode = () => true;   // (colours are always "to paint with")
-const paintColor = () => (phaseNow() === 'colour' ? S.pcPipe : phaseNow() === 'picture' ? S[S.pWhat] || '#ffffff' : S.color);
+const paintColor = () => (phaseNow() === 'colour' ? (GRAD.pick >= 0 && ownGrad() ? gradStops()[Math.min(GRAD.pick, gradStops().length - 1)][0] : S.pcPipe) : phaseNow() === 'picture' ? S[S.pWhat] || '#ffffff' : S.color);
 function setPaint(hex, dragging) {
-  if (phaseNow() === 'colour') { S.pcPipe = hex; recolour(); saveSoon(); }
+  if (phaseNow() === 'colour') { if (GRAD.pick >= 0 && ownGrad()) { const a = gradStops(); a[Math.min(GRAD.pick, a.length - 1)][0] = hex; setStops(a); } else { S.pcPipe = hex; recolour(); saveSoon(); } }
   else if (phaseNow() === 'picture') { S[S.pWhat] = hex; picDirty(S.pWhat === 'pcGround' || S.pWhat === 'pcOne' ? 'pCols' : 'pcol'); if (S.pWhat === 'pcGround' && !dragging) applyLook(); saveSoon(); }
   else { S.color = hex; if (sel && sel.shape != null && S.tool !== 'place' && !dragging) { beginEdit(); editShape(sel.shape, (s) => { s.c = hex; }); changed(); } saveSettings(); refreshButtons(); }
   if (!dragging) recent = [hex, ...recent.filter((h) => h !== hex)].slice(0, 8); dirtyAll();
@@ -295,4 +300,4 @@ renderer.setAnimationLoop((t) => {
 addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
 await filesStart();
 started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
-window.PP = { get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
+window.PP = { shapeGeos, pathColour, starterDesign, rollDice, genBack, genOn, GEN, gradStops, setStops, GRAD, GRADS, wallThick, tabOf, get phase() { return curPhase; }, get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };

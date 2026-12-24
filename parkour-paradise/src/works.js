@@ -43,5 +43,5 @@ function brickwork(occ, res, used, MS, top) {   // → [[matrix, colour, kind, w
 }
 for (const k of ['mAmt', 'mWide', 'mStep', 'mFloor']) onSet[k] = () => reworks();
 const reworks = () => { colourSetup(); if (boardName() === 'park') syncStage(); picDirty('model'); };
-for (const k of ['bPiles', 'bSeed', 'tSteel', 'tCol']) onSet[k] = reworks; for (const k of ['bFill', 'bPave', 'tVary', 'gDraft', 'gHolds', 'mUnder']) onSet[k] = reworks;
-onSet.rThick = () => { RAILS.concrete.geo = parapet(); RAILS.lean.geo = leaner(); reworks(); };
+for (const k of ['bPiles', 'bSeed', 'tSteel', 'tCol']) onSet[k] = reworks; for (const k of ['bFill', 'bPave', 'tVary', 'gDraft', 'gHolds', 'mUnder', 'rMetal']) onSet[k] = reworks;
+onSet.rThick = () => { RAILS.concrete.geo = parapet(); reworks(); };
