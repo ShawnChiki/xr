@@ -71,7 +71,8 @@ function guard(fn) {   // draw off to one side without disturbing the headset or
   try { return fn(); } finally { PS.overrideMaterial = null; renderer.setRenderTarget(rt); renderer.xr.enabled = xr; renderer.setClearColor(cc, ca); renderer.setScissorTest(sc); }
 }
 const perspNow = () => (PIC.eye ? S.vProj === 'persp' : S.pProj === 'persp');
-function picSample(T, i, full, colourOnly) {   // full: { W, H, x, y } = the whole picture and where this tile sits in it
+function picSample(T, i, full, colourOnly) { const sm = renderer.shadowMap, was = sm.autoUpdate; sm.autoUpdate = true; try { picSample0(T, i, full, colourOnly); } finally { sm.autoUpdate = was; } }   // (each sample has its own sun, so its shadows are never left from the last one, not even while the live view holds its shadows still to grow faster)
+function picSample0(T, i, full, colourOnly) {   // full: { W, H, x, y } = the whole picture and where this tile sits in it
   const cam = picCam(), jx = i ? halton(i, 2) - 0.5 : 0, jy = i ? halton(i, 3) - 0.5 : 0; cam.setViewOffset(full.W, full.H, full.x + jx, full.y + jy, T.w, T.h); cam.updateProjectionMatrix(); const go = (mat, t) => { PS.overrideMaterial = mat; renderer.setRenderTarget(t); renderer.render(PS, cam); };
   const cast = pSunL.castShadow; if (i < AA) { PS.overrideMaterial = null; pSunL.castShadow = pSkyL.castShadow = false; go(null, T.alb); if (!colourOnly) go(geoMat, T.geo); pSunL.castShadow = pSkyL.castShadow = cast; Object.assign(mixMat.uniforms.a, { value: T.A[T.a].texture }); mixMat.uniforms.b.value = T.alb.texture; mixMat.uniforms.k.value = 1 / (i + 1); fs(mixMat, T.A[1 - T.a]); T.a = 1 - T.a; }
   if (!colourOnly) {
@@ -111,7 +112,7 @@ function picRect(V) { const m = platform === 'phone' ? 10 : 28, W = V.w - m * 2,
 let slow = 0;
 function picScreen(V, dt) {   // the live picture on screens; it sharpens up while nothing moves
   const r = picRect(V), pr = renderer.getPixelRatio(), k = coarse ? Math.min(1, pr / 2) + 0.25 : 1, w = Math.max(16, Math.round(r.w * pr * k)), h = Math.max(16, Math.round(r.h * pr * k)); if (PIC.busy) return; animTick(dt); picModel(); if (!PIC.T || PIC.T.w !== w || PIC.T.h !== h) { if (PIC.T) PIC.T.dispose(); PIC.T = mkTargets(w, h); PIC.i = 0; }
-  slow = slow * 0.9 + dt * 0.1; PIC.per = clamp(PIC.per + (slow > 0.045 ? -0.2 : 0.1), 1, 8); const F = { W: w, H: h, x: 0, y: 0 }; if (PIC.i < LIVE) guard(() => { const n = ANIM.play ? clamp(Math.floor(PIC.per), 2, 5) : PIC.i === 0 ? 1 : Math.floor(PIC.per); for (let q = 0; q < n && PIC.i < LIVE; q++) picSample(PIC.T, PIC.i++, F); }); PIC.redo = false;
+  slow = slow * 0.9 + dt * 0.1; PIC.per = clamp(PIC.per + (slow > 0.045 ? -0.2 : 0.1), 1, 8); const F = { W: w, H: h, x: 0, y: 0 }, most = G.on ? 12 : LIVE; if (PIC.i < most) guard(() => { const n = ANIM.play ? clamp(Math.floor(PIC.per), 2, 5) : PIC.i === 0 ? 1 : Math.floor(PIC.per); for (let q = 0; q < n && PIC.i < most; q++) picSample(PIC.T, PIC.i++, F); }); PIC.redo = false;
   const cc = renderer.getClearColor(new THREE.Color()), ca = renderer.getClearAlpha(), rx = r.x - V.x, ry = V.h - (r.y - V.y) - r.h; renderer.setRenderTarget(null); renderer.setScissorTest(false); renderer.setClearColor(0x262626, 1); renderer.clear(); renderer.setScissorTest(true); renderer.setScissor(rx, ry, r.w, r.h); renderer.setViewport(rx, ry, r.w, r.h); picOut(PIC.T, 0, undefined, 2); renderer.setClearColor(cc, ca); renderer.setScissorTest(false);
 }
 // ---- the picture board in the headset: point and hold the trigger to turn the view, stick to zoom, grip to carry the board

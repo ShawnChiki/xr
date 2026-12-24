@@ -158,8 +158,12 @@ function capCopy() {
 
 // ---- one slider for how much ground the picture shows. Bigger: your park stays in the middle and more grows round it. Smaller than it started: a new, smaller one
 const SIZE0 = 34; let sizeT = 0, sizeOn = false; const sizeNow = () => (S.gFr ? S.gFr[2] : S.pZoom);
-onSet.gSize = () => { sizeOn = true; clearTimeout(sizeT); sizeT = setTimeout(() => { sizeOn = false; sizeTo(S.gSize); }, 450); };
+function sizeLook(v) {   // zoom out (or in) to it at once: the picture, and the 3D view in Grow and Sketch
+  if (S.lockDesign) return; const F = S.gFr; if (F) Object.assign(S, { pX: F[4], pY: F[5], pZ: F[6] }); S.pZoom = v / (S.pProj === 'iso' ? 1 : 1.5); picDirty('pZoom'); sizeOrb(v);
+}
+function sizeOrb(v) { const F = S.gFr; Object.assign(orb.grow, { t: [F ? F[4] : 0, 3 + (F ? F[5] : 0), F ? F[6] : 0], r: (46 * v) / SIZE0 }); }
+onSet.gSize = (v) => { sizeLook(v); sizeOn = true; clearTimeout(sizeT); const go = () => { if (wins.some((w) => w.drag)) { sizeT = setTimeout(go, 200); return; } sizeOn = false; sizeTo(S.gSize); }; sizeT = setTimeout(go, 450); };   // (it grows once you let go)
 function sizeTo(v) {
-  if (S.lockDesign) return toast('This design is locked. Files › Lock design turns it off.'); if (!full()) { set('pZoom', v); return growNow(); } if (Math.abs(v - sizeNow()) < 1) return wholeFrame(); const first = S.gOld ? S.gOld[4] : S.gWide > 1 ? 0 : sizeNow();
-  if (D.park.length && !G.on && first && v >= first && first > SIZE0 - 3 && v / first <= 4) return wider(Math.round((v / first) * 20) / 20); S.gOld = null; const F = S.gFr; if (F) Object.assign(S, { pX: F[4], pY: F[5], pZ: F[6] }); S.gWide = clamp(Math.round((v / SIZE0) * 20) / 20, 1, 4); S.pZoom = v / (S.pProj === 'iso' ? 1 : 1.5); growNow();
+  if (S.lockDesign) return toast('This design is locked. Files › Lock design turns it off.'); if (full()) wholeFrame(); if (!full()) { set('pZoom', v); return growNow(); } if (Math.abs(v - sizeNow()) < 1) return wholeFrame(); const first = S.gOld ? S.gOld[4] : S.gWide > 1 ? 0 : sizeNow();
+  if (D.park.length && (!G.on || S.gOld) && first && v >= first && first > SIZE0 - 3 && v / first <= 4) return wider(Math.round((v / first) * 20) / 20); S.gOld = null; const F = S.gFr; if (F) Object.assign(S, { pX: F[4], pY: F[5], pZ: F[6] }); S.gWide = clamp(Math.round((v / SIZE0) * 20) / 20, 1, 4); S.pZoom = v / (S.pProj === 'iso' ? 1 : 1.5); growNow();
 }

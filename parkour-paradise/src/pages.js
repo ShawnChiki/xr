@@ -33,7 +33,8 @@ const small = (L, items, h = 58) => L.buttons(items, h, 12, 130);
 function toolRow(L) { L.setting(SET.tool); }
 const modTabs = (L) => { L.buttons(MODS.map(([id, name, ic]) => ({ label: name, icon: ic, active: () => curPhase === id, on: () => setPhase(id) })), 66, 10, 100); };
 const howBig = (L) => { if (!sizeOn && !(L.win.drag && L.win.drag.k)) S.gSize = clamp(Math.round(sizeNow() / 2) * 2, 16, 136); L.setting(SET.gSize); };
-const newGen = (L) => { L.buttons([{ label: G.on ? 'Growing…' : 'New generation', icon: 'dice', kind: 'primary', on: rollDice }], 84); small(L, [{ label: 'Back one', icon: 'undo', on: genBack, disabled: () => !GEN.back.length }, { label: 'Forward', icon: 'redo', on: genOn, disabled: () => !GEN.next.length }]); };
+const growing = () => { const f = G.fams[G.fi], s = f && STEPS[f.key]; return s ? 'Growing: ' + s[0].toLowerCase() : 'Growing…'; };
+const newGen = (L) => { L.buttons([{ label: G.on ? growing() : 'New generation', icon: 'dice', kind: 'primary', on: rollDice }], 84); small(L, [{ label: 'Back one', icon: 'undo', on: genBack, disabled: () => !GEN.back.length }, { label: 'Forward', icon: 'redo', on: genOn, disabled: () => !GEN.next.length }]); };
 const PAGES = {
   design(L) {
     modTabs(L); const p = curPart(); L.section('Your parts'); partCards(L); small(L, [{ label: 'New', icon: 'place', on: () => { newPart(); } }, { label: 'Copy', icon: 'copy', on: () => p && newPart(p), disabled: () => !p }, { label: 'Delete', icon: 'x', on: deletePart, disabled: () => !p }]); if (!p) return;
@@ -53,7 +54,7 @@ const PAGES = {
     small(L, [{ label: 'Turn', icon: 'turn', on: () => turnHeld() }, { label: 'Tip over', icon: 'flip', on: flipHeld }]); L.settings('boards'); small(L, [{ label: 'Clear this board', icon: 'x', on: () => { beginEdit(); D.dont = []; changed(); } }]);
   },
   sketch(L) {
-    L.buttons([{ label: G.on ? 'Growing…' : 'Grow it', icon: 'grow', kind: 'primary', on: growSketch }], 84); L.help(inXR ? 'Paint with the trigger. A switches between painting and erasing, B goes to the next layer, the stick sideways changes the brush.' : 'Paint roughly where things should go, then press Grow it. Right-drag or two fingers turn the view.');
+    L.buttons([{ label: G.on ? growing() : 'Grow it', icon: 'grow', kind: 'primary', on: growSketch }], 84); L.help(inXR ? 'Paint with the trigger. A switches between painting and erasing, B goes to the next layer, the stick sideways changes the brush.' : 'Paint roughly where things should go, then press Grow it. Right-drag or two fingers turn the view.');
     L.section('Paint'); const c = L.c, y0 = L.y; L.buttons(Object.entries(SKL).map(([k, q]) => ({ label: q.name, active: () => S.skLayer === k, on: () => set('skLayer', k) })), 66, 10, 100); { const n = 3, w = (L.w - 10 * (n - 1)) / n; Object.values(SKL).forEach((q, i) => { c.fillStyle = q.col; c.fillRect(L.x + i * (w + 10) + 14, y0 + 52, w - 28, 7); }); }
     L.setting(SET.skTool); L.setting(SET.skSize); if (!inXR) L.setting(SET.skLift); L.setting(SET.skPark); small(L, [{ label: 'Clear this layer', icon: 'x', on: () => skClear(S.skLayer), disabled: () => !skSets()[S.skLayer].size }, { label: 'Clear all', icon: 'x', on: () => skClear(), disabled: () => !Object.values(skSets()).some((s) => s.size) }]);
     L.section('Growing'); L.setting(SET.skFollow); L.setting(SET.skOnly); L.setting(SET.skUse); newGen(L); if (inXR) { L.section('Headset'); L.setting(SET.vrIso); L.help('Point at the window and hold the trigger to turn it. In the park, grab the gold camera to turn and zoom the picture, or the gold ball to slide it.'); small(L, [{ label: 'Stand in it, life size', on: lifeSize }, { label: 'Bring it here', on: bringHere }]); } orderList(L);
@@ -84,7 +85,7 @@ const PAGES = {
     L.buttons([{ label: 'Save the picture', icon: 'shot', kind: 'primary', on: snapPicture }], 84); small(L, [{ label: 'Save as vector (SVG)', icon: 'pen', on: saveVector }, { label: 'To Mix, as layers', icon: 'mix', on: () => mixAddLayers() }, { label: 'To Mix, one piece', icon: 'copy', on: () => mixAddNow() }]); if (!D.park.length) L.text('Nothing to photograph yet: grow something first.', { weight: 700 });
     L.help(inXR ? 'Point at the picture and hold the trigger to turn it. Stick up and down zooms, grip carries it. A saves, B goes to the next corner.' : 'Drag the picture to turn it, right-drag (or two fingers) to slide it, scroll to zoom.');
     L.section('Camera'); L.buttons([0, 1, 2, 3].map((k) => ({ label: ['Corner 1', 'Corner 2', 'Corner 3', 'Corner 4'][k], active: () => S.pProj === 'iso' && S.pAz === 45 + k * 90 && S.pEl === 35.25, on: () => picIso(k) })), 62, 10, 130); small(L, [{ label: 'Frame it all', on: picFrame }, { label: 'From below', on: () => { set('pEl', -35); } }, ...(inXR ? [{ label: 'From where I stand', on: picFromHere }] : [])]);
-    if (full() && S.gOld) small(L, [{ label: G.on ? 'Growing…' : 'Grow the outside again', icon: 'dice', on: () => wider(S.gWide, 1 + Math.floor(Math.random() * 9999)) }]);
+    if (full() && S.gOld) small(L, [{ label: G.on ? growing() : 'Grow the outside again', icon: 'dice', on: () => wider(S.gWide, 1 + Math.floor(Math.random() * 9999)) }]);
     for (const id of ['pShape', 'pProj', 'pAz', 'pEl', 'pZoom', 'pLens']) L.setting(SET[id]); small(L, [{ label: 'Light it from the front', on: frontLight }]); L.settings('pic2'); L.settings('pic3'); L.settings('save');
   },
   mix(L) {

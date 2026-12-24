@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.4', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v1.5', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -306,10 +306,11 @@ onSet.capN = () => syncStage();
 // =====================================================================================================
 // EVERY FRAME, and starting up
 // =====================================================================================================
-let last = 0, drawn = 0;
+let last = 0, drawn = 0, stepOn = -1, shownAt = 0;
 function growFrame() {   // grows a few pieces a frame so you can watch it
-  if (!G.on) return; const t0 = performance.now(), bud = inXR ? 4 : 40; let n = 0;
+  if (!G.on) { stepOn = -1; return; } const t0 = performance.now(), bud = inXR ? 4 : 40; let n = 0;
   while (performance.now() - t0 < bud && (n < 60 || !inXR)) { const was = D.park.length; if (!growStep((b, i) => views.park.append(b, i))) { views.park.sync(D.park); growDone(); break; } if (G.redo) { G.redo = false; applyLook(); views.park.sync(D.park); } if (D.park.length > was) n++; }
+  if (G.on && G.fi !== stepOn) { if (stepOn < 0) shownAt = t0; stepOn = G.fi; dirtyAll(); if (workPhase() === 'picture' && t0 - shownAt > 1500) { shownAt = performance.now(); D.park = D.park.slice(); picDirty('model'); } }   // (a big park fills in step by step in the picture too)
 }
 renderer.setAnimationLoop((t) => {
   const dt = clamp((t - last) / 1000, 0.001, 0.1); last = t; if (!started) return;

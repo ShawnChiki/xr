@@ -112,3 +112,6 @@ Rules worth knowing
 - Tiles are marks in vertex colours (`TILE` in stage.js): paver, check, weave for floors, wall for walls. `gSize` = the size slider (`sizeTo`).
 - More options under a row (`stepMore`): `tint_<row>` and `rail_<row>` settings (`rowTint`, `rowRail` in engine.js; solid floors carry a tint as a vertex colour of 10 + red), slide and swing-bar colours are written into the parts themselves (`paintShapes`).
 - On a screen, growing gets 40 ms a frame and the view is drawn ten times a second without new shadows until it's done (`growFrame` and the loop in main.js); drawing every frame made Grow far slower than Picture.
+- `picSample` turns shadow updates on for itself (`shadowMap.autoUpdate`): the live view holds shadows still while growing, and v1.4's picture smudged black because it shared that.
+- `G.mem` remembers ground heights and `isKit` while a park grows; `growTry` keeps joint weights per part, not per joint. Speed-ups here must leave every seed's park identical (compare a hash of `D.park` before and after). Parks wider than 1.2 times the frame do one repeat pass of paths, not three.
+- `sizeLook` zooms the picture and the Grow view while the size slider moves; growing starts on release, always round the park in the middle.
