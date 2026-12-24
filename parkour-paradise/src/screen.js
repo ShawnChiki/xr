@@ -26,19 +26,22 @@ function hookPanel(w) { const cv = w.cv, xy = (e) => { const r = cv.getBoundingC
   cv.addEventListener('pointercancel', () => { w.press = w.drag = w.ptr = null; w.dirty = true; }); cv.addEventListener('pointerleave', () => uiPointer(w, 'leave', 0, 0)); cv.addEventListener('wheel', (e) => { e.preventDefault(); setScroll(w, (w.sc[w.page] || 0) + e.deltaY * (w.uh / cv.getBoundingClientRect().height)); }, { passive: false }); }
 // ---- the camera on each board
 const orb = { design: { t: [2, 0.9, 2], r: 9, th: 0.7854, ph: 0.9553 }, connect: { t: [5, 0.5, 2.5], r: 22, th: 0.7854, ph: 0.9553 }, dont: { t: [2, 0.5, 2], r: 14, th: 0.7854, ph: 0.9553 }, grow: { t: [0, 3, 0], r: 46, th: 0.7854, ph: 0.9553 }, warp: { t: [0, 0, 0], r: 80, th: 0.785, ph: 0.03 } };
-const orbNow = () => orb[SCENES[workPhase()] || workPhase() === 'warp' ? workPhase() : 'grow'];
+const LINK = { t: [0, 0, 0], r: 40, th: 0, ph: 1 }, artRect = () => (linked() ? picRect(viewRect()) : viewRect());
+const linkOrb = () => Object.assign(LINK, { t: [S.pX, S.pY, S.pZ], r: S.pZoom / (2 * S.pShape * halfT()), th: (S.pAz * Math.PI) / 180, ph: clamp(((90 - S.pEl) * Math.PI) / 180, 0.002, 3.139) });
+function port(V) { const A = viewRect(), x = V.x - A.x, y = A.h - (V.y - A.y) - V.h; renderer.setViewport(x, y, V.w, V.h); renderer.setScissor(x, y, V.w, V.h); renderer.setScissorTest(true); }   // draw in this part of the view
+const orbNow = () => linked() ? linkOrb() : orb[SCENES[workPhase()] || workPhase() === 'warp' ? workPhase() : 'grow'];
 function camOf() { const o = orbNow(); camera.position.set(o.t[0] + o.r * Math.sin(o.ph) * Math.sin(o.th), o.t[1] + o.r * Math.cos(o.ph), o.t[2] + o.r * Math.sin(o.ph) * Math.cos(o.th)); camera.up.set(0, 1, 0); camera.lookAt(...o.t); camera.near = Math.max(0.05, o.r / 200); camera.far = 900; camera.updateMatrixWorld(); isoCam.quaternion.copy(camera.quaternion); isoCam.position.copy(camera.position).sub(_v3o.set(...o.t)).setLength(o.r + 150).add(_v3o); isoCam.updateMatrixWorld(); }   // (the isometric camera stands well back, so nothing is cut off up close)
 const _v3o = new THREE.Vector3();
-function orbit(dx, dy) { const o = orbNow(); o.th -= dx * 0.006; o.ph = clamp(o.ph - dy * 0.006, 0.03, ['grow', 'warp'].includes(workPhase()) && !S.gGround ? 3.1 : 1.62); }
-function pan(dx, dy) { const o = orbNow(), k = o.r * 0.0014, a = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), b = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1); for (let i = 0; i < 3; i++) o.t[i] += -dx * k * a.getComponent(i) + dy * k * b.getComponent(i); }
-const zoom = (f) => { const o = orbNow(); o.r = clamp(o.r * f, 1, 300); };
-function fitView() { const w = workPhase(), o = orbNow(); if (w === 'warp') return warpView(); if (w === 'design') { Object.assign(o, { t: [S.space / 2, S.space * 0.22, S.space / 2], r: S.space * 2.2 }); return; } const L = D[boardName()].map(pieceBox).filter(Boolean); if (!L.length) return; const lo = [0, 1, 2].map((i) => Math.min(...L.map((b) => b.min[i]))), hi = [0, 1, 2].map((i) => Math.max(...L.map((b) => b.max[i]))); o.t = lo.map((v, i) => (v + hi[i]) / 2); o.r = Math.max(6, Math.hypot(...hi.map((v, i) => v - lo[i])) * (platform === 'phone' ? 1.7 : 1.35)); }
+function orbit(dx, dy) { if (linked()) return picOrbit(dx, dy); const o = orbNow(); o.th -= dx * 0.006; o.ph = clamp(o.ph - dy * 0.006, 0.03, ['grow', 'warp'].includes(workPhase()) && !S.gGround ? 3.1 : 1.62); }
+function pan(dx, dy) { if (linked()) return picPan(dx, dy); const o = orbNow(), k = (o.r * 0.8284) / viewRect().h, a = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 0), b = new THREE.Vector3().setFromMatrixColumn(camera.matrixWorld, 1); for (let i = 0; i < 3; i++) o.t[i] += -dx * k * a.getComponent(i) + dy * k * b.getComponent(i); }
+const zoom = (f) => { if (linked()) return set('pZoom', S.pZoom * f); const o = orbNow(); o.r = clamp(o.r * f, 1, 300); };
+function fitView() { if (linked()) return picFrame(); const w = workPhase(), o = orbNow(); if (w === 'warp') return warpView(); if (w === 'design') { Object.assign(o, { t: [S.space / 2, S.space * 0.22, S.space / 2], r: S.space * 2.2 }); return; } const L = D[boardName()].map(pieceBox).filter(Boolean); if (!L.length) return; const lo = [0, 1, 2].map((i) => Math.min(...L.map((b) => b.min[i]))), hi = [0, 1, 2].map((i) => Math.max(...L.map((b) => b.max[i]))); o.t = lo.map((v, i) => (v + hi[i]) / 2); o.r = Math.max(6, Math.hypot(...hi.map((v, i) => v - lo[i])) * (platform === 'phone' ? 1.7 : 1.35)); }
 // ---- little balls on the picked shape's faces: drag one to push or pull that side
 const handles = new THREE.Group(); world.add(handles); const HND = DIRS.map((d) => { const m = new THREE.Mesh(new THREE.SphereGeometry(0.5, 16, 10), new THREE.MeshBasicMaterial({ color: 0xFFD400, depthTest: false })), o = new THREE.Mesh(m.geometry, new THREE.MeshBasicMaterial({ color: 0x0b0b0b, depthTest: false })); m.renderOrder = 12; o.renderOrder = 11; o.scale.setScalar(1.3); m.add(o); m.userData.d = d; handles.add(m); return m; });
 function syncHandles() { handles.visible = !!(sel && sel.shape != null) && !inXR; if (!handles.visible) return; const s = curPart().shapes[sel.shape]; for (const h of HND) { h.position.set(...[0, 1, 2].map((i) => ((s.lo[i] + s.hi[i]) / 2 + (h.userData.d[i] * (s.hi[i] - s.lo[i])) / 2) / SUB)); h.scale.setScalar(0.15); } }
 // ---- pointing at things
 const rc = new THREE.Raycaster(), floorPl = new THREE.Plane(new THREE.Vector3(0, 1, 0), 0);
-function aim(e) { const V = viewRect(); rc.setFromCamera(new THREE.Vector2(((e.clientX - V.x) / V.w) * 2 - 1, -((e.clientY - V.y) / V.h) * 2 + 1), eye()); rc.far = Infinity; }
+function aim(e) { const V = artRect(); rc.setFromCamera(new THREE.Vector2(((e.clientX - V.x) / V.w) * 2 - 1, -((e.clientY - V.y) / V.h) * 2 + 1), eye()); rc.far = Infinity; }
 function floorHit() { const p = rc.ray.intersectPlane(floorPl, new THREE.Vector3()); return p ? { p, n: [0, 1, 0], i: -1, distance: rc.ray.origin.distanceTo(p) } : null; }
 const axisN = (h, m) => { const n = h.face.normal.clone(); if (m) n.transformDirection(m); const a = [n.x, n.y, n.z], k = a.map(Math.abs), i = k.indexOf(Math.max(...k)); return [0, 1, 2].map((j) => (j === i ? Math.sign(a[i]) : 0)); };
 function warpHit(skip) {   // on a warped park: walk along the pointer, asking which cell of the straight grid each spot belongs to
@@ -49,26 +52,27 @@ function hitBoard(skip) { if (inPark()) return warpHit(skip); const k = boardNam
 function hitShapes(skip) { const hs = rc.intersectObjects(shapeMeshes.filter((m) => m.userData.i !== skip), false)[0], f = floorHit(); if (hs && (!f || hs.distance < f.distance + 1e-4)) return { p: hs.point, n: axisN(hs, null), i: hs.object.userData.i }; return f; }
 function landing(hit, m, r) { const s = rotSize(r, infoOf(partById(m)).size), a = hit.n.findIndex((v) => v), sg = hit.n[a], q = [hit.p.x, hit.p.y, hit.p.z], c = q.map((v, i) => Math.floor(v + (i === a ? sg * 0.5 : 0))); return c.map((v, i) => (i === a ? (sg > 0 ? v : v - s[i] + 1) : v - Math.floor((s[i] - 1) / 2))); }
 // ---- mouse and touch
+const dragKind = (e) => { const k = e.pointerType !== 'mouse' ? 'orb' : e.button === 2 ? S.mRight : e.button === 1 ? S.mMid : S.mLeft; return e.shiftKey ? (k === 'pan' ? 'orb' : 'pan') : k; };   // (which button slides and which turns: View › Mouse. Shift swaps them)
 const PT = new Map(); let act = null, pinch = null, lastHover = null;
 const ART = document.getElementById('gl');
 const snapS = (v) => Math.round((v * SUB) / S.step) * S.step;
-ART.addEventListener('contextmenu', (e) => e.preventDefault());
+ART.addEventListener('mousedown', (e) => { if (e.button === 1) e.preventDefault(); }); ART.addEventListener('contextmenu', (e) => e.preventDefault());
 ART.addEventListener('wheel', (e) => { e.preventDefault(); const f = Math.exp(e.deltaY * 0.0012); if (workPhase() === 'picture') set('pZoom', S.pZoom * f); else zoom(f); }, { passive: false });
 ART.addEventListener('pointerdown', (e) => {
   if (inXR) return; closeDial(); if (document.activeElement && document.activeElement !== document.body) document.activeElement.blur(); try { ART.setPointerCapture(e.pointerId); } catch (_) { /* fine */ } PT.set(e.pointerId, { x: e.clientX, y: e.clientY });
   if (PT.size === 2) { cancelAct(); const [a, b] = [...PT.values()]; pinch = { d: Math.hypot(a.x - b.x, a.y - b.y), x: (a.x + b.x) / 2, y: (a.y + b.y) / 2 }; return; } if (PT.size > 2) return;
   const base = { x: e.clientX, y: e.clientY, x0: e.clientX, y0: e.clientY, moved: false, btn: e.button, touch: e.pointerType !== 'mouse' };
-  if (workPhase() === 'picture') { act = { ...base, k: e.button === 2 || e.button === 1 || e.shiftKey ? 'ppan' : 'porb' }; return; }
-  if (e.button === 2 || e.button === 1) { act = { ...base, k: e.shiftKey ? 'pan' : 'orb' }; return; }
-  aim(e); if (e.altKey || PH[curPhase].set) { act = { ...base, k: 'orb' }; return; }
+  if (workPhase() === 'picture') { act = { ...base, k: dragKind(e) === 'pan' ? 'ppan' : 'porb' }; return; }
+  if (e.button === 2 || e.button === 1) { act = { ...base, k: dragKind(e) }; return; }
+  aim(e); const free = dragKind(e); if (e.altKey || PH[curPhase].set) { act = { ...base, k: free }; return; }
   if (workPhase() === 'design') {
     const h = handles.visible && rc.intersectObjects(HND, false)[0]; if (h) { const s = curPart().shapes[sel.shape]; act = { ...base, k: 'push', d: h.object.userData.d, i: sel.shape, s0: s, p0: h.object.position.clone() }; return; }
     const t = hitShapes(); if (t && t.i >= 0) { act = { ...base, k: 'shape', i: t.i, hit: t }; return; }
-    act = { ...base, k: S.tool === 'place' && t ? 'draw' : 'orb', hit: t, tap: 1 }; return;
+    act = { ...base, k: S.tool === 'place' && t ? 'draw' : free, hit: t, tap: 1 }; return;
   }
-  if (workPhase() === 'sketch') { if (S.skTool !== 'look' && !G.on) { camOf(); if (skDown(e)) { act = { ...base, k: 'sk' }; return; } } act = { ...base, k: 'orb' }; return; }
-  if (workPhase() === 'warp') { camOf(); const i = warpNearPx(e); if (i >= 0 && warpGrab(i)) { act = { ...base, k: 'warp', hit: { p: wBalls[i].position.clone() } }; return; } act = { ...base, k: 'pan', tap: 0 }; return; }
-  const t = hitBoard(); if (t && t.i >= 0) { act = { ...base, k: 'piece', i: t.i, hit: t, board: boardName() }; return; } act = { ...base, k: 'orb', hit: t, tap: 1 };
+  if (workPhase() === 'sketch') { if (S.skTool !== 'look' && !G.on) { camOf(); if (skDown(e)) { act = { ...base, k: 'sk' }; return; } } act = { ...base, k: free }; return; }
+  if (workPhase() === 'warp') { camOf(); const i = warpNearPx(e); if (i >= 0 && warpGrab(i)) { act = { ...base, k: 'warp', hit: { p: wBalls[i].position.clone() } }; return; } act = { ...base, k: linked() ? free : 'pan', tap: 0 }; return; }
+  const t = hitBoard(); if (t && t.i >= 0) { act = { ...base, k: 'piece', i: t.i, hit: t, board: boardName() }; return; } act = { ...base, k: free, hit: t, tap: 1 };
 });
 function planeDrag(act, e, axis) { aim(e); const n = axis === 1 ? new THREE.Vector3(camera.position.x - act.hit.p.x, 0, camera.position.z - act.hit.p.z).normalize() : new THREE.Vector3(0, 1, 0), pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, act.hit.p), p = rc.ray.intersectPlane(pl, new THREE.Vector3()); return p ? p.sub(act.hit.p) : null; }
 ART.addEventListener('pointermove', (e) => {

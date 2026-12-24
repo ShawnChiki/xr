@@ -22,7 +22,7 @@ function warpChanged() { const was = WP.on; warpBuild(); warpShow(was); warpDone
 const warpLocked = () => { if (S.lockDesign) toast('This design is locked. Files › Lock design turns it off.'); return S.lockDesign; };
 function warpPick(k) { if (warpLocked()) return; beginEdit(); if (S.wKind === k && ROLLS.includes(k)) S.wSeed = 1 + Math.floor(Math.random() * 998); else S.wKind = S.wKind === k ? 'none' : k; warpChanged(); }
 function warpFlat() { if (warpLocked()) return; beginEdit(); S.wKind = 'none'; S.wOff = null; warpChanged(); }
-for (const k of ['wAmt', 'wLine']) onSet[k] = warpChanged; onSet.wGrid = syncWarp;
+for (const k of ['wAmt', 'wLine']) onSet[k] = warpChanged; onSet.wGrid = syncWarp; onSet.wTop = () => { if (S.wTop) warpView(); syncWarp(); }; onSet.vKeep = () => { hoverBox.visible = false; dirtyAll(); };
 onSet.wN = (n) => { if (S.wOff) { const A = warpArea(), old = S.wOff.slice(4), o = [n, A.cx, A.cz, A.h]; for (let j = 0; j < n; j++) for (let i = 0; i < n; i++) o.push(...netAt(old, A.n, i / (n - 1), j / (n - 1))); S.wOff = o; } warpChanged(); };
 function warpGrab(i) { if (warpLocked()) return false; beginEdit(); const A = warpArea(); if (!S.wOff) S.wOff = [A.n, A.cx, A.cz, A.h, ...new Array(A.n * A.n * 2).fill(0)]; wDrag = { i, o0: S.wOff.slice(4 + i * 2, 6 + i * 2) }; warpHot = i; WP.fast = true; return true; }
 function warpPull(dx, dz) {   // stops where the grid would fold over
@@ -31,5 +31,5 @@ function warpPull(dx, dz) {   // stops where the grid would fold over
 }
 function warpDrop() { wDrag = null; warpHot = -1; WP.fast = false; const was = WP.on; if (!warpBake()) warpBuild(); warpShow(was); warpDone(); buzz(0.4, 25); }
 function warpNearXR(H) { const p = world.worldToLocal(tipOf(H)); let b = -1, bd = 0.045 / (world.scale.x || 1); wBalls.forEach((m, i) => { if (!m.visible) return; const d = m.position.distanceTo(p); if (d < bd) { bd = d; b = i; } }); return b; }
-function warpNearPx(e) { const V = viewRect(), p = new THREE.Vector3(); let b = -1, bd = e.pointerType === 'mouse' ? 18 : 34; wBalls.forEach((m, i) => { if (!m.visible) return; p.copy(m.position).project(eye()); const d = Math.hypot(V.x + ((p.x + 1) / 2) * V.w - e.clientX, V.y + ((1 - p.y) / 2) * V.h - e.clientY); if (d < bd) { bd = d; b = i; } }); return b; }
+function warpNearPx(e) { const V = artRect(), p = new THREE.Vector3(); let b = -1, bd = e.pointerType === 'mouse' ? 18 : 34; wBalls.forEach((m, i) => { if (!m.visible) return; p.copy(m.position).project(eye()); const d = Math.hypot(V.x + ((p.x + 1) / 2) * V.w - e.clientX, V.y + ((1 - p.y) / 2) * V.h - e.clientY); if (d < bd) { bd = d; b = i; } }); return b; }
 function warpView() { const A = warpArea(), V = viewRect(); Object.assign(orb.warp, { t: [A.cx, 0, A.cz], r: (A.h * 2.3) / Math.min(1, V.w / V.h), th: (S.pAz * Math.PI) / 180, ph: 0.03, set: 1 }); }

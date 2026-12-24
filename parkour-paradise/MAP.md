@@ -125,3 +125,8 @@ Rules worth knowing
 ## 3D glasses (v1.8)
 - `p3…` settings. `stereo()` = on; the picture is sampled once per eye (`forEye`, `PIC.side`), `slant` shears the camera about the focus depth (same sum for isometric and perspective), `glassOut` tints and merges (`glassMat`). Off in the headset, in Play and films, thumbnails, layers and vectors.
 - `packMat`'s `spot` undoes the slant (`eye`), or flat floors would get ink lines across them.
+
+## One view, quiet regrowing, plywood (v1.9)
+- `linked()` (setting `vKeep`): Grow, Sketch and Warp look through the picture's camera in the picture's square. `orbNow()` then comes from the `p…` settings, `artRect()` is where the view is drawn, `port()` sets the viewport. `wTop` = Warp from above. Mouse buttons: `mRight`, `mMid`, `mLeft` (`dragKind`).
+- `regrowQuiet()` / `HOLD`: changing a step grows the park out of sight and swaps it in when done. While `HOLD.on && G.on`, nothing may sync from `D.park` (it's half built).
+- `TILE.ply` = birch plywood on whole groups of benches (`e.ply`, `mPly`). `spheres()` in works.js (`mBalls`). Cage colours are painted into the parts (`cageBar`, `swingBar`), klamps are `cKlamp` (`klampSync` makes the cages again).

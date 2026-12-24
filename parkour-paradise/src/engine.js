@@ -106,6 +106,7 @@ const dimsOf = (s) => s.hi.map((v, i) => (v - s.lo[i]) / SUB);
 const _m4 = new THREE.Matrix4();
 const rotM4 = (r) => { const R = ROTS[r]; return new THREE.Matrix4().set(R[0], R[1], R[2], 0, R[3], R[4], R[5], 0, R[6], R[7], R[8], 0, 0, 0, 0, 1); };
 const KLAMP = new THREE.Color('#aeb8c2');
+function klampSync() { const c = new THREE.Color(S.cKlamp || '#aeb8c2'); if (c.equals(KLAMP)) return false; KLAMP.copy(c); INFO2.clear(); D.parts = D.parts.map((p) => (p.shapes.some((s) => s.k === 'pole') ? { ...p, shapes: p.shapes.slice() } : p)); RAILS.cage.geo = cageRail(); rulesChanged(); return true; }   // (the klamps' colour is part of each cage's geometry, so the cages are made again)
 const LIFT = 0.0015;   // each shape in a part is a hair bigger than the one before it, so where two share a surface the later one shows cleanly
 function addShape(out, s, off, lift = 0, live = false, slot = 0) {
   const D3 = dimsOf(s), L = rotSize(INV[s.r || 0], D3), col = s.c === TINT ? (live ? { r: 2, g: 2, b: 2 } : new THREE.Color(PIPES.includes(s.k) ? '#1FA8FF' : '#FFD400')) : new THREE.Color(s.c), R = rotM4(s.r || 0);
