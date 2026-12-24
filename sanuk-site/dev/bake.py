@@ -15,6 +15,10 @@ take one picture each, the next best only filling what the first can't see, so s
 Per texel: its 3D point goes into every picture; pictures where the set, a person, or anything measured nearer stands in front
 don't count; the best few are compared, odd ones out dropped, the rest blended, mostly the closest and most head-on.
 place.json "nopaint": [[x0, x1, y0, y1, z0, z1], ...] = boxes whose surfaces count as unseen (somebody always sat in front).
+"grain": amount = the part's own colour with a fine grain (asphalt, hedges);  "fill": true = where no picture sees it, it fades to its own colour;  "sky": [r, g, b] on a far backdrop = its dark sky melts into this colour;
+"echo": [[px, py, pz, nx, ny, nz], ...] = everything on the far side of this plane (where n points) takes the mirrored picture from this side
+(a viaduct or wall that runs on past what was filmed); done in order, so each one can double the last.
+Parts of kind "far" ignore the pictures' measured depth (the real things there stand at many distances).
 Unseen texels are filled from the nearest seen ones of the same part. Needs gcc (bake.c).
 """
 import json, sys, math, pathlib, subprocess, ctypes as ct, numpy as np, cv2, heapq, time
@@ -102,7 +106,7 @@ for c in CH:                            # the finest resolution any picture give
     for q in CAM:
         y = X @ q['R'].T + q['t']; z = np.maximum(y[:, 2], .1); u, v = q['f']*y[:, 0]/z + q['cx'], q['f']*y[:, 1]/z + q['cy']; ok = (y[:, 2] > .15) & (u > 0) & (v > 0) & (u < q['W']) & (v < q['H']); s = q['Z'].shape[1]/q['W']
         zz = q['Z'][np.clip((v*s).astype(int), 0, q['Z'].shape[0] - 1), np.clip((u*s).astype(int), 0, q['Z'].shape[1] - 1)]; ok &= y[:, 2] < zz*1.01 + .05; d = q['C'] - X; b = np.maximum(b, np.where(ok, q['f']*np.abs(d @ c['n'])/np.linalg.norm(d, axis=1)/z, 0))
-    c['res'] = max(6., float(np.percentile(b, 85))*1.1)
+    c['res'] = max(6., float(np.percentile(b, 85))*1.1) if not PARTS[c['part']].get('grain') else 42.
 def pack(dens):
     x = y = rh = 0; out = []
     for c in sorted(CH, key=lambda c: -min(dens*c['den'], c['res'])*c['ext'][1]):
@@ -149,28 +153,28 @@ M = np.array(rows)*np.array(ww)[:, None]; B = np.array(rhs)*np.array(ww)[:, None
 
 out = np.zeros((n, 3), np.uint8); ok = np.zeros(n, np.uint8); L.mix(sc.ravel(), col.ravel(), who.ravel(), f32(gain.ravel()), n, KT, 5., 22., out.ravel(), ok)
 MASKS = {}
-def look(k, X, N, tw):                 # picture k at points X: score (pixels per metre) and where in the picture
+def look(k, X, N, tw, far=False):                 # picture k at points X: score (pixels per metre) and where in the picture
     q = CAM[k]; y = X @ q['R'].T + q['t']; z = np.maximum(y[:, 2], .1); u, v = q['f']*y[:, 0]/z + q['cx'], q['f']*y[:, 1]/z + q['cy']; ok_ = (y[:, 2] > .15) & (u > 3) & (v > 3) & (u < q['W'] - 4) & (v < q['H'] - 4)
     if not ok_.any(): return np.zeros(len(X)), u, v
     ui, vi = np.clip(u, 0, q['W'] - 1).astype(int), np.clip(v, 0, q['H'] - 1).astype(int)
     if k not in MASKS: MASKS[k] = (cv2.imread(q['v']['mask'], 0) if q['v'].get('mask') else None, np.load(q['v']['depth']) if q['v'].get('depth') else None, cv2.imread(q['v']['img']))
     mk, dp, _ = MASKS[k]; ok_ &= mk[vi, ui] == 0 if mk is not None else True; s = q['Z'].shape[1]/q['W']; a_, b_ = np.clip((v*s).astype(int), 1, q['Z'].shape[0] - 2), np.clip((u*s).astype(int), 1, q['Z'].shape[1] - 2); zb = q['Z'][a_, b_]
     ok_ &= y[:, 2] <= zb*1.008 + .05
-    if dp is not None: s = dp.shape[1]/q['W']; d = dp[np.clip((v*s).astype(int), 0, dp.shape[0] - 1), np.clip((u*s).astype(int), 0, dp.shape[1] - 1)]; ok_ &= ~((d > 0) & (d < y[:, 2]*.95 - .08))
+    if dp is not None and not far: s = dp.shape[1]/q['W']; d = dp[np.clip((v*s).astype(int), 0, dp.shape[0] - 1), np.clip((u*s).astype(int), 0, dp.shape[1] - 1)]; ok_ &= ~((d > 0) & (d < y[:, 2]*.95 - .08))
     d = q['C'] - X; c = (d*N).sum(1)/np.linalg.norm(d, axis=1)/(np.linalg.norm(N, axis=1) + 1e-9); c = np.abs(c) if tw else c; return np.where(ok_ & (c > .04), q['f']*c/z, 0)*q['v'].get('bonus', 1), u, v
 def grab(im, u, v): m = -len(u) % 4096; q = lambda a: np.pad(a, (0, m)).reshape(-1, 4096).astype(np.float32); return cv2.remap(im, q(u), q(v), cv2.INTER_LINEAR).reshape(-1, 3)[:len(u)].astype(np.float32)   # (remap takes at most 32767 a side)
 used = {}
 for c, d, x0, y0 in placed:
     p = PARTS[c['part']]
-    if (p.get('mesh') and not p.get('mix') is False) or p.get('mix') or p.get('stripes'): continue
+    if (p.get('mesh') and not p.get('mix') is False) or p.get('mix') or p.get('stripes') or p.get('grain'): continue
     w, h = math.ceil(c['ext'][0]*d) + 2*PAD, math.ceil(c['ext'][1]*d) + 2*PAD; J = (np.arange(y0, y0 + h)[:, None]*AW + np.arange(x0, x0 + w)).ravel(); J = J[(inside[J] > 0) & ~NOP[J]]
     if not len(J): continue
-    st = max(1, len(J)//500); Q = J[::st]; tw = bool(p.get('two')); S = np.array([np.minimum(look(k, pos[Q], nor[Q], tw)[0], d*1.3) for k in range(len(CAM))]); S = S*np.array([1.25 if k in used.setdefault(c['part'], set()) else 1 for k in range(len(CAM))])[:, None]
+    st = max(1, len(J)//500); Q = J[::st]; tw = bool(p.get('two')); S = np.array([np.minimum(look(k, pos[Q], nor[Q], tw, p.get('kind') == 'far')[0], d*1.3) for k in range(len(CAM))]); S = S*np.array([1.25 if k in used.setdefault(c['part'], set()) else 1 for k in range(len(CAM))])[:, None]
     colr = np.zeros((len(J), 3), np.float32); done = np.zeros(len(J), bool); left = np.ones(len(Q), bool)
     for it in range(7):
         k = int(S[:, left].sum(1).argmax()) if left.any() else -1
         if k < 0 or S[k, left].sum() <= 0: break
-        sc_, u, v = look(k, pos[J], nor[J], tw); g = sc_ > 0; im = MASKS[k][2]; cc = grab(im, u, v)*gain[k]
+        sc_, u, v = look(k, pos[J], nor[J], tw, p.get('kind') == 'far'); g = sc_ > 0; im = MASKS[k][2]; cc = grab(im, u, v)*gain[k]
         if it == 0: a_ = g.astype(np.float32); used[c['part']].add(k); pic = np.zeros((h, w), np.uint8); yy, xx = J//AW - y0, J % AW - x0; pic[yy, xx] = g; pic = np.pad(pic, 1); e = np.clip(cv2.distanceTransform(pic, cv2.DIST_L2, 3)[1:-1, 1:-1][yy, xx]/7, 0, 1) if not g.all() else np.ones(len(J)); colr[g] = cc[g]; edge = e; done = g.copy()
         else:
             n_ = g & ~done; colr[n_] = cc[n_]
@@ -184,14 +188,23 @@ seen = (ok > 0); print('seen: %.0f%%' % (100*(seen & (inside == 1)).sum()/(insid
 for pi, p in enumerate(PARTS):         # unseen: from the nearest seen texels of the same part, softened
     m = (partof == pi) & (inside > 0); c = [int(p['col'][i:i + 2], 16) for i in (5, 3, 1)]
     if p.get('flatcol'): out[m] = c; continue
+    if p.get('grain'):
+        i = np.flatnonzero(m); g_ = rng.normal(0, 1, (AH//2, AW//2)).astype(np.float32); g_ = cv2.resize(g_ + 1.6*cv2.GaussianBlur(g_, (0, 0), 2)*4, (AW, AH)).ravel()[i]; q = pos[i]; big = np.sin(q[:, 0]*.9 + 1.3*np.sin(q[:, 2]*.7)) + np.sin(q[:, 2]*1.1 + 1.7*np.sin(q[:, 0]*.5)); out[i] = (np.array(c, float)*(1 + p['grain']*(.06*g_ + .05*big))[:, None]).clip(0, 255); continue
     if p.get('stripes'):
         i = np.flatnonzero(m); x, z = pos[i, 0], pos[i, 2]; e = np.array([q[0] for q in p['stripes']]); cl = np.array([q[1][::-1] for q in p['stripes']], float); k = np.clip(np.searchsorted(e, x) - 1, 0, len(e) - 1); u = (z + (k*.37 % 1)*.9) % .9
         tile = np.floor((z + (k*.37 % 1)*.9)/.9).astype(int)*131 + k*17; v = cl[k]*(1 + .035*np.sin(tile*12.9898)[:, None]); v[u < .008] *= .86; out[i] = v.clip(0, 255); continue
+    for e in p.get('echo', []):
+        o_, n_ = np.array(e[:3], float), np.array(e[3:], float); n_ /= np.linalg.norm(n_); i = np.flatnonzero(m); h_ = (pos[i] - o_) @ n_; b_ = i[h_ > 0]; a_ = i[(h_ <= 0) & seen[i]]
+        if not len(a_) or not len(b_): continue
+        if len(a_) > 900000: a_ = rng.choice(a_, 900000, replace=False)
+        X_ = pos[b_] - 2*((pos[b_] - o_) @ n_)[:, None]*n_; d, j = cKDTree(pos[a_]).query(X_, k=1, workers=2, distance_upper_bound=.6); g = np.isfinite(d); out[b_[g]] = out[a_[j[g]]]; seen[b_] = g
     s, u = np.flatnonzero(m & seen), np.flatnonzero(m & ~seen); p['_seen'] = round(len(s)/max(1, len(s) + len(u)), 2)
+    if p.get('sky'):
+        k_ = np.array(p['sky'][::-1], float); out[u] = k_; v = out[s].astype(float); w = np.clip((v.max(1) - 42)/40, 0, 1)[:, None]; out[s] = v*w + k_*(1 - w); continue
     if not len(u): continue
     if len(s) < 200: out[u] = c; continue
     if len(s) > 150000: s = rng.choice(s, 150000, replace=False)
-    d, j = cKDTree(pos[s]).query(pos[u], k=12, workers=2); w = 1/(d + .02)**2; near = (out[s[j]]*w[..., None]).sum(1)/w.sum(1, keepdims=True); f_ = np.exp(-d[:, :1]/.35); out[u] = (near*f_ + np.median(out[s], axis=0)*(1 - f_)).clip(0, 255)
+    d, j = cKDTree(pos[s]).query(pos[u], k=12, workers=2); w = 1/(d + .02)**2; near = (out[s[j]]*w[..., None]).sum(1)/w.sum(1, keepdims=True); f_ = np.exp(-d[:, :1]/.35); out[u] = (near*f_ + (np.array(c, float) if p.get('fill') else np.median(out[s], axis=0))*(1 - f_)).clip(0, 255)
 print({p['name']: p.pop('_seen') for p in PARTS if '_seen' in p}); img = out.reshape(AH, AW, 3); hole = (inside.reshape(AH, AW) == 0)
 for _ in range(4):                      # a border round every patch, so small mips don't pull in black
     d = cv2.dilate(img, np.ones((3, 3), np.uint8)); img[hole] = d[hole]; hole &= (d.max(2) == 0)
@@ -210,5 +223,5 @@ for pi, p in enumerate(PARTS):
     if pi in swatch:                    # one corner per shade it's used with
         N = NN[pi]/(np.linalg.norm(NN[pi], axis=1)[:, None] + 1e-12); sh_ = np.zeros(len(N), int) + 7 if p.get('lit') else np.round(7*np.clip(.5 + N @ np.array([.22, .55, .3]), 0, 1)).astype(int); key = TT[pi]*8 + sh_[:, None]; ids, inv = np.unique(key, return_inverse=True)
         p['v'] = np.round(VV[pi][ids//8], 4).ravel().tolist(); p['i'] = inv.ravel().tolist(); p['uv'] = np.stack([np.full(len(ids), round(swatch[pi]/AW, 5)), np.round(1 - (SW + 6*(ids % 8) + 3)/AH, 5)], 1).ravel().tolist()
-    for k in ('mesh', 'den', 'two', 'flatcol', 'mix', 'stripes', 'lit'): p.pop(k, None)
+    for k in ('mesh', 'den', 'two', 'flatcol', 'mix', 'stripes', 'lit', 'grain', 'sky', 'echo', 'fill'): p.pop(k, None)
 P['atlas'] = 'atlas.jpg'; (D/'place.json').write_text(json.dumps(P, separators=(',', ':')) + '\n'); print('wrote atlas.jpg %.1f MB, place.json %.1f MB,' % ((D/'atlas.jpg').stat().st_size/1e6, (D/'place.json').stat().st_size/1e6), round(time.time() - t0), 's')

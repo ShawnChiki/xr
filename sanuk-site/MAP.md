@@ -539,3 +539,10 @@ leaves a phase you just hid (to BUILD). Traced planes only replace the site whil
 - `dev/bake.py` (+ `bake.c`) = `stitch.py`'s bigger brother: many pictures with people masked out, curved meshes unwrapped in patches (`mesh`), each flat patch from one picture (crisp signs), plain-coloured parts in 8 shades (`flatcol`), striped floors, `nopaint` boxes.
 - `dev/video/track_model.py`: a camera for every frame straight from the COLMAP model. Heads: `vheads.py`, `vheads2.py` (person search, dropped where the 3D model says that pixel is the sculpture or a sign: no smudges on it).
 - Clip 4 stops at 12.7 s (after that the camera whips round). The chairs' exact places and colours are not from the photos; tables are.
+
+## v0.82 Viaducts at Victory Monument (places/victory-viaducts)
+- From 1 photo + 1 clip. Scripts in `dev/places/viaducts/` (work-folder paths inside). `hall.py` is the whole model as measurements: the BTS viaduct is one cross-section swept on a 76 m curve, the walkway is a tub that follows an L-shaped outline.
+- `dev/bake.py` part flags new here: `grain` (asphalt, hedges), `fill`, `sky`, `echo` (a viaduct that runs on past what was filmed takes the mirrored picture); see its header. Far backdrops ignore measured depth.
+- `dev/video/track_model.py` now steadies the camera path: all frames are solved together with a smooth-motion rule (`--raw` = off, `--steady N` = strength). Shake in the whip-pans went from 186 mm to 29 mm at worst.
+- The head finder's big boxes on this clip were all wheels, windows and shadows (checked by eye); only boxes under 26 px were kept. The clip stops at 19.5 s (the camera whips away after that).
+- Not from the photos: the far side of the viaduct, the shop front's lower part, the parked pickup's back.
