@@ -11,6 +11,8 @@ photographed as a square isometric. Built from `src/`: never edit `index.html`; 
 | `src/dress.js` | What's fitted once pieces are down: handrails on every open path edge (gaps where paths join), legs down to the ground |
 | `src/joints.js` | Ways in: which sides of a part must be joined, who leads to whom, closing loose ends |
 | `src/colour.js` | The Colour tab's schemes: the rainbow and its variables for platforms (`c…`), a separate one for pipes (`k…`), colour by slot inside a piece |
+| `src/vision.js` | Parkour vision: the moves a traceur would see and three lines through them; `openGaps` opens railings where there's a jump |
+| `old.html` | Opens any earlier version from GitHub's history |
 | `src/works.js` | Steel trusses and loose bricks: worked out from the finished park, never pieces |
 | `src/anim.js` | The Play tab: regrows the park with a log (`simulate`), turns it into a plan, `animAt(t)`, saving an MP4 (`filmSave`) |
 | `src/warp.js` | The warp: one map from the straight plan to the bent one (a table, one shift per metre), its shaders, `warpXZ` / `unwarpXZ`, and `gridCut` (cuts geometry so it can bend) |
@@ -145,3 +147,10 @@ Rules worth knowing
 - `songBeat(s)` reads the meter from the song's description (15/16 → bars of 3.75 beats). `filmGrid()` rounds the film to whole bars and lists the moments things may land on; `buildPlan` puts every piece on one, and each step starts on a beat or a bar. Uploaded (Shared) songs have no known beat, so they don't snap. Human songs (people's own recordings) always play as recorded, with their name shown: no tempo, no pitch.
 - `sound.js` makes the building sounds (`FXS`): short dry knocks, one of a kind at a time. `filmSound()` mixes the whole film once; Play and Save use that same mix. While it plays, the sound's clock drives the film.
 - Computers without an AAC encoder save Opus sound in the MP4; iPhones without one record the mix in real time first.
+
+## Parkour vision, gaps, earlier versions (v2.1)
+- `vision.js`: `visCells` turns everything the picture draws (unwarped) into 25 cm cells, `visMoves` finds every spot to stand and every vault, hop, climb, drop and jump between them, `visRead` runs three lines (`VIS.lines`: easy 0, medium 1, hard 2) with `visFrom` (shortest way, fun counted along it). Moves are limited by a body: 1.35 m up is a hop, 3.4 m the highest wall run, jumps reach about 4.3 m and long ones need a run-up. All the limits are in `visMoves`.
+- `visTick` runs every frame and reads the park again when `visKey()` changes. Lines are drawn on `#vis` (page), `visBoard` (headset picture), `visG` (ribbons in the park, headset only), saved pictures (`visOnPicture`) and as a Mix layer. Greying is `fade` in `outMat`. Off in Play, films, thumbnails and with 3D glasses.
+- `openGaps(rails, …)` (called in `dressing`, before the corners are squared): takes out 2 m of railing on both sides of a drop where edges face each other 2, 3 or 4 m apart, up to 2 m lower, with clear air, a run-up and a landing. `gGaps` = how many of them; `MS.gaps` lists them. The park's pieces never change. Walls beside an opening stay upright (`q.upright`).
+- `leanhop` (mirrored leaning corners) needs its normals turned round, or it draws as a black shard.
+- Earlier versions: `old.html?v=1.5` fetches that version's `index.html` from GitHub at the commit in `changes.json` (`at`, written by `tools/changes.py`) and gives it its own database, settings and no GitHub sign-in. Keep the strings it swaps (`indexedDB.open('parkour-paradise'`, `key: 'paradise'`, `'cmm-gh-token'`, `fetch('changes.json'`) as they are in new code. It has a button that copies its current park into the newest version.
