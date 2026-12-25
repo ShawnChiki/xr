@@ -163,3 +163,7 @@ Rules worth knowing
 - Plywood: hairline joints, 6 mm screw heads that fade out with distance.
 - Railings: one mix for everything, `rMix` = 'concrete:52,bars:4,…' (chances, together 100). `rail_ramps`, `rail_stairs`, `rail_plazas`, `rail_paths` = 'mix' (same as the park) or a mix of their own. `railPick` (dress.js) draws a kind for each unbroken stretch, weighted, so that moving one chance only changes the stretches that win or lose by it; stairs and ramps follow the platform at their foot. Concrete only on solid concrete, `hoops` only round small solid platforms. The menu is `railPage` (pages.js); its sliders `mx_*` only show what's in the mix. Older designs (`rKinds`, `rMetal`) are turned into a mix by `mixFrom` when they open. Whether a platform is solid is `mAmt` alone.
 - Mouse: right button turns, middle slides, left turns on empty space (`mbR`, `mbM`, `mLeft`).
+
+## Paths slider (v2.3)
+- `q_paths` (0 to 100) is the slider; `pathN` turns it into the share of pieces that `n_paths` used to be (60 = the old 10%, 100 = the old 20%, above which nothing more fitted). `stepN('paths')` reads it. Older designs are converted by `pathV` when they open.
+- `joinAll` never takes platforms away when Paths is off or below the stop bar: without them nothing can be joined, and from v2.0 to v2.2 that emptied the park.
