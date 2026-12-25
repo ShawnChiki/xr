@@ -305,6 +305,7 @@
       <button class="btn" id="dlgOtf">Save + .otf (Regular)</button>
     </div>
     <div style="margin-top:8px"><button class="btn go big" id="dlgZip">Save + download all styles (.zip)</button></div>
+    <div id="dlgDbx" style="margin-top:8px"></div>
     <div style="margin-top:8px"><button class="btn big" id="dlgCmm">Save + use in ChikiMovieMagic captions (no download)</button></div>
     <div style="margin-top:8px"><button class="btn big" id="dlgProj">Save + download the project file (.json)</button></div>
     <div style="margin-top:8px;text-align:right"><button class="btn" id="dlgCancel">Cancel</button></div>
@@ -1410,6 +1411,15 @@ function makeZip(files) {
 }
 async function exportZip() {
   try {
+    const files = await fontFiles(); if (!files) return;
+    const fam = (S.type.family || 'font').replace(/\s+/g, '-');
+    download(makeZip(files), fam + '.zip');
+    toast(`Downloaded ${fam}.zip: ${files.length - 1} font files + the project`);
+  } catch (e) { console.error(e); toast('Could not build the fonts: ' + e.message); }
+}
+// every style and lighting version, plus the project: the same files as the .zip
+async function fontFiles() {
+  {
     toast('Building every style…');
     const files = [], styles = ['regular', ...STYLE_KEYS.filter(k => S.type.styles.includes(k))];
     for (const k of styles) { const r = await buildFontBuffer(k); if (!r) return; files.push({ name: r.file, data: new Uint8Array(r.buf) }); }
@@ -1420,10 +1430,81 @@ async function exportZip() {
       for (const k of styles) { const r = await buildFontBuffer(k, map, lk.name); if (!r) return; files.push({ name: lk.name + '/' + r.file, data: new Uint8Array(r.buf) }); }
     }
     files.push({ name: (S.type.family || 'periodic-type').replace(/\s+/g, '-') + '-project.json', data: new TextEncoder().encode(JSON.stringify(projectJSON())) });
-    const fam = (S.type.family || 'font').replace(/\s+/g, '-');
-    download(makeZip(files), fam + '.zip');
-    toast(`Downloaded ${fam}.zip: ${files.length - 1} font files + the project`);
-  } catch (e) { console.error(e); toast('Could not build the fonts: ' + e.message); }
+    return files;
+  }
+}
+
+// ═══════════════════════════════ Dropbox: fonts go to Dropbox › Apps › (your Dropbox app) › font name
+// sign-in is Dropbox's own page (PKCE: no password or secret ever touches this app); one sign-in per device
+const DBX_APP_KEY = '';   // Shawn's Dropbox app key goes here once he has made the app (it isn't a secret)
+const DBXK = { key: 'periodic-type:dropbox-key', tok: 'periodic-type:dropbox', ver: 'periodic-type:dropbox-verifier', after: 'periodic-type:dropbox-after' };
+const dbxKey = () => DBX_APP_KEY || localStorage.getItem(DBXK.key) || '';
+const dbxRedirect = () => location.origin + location.pathname;
+let dbxTok = (() => { try { return JSON.parse(localStorage.getItem(DBXK.tok) || 'null'); } catch (e) { return null; } })();
+const dbxConnected = () => !!(dbxTok && dbxTok.refresh);
+const b64url = (u) => b64(u).replace(/\+/g, '-').replace(/\//g, '_').replace(/=+$/, '');
+async function dbxSignIn(after) {
+  const key = dbxKey(); if (!key) { openExportDialog(); toast('Paste your Dropbox app key first'); return; }
+  const ver = b64url(crypto.getRandomValues(new Uint8Array(48)));
+  const ch = b64url(new Uint8Array(await crypto.subtle.digest('SHA-256', new TextEncoder().encode(ver))));
+  localStorage.setItem(DBXK.ver, ver); if (after) localStorage.setItem(DBXK.after, after);
+  saveFontNow(true);
+  location.href = 'https://www.dropbox.com/oauth2/authorize?' + new URLSearchParams({ client_id: key, response_type: 'code', code_challenge: ch, code_challenge_method: 'S256', token_access_type: 'offline', redirect_uri: dbxRedirect(), state: 'pt-dbx' });
+}
+async function dbxToken(body) {
+  const r = await fetch('https://api.dropboxapi.com/oauth2/token', { method: 'POST', body: new URLSearchParams({ client_id: dbxKey(), ...body }) });
+  const j = await r.json().catch(() => ({})); if (!r.ok) throw Object.assign(new Error(j.error_description || j.error || ('Dropbox said ' + r.status)), { status: r.status });
+  dbxTok = { refresh: j.refresh_token || (dbxTok && dbxTok.refresh), access: j.access_token, exp: Date.now() + (j.expires_in || 3600) * 1000 - 60000 };
+  localStorage.setItem(DBXK.tok, JSON.stringify(dbxTok));
+}
+async function dbxFinishSignIn() {
+  const q = new URLSearchParams(location.search); if (q.get('state') !== 'pt-dbx') return;
+  history.replaceState(null, '', dbxRedirect());
+  if (!q.get('code')) { toast('Dropbox was not connected'); return; }
+  try { await dbxToken({ code: q.get('code'), grant_type: 'authorization_code', code_verifier: localStorage.getItem(DBXK.ver) || '', redirect_uri: dbxRedirect() }); }
+  catch (e) { console.error(e); toast('Could not connect Dropbox: ' + e.message); return; }
+  localStorage.removeItem(DBXK.ver); toast('Dropbox connected');
+  const after = localStorage.getItem(DBXK.after); localStorage.removeItem(DBXK.after);
+  if (after === 'send') setTimeout(dbxSend, 600);
+}
+function dbxDisconnect() { dbxTok = null; localStorage.removeItem(DBXK.tok); toast('Dropbox disconnected on this device'); }
+async function dbxAccess() {
+  if (dbxTok && dbxTok.access && Date.now() < dbxTok.exp) return dbxTok.access;
+  try { await dbxToken({ grant_type: 'refresh_token', refresh_token: dbxTok.refresh }); }
+  catch (e) { if (e.status === 400 || e.status === 401) { dbxTok = null; localStorage.removeItem(DBXK.tok); throw new Error('Dropbox needs connecting again'); } throw e; }
+  return dbxTok.access;
+}
+const asciiJSON = (o) => JSON.stringify(o).replace(/[\u007f-\uffff]/g, (c) => '\\u' + c.charCodeAt(0).toString(16).padStart(4, '0'));
+async function dbxUpload(path, data, retry = true) {
+  const r = await fetch('https://content.dropboxapi.com/2/files/upload', { method: 'POST', headers: { Authorization: 'Bearer ' + await dbxAccess(), 'Content-Type': 'application/octet-stream', 'Dropbox-API-Arg': asciiJSON({ path, mode: 'overwrite', mute: true }) }, body: data });
+  if (r.status === 401 && retry) { dbxTok.access = null; return dbxUpload(path, data, false); }
+  if (!r.ok) { const t = await r.text().catch(() => ''); throw new Error(r.status === 409 ? 'Dropbox refused the file name' : (t.slice(0, 80) || 'Dropbox said ' + r.status)); }
+}
+let dbxBusy = false;
+async function dbxSend() {
+  if (!dbxConnected()) { if (renderer.xr.isPresenting) { pendingExport = true; renderer.xr.getSession().end(); toast('Connect Dropbox once here, then it works from VR'); return; } dbxSignIn('send'); return; }
+  if (dbxBusy) return; dbxBusy = true;
+  try {
+    const files = await fontFiles(); if (!files) return;
+    const dir = '/' + ((S.type.family || 'Untitled').replace(/[\\/:*?"<>|]+/g, ' ').trim() || 'Untitled');
+    for (let i = 0; i < files.length; i++) { toast(`Sending to Dropbox ${i + 1} of ${files.length}…`); await dbxUpload(dir + '/' + files[i].name, files[i].data); }
+    toast(`Sent ${files.length - 1} font files + the project to Dropbox › Apps › ${dir.slice(1)}`);
+  } catch (e) { console.error(e); toast('Dropbox: ' + e.message); }
+  finally { dbxBusy = false; }
+}
+function buildDlgDropbox() {
+  const box = $('dlgDbx'); box.innerHTML = '';
+  if (!dbxKey()) {
+    box.innerHTML = `<div class="ctl" style="margin:0"><div class="lab">Dropbox: one-time setup</div><div style="font-size:13px;margin:2px 0 8px">Paste the app key from your Dropbox app's Settings page.</div>
+      <div class="grid2"><input type="text" id="dbxKeyIn" placeholder="Dropbox app key" autocomplete="off" spellcheck="false"><button class="btn" id="dbxKeySave">Use this key</button></div></div>`;
+    $('dbxKeySave').onclick = () => { const k = $('dbxKeyIn').value.trim(); if (!/^[a-z0-9]{8,32}$/i.test(k)) { toast('That doesn\'t look like an app key'); return; } localStorage.setItem(DBXK.key, k); buildDlgDropbox(); };
+    return;
+  }
+  const b = document.createElement('button'); b.className = 'btn big'; b.style.background = '#0061fe'; b.style.color = '#fff';
+  b.textContent = dbxConnected() ? 'Save + send all styles to Dropbox' : 'Connect Dropbox, then send all styles';
+  b.onclick = () => { applyDlgName(); closeExportDialog(); dbxSend(); };
+  box.append(b);
+  if (dbxConnected()) { const d = document.createElement('button'); d.className = 'btn'; d.textContent = 'Disconnect'; d.style.marginTop = '6px'; d.onclick = () => { dbxDisconnect(); buildDlgDropbox(); }; box.append(d); }
 }
 const STYLE_KEYS = ['bold', 'thin', 'italic', 'bolditalic'];
 
@@ -1878,7 +1959,7 @@ function drawTypePage() {
 
 // project + export buttons
 $('exportBtn').prepend(iconCanvas('export', 64)); $('exportBtn').onclick = () => openExportDialog();
-function openExportDialog() { commitCur(); captureAll(); lightPrevCache = {}; $('dlgName').value = S.type.family || ''; buildDlgStyles(); $('exportDlg').classList.add('on'); setTimeout(() => { $('dlgName').focus(); $('dlgName').select(); }, 50); }
+function openExportDialog() { commitCur(); captureAll(); lightPrevCache = {}; $('dlgName').value = S.type.family || ''; buildDlgStyles(); buildDlgDropbox(); $('exportDlg').classList.add('on'); setTimeout(() => { $('dlgName').focus(); $('dlgName').select(); }, 50); }
 function buildDlgStyles() {
   const box = $('dlgStyles'); box.innerHTML = '';
   const reg = document.createElement('button'); reg.className = 'btn on'; reg.textContent = '✓ Regular'; reg.disabled = true; box.append(reg);
@@ -2216,8 +2297,10 @@ function drawTypePanel(X, Y, W, H) {
   pBtn(fx(4), fy, fw, 66, 'Copy', { fs: 24, click: duplicateFont });
   pBtn(fx(5), fy, fw, 66, vrDelArm ? 'Again' : 'Delete', { icon: 'clear', fs: 20, on: !!vrDelArm, col: '#ff3b30', fg: vrDelArm ? '#fff' : '#111', click: () => {
     if (vrDelArm) { clearTimeout(vrDelArm); vrDelArm = 0; deleteFont(); } else vrDelArm = setTimeout(() => { vrDelArm = 0; panelDirty = true; }, 2500); } });
-  pBtn(X, fy + 82, (W - 10) / 2, 66, 'Download .otf (leaves VR)', { icon: 'export', bg: '#ff3e8a', fg: '#fff', fs: 22, click: exportFont });
-  pBtn(X + (W + 10) / 2, fy + 82, (W - 10) / 2, 66, 'Use in ChikiMovieMagic', { bg: '#5e2bff', fg: '#fff', fs: 22, click: shareFont });
+  const ew = (W - 20) / 3;
+  pBtn(X, fy + 82, ew, 66, 'Download (leaves VR)', { icon: 'export', bg: '#ff3e8a', fg: '#fff', fs: 19, click: exportFont });
+  pBtn(X + ew + 10, fy + 82, ew, 66, dbxConnected() ? 'Send to Dropbox' : 'Dropbox (leaves VR)', { bg: '#0061fe', fg: '#fff', fs: 19, click: dbxSend });
+  pBtn(X + 2 * (ew + 10), fy + 82, ew, 66, 'Use in ChikiMovieMagic', { bg: '#5e2bff', fg: '#fff', fs: 19, click: shareFont });
 }
 // preview wall: a big board in the room showing the flattened letter and your text set in the font
 const WW = 1600, WH = 900, wcv = document.createElement('canvas'); wcv.width = WW; wcv.height = WH; const wg = wcv.getContext('2d');
@@ -2496,11 +2579,11 @@ document.addEventListener('visibilitychange', () => { if (document.hidden) commi
   }
   if (!curFont()) fontId = fonts[0].id;
   await loadFont(fontId, true);
-  buildRushUI(); setShape(S.shape); refreshSculptUI(); refreshRushUI(); refreshQuickTool(); setTab('sculpt'); applyEnv();
+  dbxFinishSignIn(); buildRushUI(); setShape(S.shape); refreshSculptUI(); refreshRushUI(); refreshQuickTool(); setTab('sculpt'); applyEnv();
   resize(); frontView();
   if (!Object.keys(store).length) toast('Pick a letter and sculpt it. “Puffy start” gives you a lump to push around.');
 })();
-window.PT = { openDial, setTurn,  lines, processPath,  bitsUnder, lightLook, exportZip, openExportDialog, variantBits,  S, field, store, bits, stamp, strokeStart, strokeTo, strokeEnd, selectChar, buildFontBuffer, captureAll, puffCur, fillAllEmpty, traceContours, lookChanged, setTab, commitCur, V3, drawPanel, drawWall, pcv, wcv, tagTexture, openProject, updateXR, newFont, switchFont, duplicateFont, deleteFont, saveFontNow, fonts: () => fonts, fontId: () => fontId, hands, anchor, setVR0: () => { vrStarted = -1e9; }, hulls, setBrushQ, rushStart, rushStop, rushReady, guides, puffGuide, frontView, isPhone, setTool, rush: () => rush, setShape, toggleMR, setVTab: (t, sub) => { vtab = t; if (sub) lookSub = sub; } };
+window.PT = { dbxSend, fontFiles, dbxUpload, buildDlgDropbox, dbxTok: () => dbxTok, openDial, setTurn,  lines, processPath,  bitsUnder, lightLook, exportZip, openExportDialog, variantBits,  S, field, store, bits, stamp, strokeStart, strokeTo, strokeEnd, selectChar, buildFontBuffer, captureAll, puffCur, fillAllEmpty, traceContours, lookChanged, setTab, commitCur, V3, drawPanel, drawWall, pcv, wcv, tagTexture, openProject, updateXR, newFont, switchFont, duplicateFont, deleteFont, saveFontNow, fonts: () => fonts, fontId: () => fontId, hands, anchor, setVR0: () => { vrStarted = -1e9; }, hulls, setBrushQ, rushStart, rushStop, rushReady, guides, puffGuide, frontView, isPhone, setTool, rush: () => rush, setShape, toggleMR, setVTab: (t, sub) => { vtab = t; if (sub) lookSub = sub; } };
 </script>
 <script src="../updated.js"></script>
 </body>
