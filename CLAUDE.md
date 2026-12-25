@@ -69,6 +69,9 @@ copy of the kit's menus and controllers; ChikiMovieMagic and Sanuk Site each hav
 ChikiMovieMagic meant to drift. A fix in one of these reaches the others only if you make it there too (ask Shawn first for
 the ChikiMovieMagic / Sanuk Site pair). `postcard-park/` only sends old links on to `sanuk-site/`.
 
+The **Jukebox** (`chiki-movie-magic-jukebox/index.html`, edited directly) holds its own copy of ChikiMovieMagic's song code: a new song
+in the app needs copying there too. It plays the human songs from `chiki-movie-magic/human/`.
+
 ## Launcher look
 
 Memphis / postmodern: cream paper, thick black outlines, hard offset "slab" shadows, bright pink / yellow / teal / cobalt / violet,
