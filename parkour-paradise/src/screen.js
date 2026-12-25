@@ -52,7 +52,7 @@ function hitBoard(skip) { if (inPark()) return warpHit(skip); const k = boardNam
 function hitShapes(skip) { const hs = rc.intersectObjects(shapeMeshes.filter((m) => m.userData.i !== skip), false)[0], f = floorHit(); if (hs && (!f || hs.distance < f.distance + 1e-4)) return { p: hs.point, n: axisN(hs, null), i: hs.object.userData.i }; return f; }
 function landing(hit, m, r) { const s = rotSize(r, infoOf(partById(m)).size), a = hit.n.findIndex((v) => v), sg = hit.n[a], q = [hit.p.x, hit.p.y, hit.p.z], c = q.map((v, i) => Math.floor(v + (i === a ? sg * 0.5 : 0))); return c.map((v, i) => (i === a ? (sg > 0 ? v : v - s[i] + 1) : v - Math.floor((s[i] - 1) / 2))); }
 // ---- mouse and touch
-const dragKind = (e) => { const k = e.pointerType !== 'mouse' ? 'orb' : e.button === 2 ? S.mRight : e.button === 1 ? S.mMid : S.mLeft; return e.shiftKey ? (k === 'pan' ? 'orb' : 'pan') : k; };   // (which button slides and which turns: View › Mouse. Shift swaps them)
+const dragKind = (e) => { const k = e.pointerType !== 'mouse' ? 'orb' : e.button === 2 ? S.mbR : e.button === 1 ? S.mbM : S.mLeft; return e.shiftKey ? (k === 'pan' ? 'orb' : 'pan') : k; };   // (which button slides and which turns: View › Mouse. Shift swaps them)
 const PT = new Map(); let act = null, pinch = null, lastHover = null;
 const ART = document.getElementById('gl');
 const snapS = (v) => Math.round((v * SUB) / S.step) * S.step;

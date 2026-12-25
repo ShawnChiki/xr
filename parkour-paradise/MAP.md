@@ -11,7 +11,7 @@ photographed as a square isometric. Built from `src/`: never edit `index.html`; 
 | `src/dress.js` | What's fitted once pieces are down: handrails on every open path edge (gaps where paths join), legs down to the ground |
 | `src/joints.js` | Ways in: which sides of a part must be joined, who leads to whom, closing loose ends |
 | `src/colour.js` | The Colour tab's schemes: the rainbow and its variables for platforms (`c…`), a separate one for pipes (`k…`), colour by slot inside a piece |
-| `src/vision.js` | Parkour vision: the moves a traceur would see and three lines through them; `openGaps` opens railings where there's a jump |
+| `src/vision.js` | Parkour vision: the moves a traceur would see and lines all over the picture (drawn only, never changes the park); `openGaps` opens railings where there's a jump |
 | `old.html` | Opens any earlier version from GitHub's history |
 | `src/works.js` | Steel trusses and loose bricks: worked out from the finished park, never pieces |
 | `src/anim.js` | The Play tab: regrows the park with a log (`simulate`), turns it into a plan, `animAt(t)`, saving an MP4 (`filmSave`) |
@@ -95,7 +95,7 @@ Rules worth knowing
 - Slides: `chute` is a hollow sweep, open both ends, with a trough over the landing. The parts carry their own clear room (`clear`), which counts terraces too (`I.slide`, `I.under`).
 - Concrete walls (`squareCorners`, dress.js): a leaning face is its own wedge (`lean`), with a hip at outside corners (`leanhip`, `leanhop`), only where there is floor under it. Every
   sloping wall that stops gets a square post. Walls of one stair or ramp share a thickness; stations (`isStation`) keep slim, upright walls.
-- `rMetal` = share of concrete platforms with a steel barrier. New barrier: one line in `more` (RAILS, dress.js).
+- New barrier: one line in `more` (RAILS, dress.js), plus its id in the `mx_` list in main.js. Which railing goes where: see the mix (v2.2).
 - Ink: no line between surfaces in the same plane (`packMat`, picture.js; the geo target is 32-bit for this). `pTies` = tie holes, off.
 
 ## Scissor ramps, stop bar, older kits (v1.3)
@@ -149,8 +149,17 @@ Rules worth knowing
 - Computers without an AAC encoder save Opus sound in the MP4; iPhones without one record the mix in real time first.
 
 ## Parkour vision, gaps, earlier versions (v2.1)
-- `vision.js`: `visCells` turns everything the picture draws (unwarped) into 25 cm cells, `visMoves` finds every spot to stand and every vault, hop, climb, drop and jump between them, `visRead` runs three lines (`VIS.lines`: easy 0, medium 1, hard 2) with `visFrom` (shortest way, fun counted along it). Moves are limited by a body: 1.35 m up is a hop, 3.4 m the highest wall run, jumps reach about 4.3 m and long ones need a run-up. All the limits are in `visMoves`.
+- `vision.js`: `visCells` turns everything the picture draws (unwarped) into 25 cm cells, `visMoves` finds every spot to stand and every vault, hop, climb, drop and jump between them, `visRead` makes `vMany` short lines (`VIS.lines`, a third each of easy 0, medium 1, hard 2) with `visFrom` (shortest way, up to a given length, fun counted along it), each starting where the picture has fewest and avoiding ways already used. Half as many on phones and the headset. Moves are limited by a body: 1.35 m up is a hop, 3.4 m the highest wall run, jumps reach about 4.3 m and long ones need a run-up. All the limits are in `visMoves`.
 - `visTick` runs every frame and reads the park again when `visKey()` changes. Lines are drawn on `#vis` (page), `visBoard` (headset picture), `visG` (ribbons in the park, headset only), saved pictures (`visOnPicture`) and as a Mix layer. Greying is `fade` in `outMat`. Off in Play, films, thumbnails and with 3D glasses.
 - `openGaps(rails, …)` (called in `dressing`, before the corners are squared): takes out 2 m of railing on both sides of a drop where edges face each other 2, 3 or 4 m apart, up to 2 m lower, with clear air, a run-up and a landing. `gGaps` = how many of them; `MS.gaps` lists them. The park's pieces never change. Walls beside an opening stay upright (`q.upright`).
 - `leanhop` (mirrored leaning corners) needs its normals turned round, or it draws as a black shard.
 - Earlier versions: `old.html?v=1.5` fetches that version's `index.html` from GitHub at the commit in `changes.json` (`at`, written by `tools/changes.py`) and gives it its own database, settings and no GitHub sign-in. Keep the strings it swaps (`indexedDB.open('parkour-paradise'`, `key: 'paradise'`, `'cmm-gh-token'`, `fetch('changes.json'`) as they are in new code. It has a button that copies its current park into the newest version.
+
+## Metal roofs, big curves, cage diagonals (v2.2)
+- `covers()` (works.js, called in `dressing` before the spheres) adds pieces to the finished park, so parks never change: `arch` (shells over whatever is below), `curve` (quarter pipes the height of a terrace wall), and roofs: `tin` sheets and `barrel` vaults on `frame` posts and beams. It only picks places in plain sight from the picture's camera (`clear`), and marks what it uses in `used` so bricks and spheres keep off. A wall with a curve gets no leaning face (`r.curved`).
+- Roof kinds go round in turn: barrel, saw teeth, shed, fold, gable. Eaves stick out 30 cm, or stop at the wall when there's one beside them (`side`). Settings `mRoof`, `mRoofC`, `mCurve`: as many as there's room for.
+- Corrugation is drawn by the shader: `slot` 8 in stage.js, running across the piece's own x. Frames of pieces must be right handed (positive determinant) or they turn inside out.
+- Cages: `brace(x, z, dir, n, y0, y1)` = a diagonal, `row(x0, x1, y, zs)` = parallel yellow bars at catching height, `carry` = the bars that hold them. `KITV` 17 gives saved designs the new ones.
+- Plywood: hairline joints, 6 mm screw heads that fade out with distance.
+- Railings: one mix for everything, `rMix` = 'concrete:52,bars:4,…' (chances, together 100). `rail_ramps`, `rail_stairs`, `rail_plazas`, `rail_paths` = 'mix' (same as the park) or a mix of their own. `railPick` (dress.js) draws a kind for each unbroken stretch, weighted, so that moving one chance only changes the stretches that win or lose by it; stairs and ramps follow the platform at their foot. Concrete only on solid concrete, `hoops` only round small solid platforms. The menu is `railPage` (pages.js); its sliders `mx_*` only show what's in the mix. Older designs (`rKinds`, `rMetal`) are turned into a mix by `mixFrom` when they open. Whether a platform is solid is `mAmt` alone.
+- Mouse: right button turns, middle slides, left turns on empty space (`mbR`, `mbM`, `mLeft`).
