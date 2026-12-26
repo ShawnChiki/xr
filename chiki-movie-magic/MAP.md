@@ -32,7 +32,7 @@ Other files here: `sw.js` (offline cache), `capworker.js` (caption speech-to-tex
 - **Multiplayer (PeerJS)**: "the crown", "big transfers", "what gets sent", "what arrives", "seeing each other", "the Together page". `NET`, `netSend`, `bxOffer`/`bxFinish`.
 - **Scene, helpers, sky**: "renderer / scene", "helpers", "sky / world", "sky patterns".
 - **Clay**: "layers & chunks" (voxel density chunks), "sculpt ops" (`applyOp0`: clay, carve, inflate, deflate, smooth, paint, spray), "surface-nets mesher".
-- **Doodle brushes**: "doodle + block strokes" and the brush families after it (90s, 123, Shop, CGI, Sim, Weird, Dream, Graph, Fish, Money, Music staff, Desktop icons...). Brush list: `DOODLES`, families: `DOODLE_CATS`.
+- **Doodle brushes**: "doodle + block strokes" and the brush families after it (90s, 123, Shop, CGI, Sim, Weird, Dream, Graph, Fish, Money, Music staff, Desktop icons...). Brush list: `DOODLES`, families: `DOODLE_CATS`. **Living brushes** (waterfall, butterflies, fireflies, mist, soapbubbles, glisten): "living particle brushes"; the mesh carries `userData.live(t)`, which places everything from the clock alone, and `animateDoodles` calls it (so exports match).
 - **Strokes, tools, undo**: "tool strokes + undo" (`beginStroke`, `strokeTo`, `setTool`, `pushUndo`). Clay tools list: `SCULPT_TOOLS`.
 - **Mouths**: "MOUTH SHAPES" (stop-motion mouths picked from the voice: `lipFeat`, `lipClass`, `lipRuns`, `liveLip`, `LIP_FALL`).
 - **Voice, mic, talking**: "talking in the room", "voice effects", "hearing yourself live".

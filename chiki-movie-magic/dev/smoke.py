@@ -46,6 +46,12 @@ async def main():
         # people's own songs load and always play as recorded (v670)
         r = await app.ev("(async () => { const i = SONGS.findIndex(S => S.name === 'Basically Real Wood'), m = {song:i, ext:SONGS[i].ext, speed:1.5, spk:[{u:0, v:2}]}; const b = await musicBuf(m); return [SONGS.filter(S => S.human && S.by).length === HUMAN.length, b.rate, mSpeed(m), musicKeyed(m), mRate(m, 0.5), Math.round(b.buf.duration)]; })()")
         check(r == [True, 1, 1, False, 1, 56], f'human songs {r}')
+        # the living particle brushes move and survive a save (v673)
+        r = await app.ev("""(() => { setPhase('build'); const ids = ['waterfall','butterflies','fireflies','mist','soapbubbles','glisten'], L = activeLayer(), snap = s => { const a = []; s._mesh.traverse(o => { if (o.isInstancedMesh) a.push(...o.instanceMatrix.array); }); return a.join(); };
+            const out = ids.map((type, i) => { const s = {type, v:2, pts:[0,1,i*0.3, 0.3,1,i*0.3, 0.6,1.1,i*0.3], ups:[0,1,0, 0,1,0, 0,1,0], r:0.02, col:'#ff2d95', seed:7}; L.strokes.push(s); rebuildStroke(L, s);
+                animateDoodles(1); const a = snap(s); animateDoodles(2.3); const b = snap(s); animateDoodles(1); return a !== b && a === snap(s) && !/NaN/.test(a); });
+            deserialize(serialize()); out.push(ids.every(id => layers.some(l => l.strokes.some(s => s.type === id && s._mesh)))); return out; })()""")
+        check(all(r), f'living brushes {r}')
         for p in ['build', 'characters', 'perform', 'edit']:
             await app.ev(f"setPhase('{p}')"); await app.wait(250)
         check(not app.errors, 'page errors: ' + ' | '.join(app.errors[:3]))
