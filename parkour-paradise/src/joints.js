@@ -4,7 +4,7 @@
 // =====================================================================================================
 const cellAdd = (c, p) => ck(c[0] + p[0], c[1] + p[1], c[2] + p[2]);
 function leads(Q, p, out, inn) {   // can you step from cell `inn` of one piece onto cell `out` of piece Q (standing at p)?
-  if (!Q.T.decks.some((c) => cellAdd(c, p) === out)) return false; if (Q.I.doors.length) return Q.T.doors.some((d) => d.in.some((c, k) => cellAdd(c, p) === out && cellAdd(d.out[k], p) === inn)); return true;
+  if (!Q.T.decks.some((c) => cellAdd(c, p) === out)) return false; if (Q.I.doors.length) return Q.T.doors.some((d) => d.in.some((c, k) => cellAdd(c, p) === out && cellAdd(d.out[k], p) === inn)) || Q.T.soft.some(([c, o]) => cellAdd(c, p) === out && cellAdd(o, p) === inn); return true;
 }
 const doorState = (b, B, d) => { let who = -1; for (let k = 0; k < d.out.length; k++) { const o = cellAdd(d.out[k], b.p), j = G.deckAt.get(o); if (j === undefined || !leads(pieceBox(D.park[j]), D.park[j].p, o, cellAdd(d.in[k], b.p))) return -1; who = j; } return who; };
 const doorsMet = (b, B = pieceBox(b)) => B.T.doors.every((d) => doorState(b, B, d) >= 0);

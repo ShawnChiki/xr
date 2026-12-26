@@ -22,6 +22,18 @@ function rampPath(moves) {   // → { shapes, ends: [the 2 m square just outside
   const move = (v) => [v[0] - x0, v[1], v[2] - z0]; const top = (s) => (s.k === 'deck' || s.k === 'ramp' ? 0 : s.k === 'flight' ? 1 : 2); out.sort((a, b) => top(a) - top(b));   // (floors first: later shapes stand a hair proud, and floors mustn't poke through the walls beside them)
   return { shapes: out.map((s) => ({ ...s, lo: move(s.lo), hi: move(s.hi) })), ends: [[start[0] - x0 / 8, start[1] + 2 - z0 / 8, 0, [0, 1]], [x - x0 / 8, z - z0 / 8, head, h]] };
 }
+// Wide stairs: [id, name, how often, metres wide, runs of steps (each 2 m long, 1 m up), metres of level floor at each end, which 2 m lane the way in is on]. 10 m long, so foot and head sit on the grid.
+// One lane has to be joined; the rest of the width opens wherever a platform meets it (I.soft, engine.js) and has a railing where none does
+const WIDE = [['stairsW', 'Wide stairs', 1.6, 4, 2, 3, 0], ['stairsX', 'Extra wide stairs', 1, 6, 2, 3, 2], ['stairsY', 'Wide stairs, 4 m up', 1.2, 4, 4, 1, 0], ['stairsZ', 'Wide stairs, right', 1.6, 4, 2, 3, 1]];
+function wideShapes(w, n, lv, lane) {
+  const W = w * 8, E = lv * 8, top = 8 + n * 8, WHT = '#ffffff', GRN = '#19B34A', out = [sh('deck', [0, top - 2, 0], [W, top, E], TINT), sh('deck', [0, 6, 80 - E], [W, 8, 80], TINT)], a = lane * 16, b = a + 16;
+  for (let k = 0; k < n; k++) { const z = 80 - E - 16 * (k + 1), y = 8 + 8 * k; out.push(sh('flight', [1, y, z], [W - 1, y + 8, z + 16], WHT)); }
+  for (let k = 0; k < n; k++) { const z = 80 - E - 16 * (k + 1), y = 8 + 8 * k; for (const x of [0, W - 1]) out.push(sh('slope', [x, y, z], [x + 1, y + 16, z + 16], WHT)); }
+  for (const [y, z0, z1, ze, o] of [[top, 0, E, 0, -1], [8, 80 - E, 80, 79, 1]]) { out.push(sh('guard', [0, y, z0], [1, y + 8, z1], WHT, RY, -1), sh('guard', [W - 1, y, z0], [W, y + 8, z1], WHT, RY, 1)); if (a > 0) out.push(sh('guard', [0, y, ze], [a, y + 8, ze + 1], WHT, 0, o)); if (b < W) out.push(sh('guard', [b, y, ze], [W, y + 8, ze + 1], WHT, 0, o)); for (const x of [0, W - 1]) out.push(sh('leg', [x, 0, ze], [x + 1, y - 2, ze + 1], '#c9cdd4')); out.push(sh('door', [a + 2, y, ze], [b - 2, y + 1, ze + 1], GRN)); }
+  out.push(sh('clear', [0, top, 0], [W, top + 16, E], WHT), sh('clear', [0, 8, 80 - E], [W, 24, 80], WHT)); for (let k = 0; k < n; k++) out.push(sh('clear', [0, 16 + 8 * k, 80 - E - 16 * (k + 1)], [W, 32 + 8 * k, 80 - E - 16 * k], WHT)); return out;
+}
+const wideParts = (list = WIDE) => list.map(([id, name, p, ...q]) => ({ id, name, w: p, on: true, shapes: wideShapes(...q) }));
+function wideBoards(z, list = WIDE) { const out = []; let x = 0; for (const [id, , , w, n, , lane] of list) { const X = lane * 2, big = lane ? X - 6 : X; for (const [m, dx, y, dz] of [['landing', X, 0, 10], ['plaza', big, 0, 10], ['landing', X, n, -2], ['plaza', big, n, -8]]) { out.push({ m: id, r: 0, p: [x, 0, z] }, { m, r: 0, p: [x + dx, y, z + dz] }); x += 20; } } return out; }
 function rampBoards(z, list = RAMPS) {   // examples for Connect: each new ramp with a landing, then a plaza, at its foot and its head
   const out = []; let x = 0; for (const [id, , , moves] of list) { const { ends } = rampPath(moves); for (const [X, Z, y, d] of ends) for (const m of ['landing', 'plaza']) { const o = m === 'plaza' ? [d[0] > 0 ? 0 : d[0] < 0 ? -6 : 0, d[1] > 0 ? 0 : d[1] < 0 ? -6 : 0] : [0, 0]; out.push({ m: id, r: 0, p: [x, 0, z] }, { m, r: 0, p: [x + X + o[0], y, z + Z + o[1]] }); x += 36; if (x > 700) { x = 0; z += 40; } } } return out;
 }
@@ -56,8 +68,8 @@ function starterParts() {
   return [
     P('landing', 'Landing', 2, deck(0, 0, 16, 16), round(16, 16), legs(16, 16), air(0, 8, 0, 16, 24, 16)),
     P('plaza', 'Plaza', 1.5, deck(0, 0, 64, 64), round(64, 64), [...legs(64, 64), sh('leg', [31, 0, 31], [33, 6, 33], GRY)], air(0, 8, 0, 64, 24, 64)),
-    // a plaza with four long, low boxes, each with a run-up. Two stand across the edge, where the railing stops for them
-    P('plazaV', 'Vault plaza', 1, deck(0, 0, 64, 64), rx(0, 0, 64), rz(0, 0, 64), rz(63, 0, 20), rz(63, 32, 64), rx(63, 0, 24), rx(63, 38, 64), [...legs(64, 64), sh('leg', [31, 0, 31], [33, 6, 33], GRY)], box(12, 11, 34, 18, 14, RED), box(38, 42, 46, 62, 17, ORA), sh('vault', [52, 4, 20], [72, 16, 32], YEL), sh('vault', [24, 4, 50], [38, 13, 72], PNK), air(0, 8, 0, 64, 24, 64)),
+    // a plaza with four long, low boxes, each with a run-up, all of them well inside the railing
+    P('plazaV', 'Vault plaza', 1, deck(0, 0, 64, 64), ...round(64, 64), [...legs(64, 64), sh('leg', [31, 0, 31], [33, 6, 33], GRY)], box(12, 11, 34, 18, 14, RED), box(40, 36, 48, 54, 17, ORA), box(44, 13, 54, 25, 16, YEL), box(12, 36, 26, 50, 13, PNK), air(0, 8, 0, 64, 24, 64)),
     // other shapes of plaza, made of rectangles in metres, with a railing traced round the outside
     ...[['plazaR', 'Long plaza', [[0, 0, 8, 14]], [box(12, 22, 34, 29, 14, SKY), box(40, 74, 47, 96, 17, ORA)]], ['plazaN', 'Narrow plaza', [[0, 0, 4, 14]], []], ['plazaL', 'L plaza', [[0, 0, 14, 4], [0, 4, 4, 14]], [box(8, 8, 26, 24, 15, YEL)]], ['plazaS', 'Small L plaza', [[0, 0, 8, 4], [0, 4, 4, 8]], []], ['plazaT', 'T plaza', [[0, 0, 14, 4], [5, 4, 9, 8]], []], ['plazaU', 'U plaza', [[0, 0, 14, 4], [0, 4, 4, 8], [10, 4, 14, 8]], [box(46, 10, 68, 17, 14, PNK)]]].map(([id, name, rects, more]) => {
       const cell = new Set(rects.flatMap(([a, b, c, d]) => { const o = []; for (let x = a; x < c; x++) for (let z = b; z < d; z++) o.push(x + ',' + z); return o; })), has = (x, z) => cell.has(x + ',' + z), W = Math.max(...rects.map((r) => r[2])), H = Math.max(...rects.map((r) => r[3])), g = [];
@@ -73,7 +85,7 @@ function starterParts() {
       [0, 1, 2, 3].map((n) => { const x = n * 16, y = 8 + n * 4, r = n % 2 ? YAWS[2] : 0; return [sh('ramp', [x, y - 2, 16], [x + 16, y + 4, 64], TINT, r), sh('slope', [x, y, 16], [x + 1, y + 12, 64], WHT, r, -1), ...[3, 12].map((q) => sh('handrail', [x + q, y, 16], [x + q + 1, y + 12, 64], WHT, r))]; }).flat(), sh('slope', [63, 20, 16], [64, 32, 64], WHT, YAWS[2], 1),
       [[0, 8, 64, 80, -1], [0, 12, 0, 16, -1], [16, 16, 64, 80, -1], [32, 20, 0, 16, -1], [63, 20, 0, 16, 1], [48, 24, 64, 80, -1], [63, 24, 64, 80, 1]].map(([x, y, z0, z1, o]) => sh('guard', [x, y, z0], [x + 1, y + 8, z1], WHT, RY, o)), [[0, 32, 12, 0, -1], [32, 64, 20, 0, -1], [16, 48, 16, 79, 1]].map(([x0, x1, y, z, o]) => sh('guard', [x0, y, z], [x1, y + 8, z + 1], WHT, 0, o)),
       [[1, 1, 10], [30, 1, 10], [33, 1, 18], [62, 1, 18], [17, 78, 14], [46, 78, 14], [62, 78, 22], [49, 65, 22]].map(([x, z, y]) => sh('leg', [x, 0, z], [x + 1, y, z + 1], GRY)), way(79), way(79, 50, 62, 24), air(0, 24, 0, 64, 40, 80), air(0, 16, 16, 16, 32, 80)),
-    ...rampParts(), ...slideParts(), ...stairParts(),
+    ...rampParts(), ...slideParts(), ...stairParts(), ...wideParts(),
     P('bridge', 'Long bridge', 2.4, sh('deck', [0, 6, 0], [16, 8, 80], TINT), sh('truss', [0, 6, 0], [1, 18, 80], WHT, RY), sh('truss', [15, 6, 0], [16, 18, 80], WHT, RY), way(0), way(79), air(0, 8, 0, 16, 24, 80)),
     // monkey bars: rungs half a metre apart, 2.5 m up
     P('monkey', 'Monkey bars', 0.8, deck(0, 0, 16, 4, WHT), deck(0, 28, 16, 32, WHT), scaf([0, 15], [0, 15, 31], 29, INK, [...level([0, 15], [0, 15, 31], 28), ['z', 0, 14, 0, 2], ['z', 1, 14, 0, 2]]), feet([0, 15], [0, 15, 31]), row(0, 15, 28, [4, 8, 12, 19, 23, 27]), [0, 15].flatMap((x) => [brace(x, 0, 'z', 6, 20, 28), brace(x, 31, '-z', 6, 20, 28)]), way(0), way(31), air(0, 8, 4, 16, 24, 28)),
@@ -115,7 +127,7 @@ function starterConnect() {   // one example of each joint: two parts side by si
   z = 26; put(8, z, 'pipe', 0, 'bend', 0, [-1, 0, 0]); put(14, z, 'pipe', 0, 'branch', 0, [3, 0, 0]); put(20, z, 'branch', 0, 'pipe', RY, [0, 0, 1]);
   x = 0; for (const m of ['path', 'monkey', 'beam', 'stones', 'bridge', 'barrun', 'stairs2']) { put(x, 48, 'plaza', 0, m, 0, m === 'stairs2' ? [0, 0, -4] : [0, 0, 8]); if (m === 'stairs2') out[out.length - 1].p = [x, 0, 44], out.push({ m, r: YAWS[2], p: [x + 6, 0, 56] }); x += 12; } put(x, 48, 'plaza', 0, 'stairs2', 0, [0, -2, 8]); out[out.length - 2].p[1] = 2; out[out.length - 1].p[1] = 0;
   for (const [i, m] of ['landing', 'plaza'].entries()) { const X = i * 40; out.push({ m, r: 0, p: [X, 0, 80] }, { m: 'ramp', r: 0, p: [X + i * 6, 0, 70] }); out.push({ m, r: 0, p: [X + 20, 2, 80] }, { m: 'ramp', r: 0, p: [X + 14, 0, 70] }); }   // (a ramp joins a landing or plaza at its foot, and another at its head)
-  out.push(...slideBoards(120), ...rampBoards(170, STAIRS), ...rampBoards(220));
+  out.push(...slideBoards(120), ...rampBoards(170, STAIRS), ...rampBoards(220), ...wideBoards(330));
   put(27, 30, 'pipeL', 0, 'mouth', 0, [5, 0, 0]); put(27, 26, 'branch', 0, 'mouth', YAWS[3], [0, 0, 1]); put(34, 26, 'bend', 0, 'mouth', 0, [1, 0, 0]); put(34, 30, 'pipe', 0, 'mouth', 0, [3, 0, 0]);
   z = 38; put(0, z, 'ductL', 0, 'ductB', 0, [-1, 0, 0]); put(8, z, 'ductL', 0, 'ductT', 0, [5, 0, 0]); put(16, z, 'ductT', 0, 'ductL', RY, [0, 0, 1]); put(20, z, 'ductL', 0, 'vent', 0, [5, 0, 0]); put(28, z, 'ductT', 0, 'vent', YAWS[3], [0, 0, 1]); put(32, z, 'ductB', 0, 'vent', 0, [1, 0, 0]);
   z = 34; put(1, z, 'duct', 0, 'ductB', 0, [-1, 0, 0]); put(8, z, 'duct', 0, 'ductT', 0, [3, 0, 0]); put(20, z, 'duct', 0, 'vent', 0, [3, 0, 0]); put(26, z, 'ductT', 0, 'duct', RY, [0, 0, 1]);

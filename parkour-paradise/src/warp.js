@@ -5,8 +5,9 @@
 // =====================================================================================================
 const WARPS = [['bend', 'Bend'], ['fan', 'Fan'], ['twist', 'Twist'], ['wave', 'Wave'], ['skew', 'Skew'], ['bulge', 'Bulge'], ['crooked', 'Crooked'], ['loose', 'Loose']], ROLLS = ['crooked', 'loose'];
 const WARP_KEYS = ['wKind', 'wAmt', 'wSeed', 'wLine', 'wOff', 'gExt'];
-const WP = { on: false, T: 0, x0: 0, z0: 0, n: 0, data: null, max: 0, k: 1, tex: null, fast: false };
+const WP = { on: false, T: 0, x0: 0, z0: 0, n: 0, data: null, max: 0, k: 1, q: 1, tex: null, fast: false };
 const WU = { wTex: { value: null }, wInf: { value: new THREE.Vector3() }, wOn: { value: 0 } };
+const ownAmt = () => (S.wAmt / 100) * WP.q;   // the balls moved by hand are kept as they'd be at 100%, so How much turns them down to straight along with the ready-made shape
 const warpBlock = () => (S.gSnap >= 4 ? S.gSnap : 6);
 function warpArea() { if (S.wOff) return { n: S.wOff[0], cx: S.wOff[1], cz: S.wOff[2], h: S.wOff[3] }; return S.gBleed && S.gFr ? { n: S.wN, cx: Math.round(S.gFr[4]), cz: Math.round(S.gFr[6]), h: S.gFr[2] * Math.max(1, 1 / S.gFr[3]) } : { n: S.wN, cx: 0, cz: 0, h: Math.max(S.gW, S.gD) / 2 + 2 }; }
 const cr4 = (a, b, c, d, t) => 0.5 * (2 * b + (c - a) * t + (2 * a - 5 * b + 4 * c - d) * t * t + (3 * b - a - 3 * c + d) * t * t * t);
@@ -15,7 +16,7 @@ function netAt(off, n, u, v) {   // a smooth sheet through n x n handles; u, v f
   for (let k = 0; k < 2; k++) { const r = [-1, 0, 1, 2].map((q) => cr4(at(i - 1, j + q, k), at(i, j + q, k), at(i + 1, j + q, k), at(i + 2, j + q, k), U - i)); out[k] = cr4(...r, V - j); } return out;
 }
 function warpField() {   // (x, z) → how far that spot of the plan moves
-  const A = warpArea(), M = (S.wAmt / 100) * Math.min(11, A.h * 0.34) * WP.k, kind = S.wKind, own = S.wOff ? S.wOff.slice(4) : null, P = warpBlock(), rnd = (i, j, k) => mulberry32((i * 73856093) ^ (j * 19349663) ^ (S.wSeed * 83492791 + k * 7919))() * 2 - 1; let loose = null;
+  const A = warpArea(), M = (S.wAmt / 100) * Math.min(11, A.h * 0.34) * WP.k, kind = S.wKind, own = S.wOff ? S.wOff.slice(4) : null, P = warpBlock(), rnd = (i, j, k) => mulberry32((i * 73856093) ^ (j * 19349663) ^ (S.wSeed * 83492791 + k * 7919))() * 2 - 1, os = ownAmt(); let loose = null;
   if (kind === 'loose') { const r = mulberry32(S.wSeed * 7177 + 5); loose = Array.from({ length: 72 }, () => (r() * 2 - 1) * M * 0.75); }
   const jit = (x, z) => { const k = [x, z].map((v) => { const b = Math.floor(v / P), f = v - b * P; return [b, f <= 2 ? 0 : (f - 2) / (P - 2)]; }), [[i, a], [j, b]] = k, s = Math.min(1.5, P * 0.24) * (S.wAmt / 60) * WP.k; return [0, 1].map((q) => s * ((rnd(i, j, q) * (1 - a) + rnd(i + 1, j, q) * a) * (1 - b) + (rnd(i, j + 1, q) * (1 - a) + rnd(i + 1, j + 1, q) * a) * b)); };
   return (x, z) => {
@@ -23,11 +24,11 @@ function warpField() {   // (x, z) → how far that spot of the plan moves
     if (kind === 'bend') d = [M * 1.7 * (0.22 - v * v), M * 0.7 * (u * u - 0.22)]; else if (kind === 'fan') d = [M * 2 * u * v, M * (v * v - u * u)]; else if (kind === 'wave') d = [M * 0.4 * Math.sin(v * 4.4), M * 0.4 * Math.sin(u * 4.4)];
     else if (kind === 'skew') d = [M * v * 1.3, 0]; else if (kind === 'twist') { const a = (M / A.h) * 1.7 * Math.max(0, 1 - (u * u + v * v) / 1.6), c = Math.cos(a) - 1, s = Math.sin(a); d = [(u * c - v * s) * A.h, (u * s + v * c) * A.h]; }
     else if (kind === 'bulge') { const g = (M / A.h) * 1.5 * Math.max(0, 1 - (u * u + v * v)); d = [u * g * A.h, v * g * A.h]; } else if (kind === 'loose') d = netAt(loose, 6, (u + 1) / 2, (v + 1) / 2); else if (kind === 'crooked') d = jit(x, z);
-    if (own) { const o = netAt(own, A.n, (u + 1) / 2, (v + 1) / 2); d = [d[0] + o[0], d[1] + o[1]]; } return d;
+    if (own) { const o = netAt(own, A.n, (u + 1) / 2, (v + 1) / 2); d = [d[0] + o[0] * os, d[1] + o[1] * os]; } return d;
   };
 }
 function warpBake() {   // fills the table. Returns false when the grid would fold over itself
-  const A = warpArea(), bl = S.gBleed && S.gFr, T = Math.min(255, bl ? bleedR() + 4 : Math.ceil(A.h) + 12), n = T * 2 + 1, x0 = A.cx - T, z0 = A.cz - T, any = (S.wKind !== 'none' && S.wAmt > 0) || !!S.wOff; let bad = false;
+  const A = warpArea(), bl = S.gBleed && S.gFr, T = Math.min(255, bl ? bleedR() + 4 : Math.ceil(A.h) + 12), n = T * 2 + 1, x0 = A.cx - T, z0 = A.cz - T, any = S.wAmt > 0 && (S.wKind !== 'none' || !!S.wOff); let bad = false;
   if (!any) { Object.assign(WP, { on: false, max: 0 }); WU.wOn.value = 0; return true; }
   if (WP.n !== n || !WP.data) { WP.data = new Float32Array(n * n * 4); WP.n = n; if (WP.tex) WP.tex.dispose(); WP.tex = new THREE.DataTexture(WP.data, n, n, THREE.RGBAFormat, THREE.FloatType); WP.tex.minFilter = WP.tex.magFilter = THREE.NearestFilter; WP.tex.generateMipmaps = false; WU.wTex.value = WP.tex; }
   const f = warpField(), W = WP.data, P = warpBlock(), hard = S.wLine === 'straight', seen = new Map(), at = (x, z) => { const k = (x + 2048) * 8192 + z + 2048; let d = seen.get(k); if (!d) seen.set(k, (d = f(x, z))); return d; }, ends = (v) => { const b = Math.floor(v / P) * P, a = v - b < 2 ? b : b + 2, c = v - b < 2 ? b + 2 : b + P; return [a, c, (v - a) / (c - a)]; };
@@ -36,7 +37,9 @@ function warpBake() {   // fills the table. Returns false when the grid would fo
   let max = 0; for (let j = 0; j < n - 1; j++) for (let i = 0; i < n - 1; i++) { const x = x0 + i, z = z0 + j; if (bl ? !inFrame(x, 0, z, 9) : Math.abs(x - A.cx) > A.h || Math.abs(z - A.cz) > A.h) continue; const o = (j * n + i) * 4, a = 1 + W[o + 4] - W[o], b = W[o + n * 4] - W[o], c = W[o + 5] - W[o + 1], d = 1 + W[o + n * 4 + 1] - W[o + 1], det = a * d - b * c, big = a * a + b * b + c * c + d * d; if (det < 0.24 || big > 7) bad = true; max = Math.max(max, Math.hypot(W[o], W[o + 1])); } if (bl && max > 15) bad = true;   // (15 m is the widest border the park grows to keep the picture full)
   Object.assign(WP, { on: true, x0, z0, max }); WP.tex.needsUpdate = true; WU.wInf.value.set(x0, z0, n); WU.wOn.value = 1; return !bad;
 }
-function warpBuild() { WP.k = 1; for (let i = 0; i < 9 && !warpBake(); i++) WP.k *= 0.8; }   // (a ready-made shape is eased off until nothing folds)
+function warpBuild() {   // (a ready-made shape is eased off until nothing folds; if the balls moved by hand fold it by themselves, they ease off with it)
+  WP.k = WP.q = 1; if (S.wKind !== 'none' || !S.wOff) for (let i = 0; i < 9; i++) { if (warpBake()) return; WP.k *= 0.8; } if (!S.wOff) return; WP.k = 1; for (let i = 0; i < 14 && !warpBake(); i++) WP.q = WP.k *= 0.8;
+}
 function warpD(x, z) { const n = WP.n, W = WP.data, i = clamp(Math.floor(x - WP.x0), 0, n - 2), j = clamp(Math.floor(z - WP.z0), 0, n - 2), s = clamp(x - WP.x0 - i, 0, 1), t = clamp(z - WP.z0 - j, 0, 1), o = (j * n + i) * 4, q = o + n * 4; return [0, 1].map((k) => (W[o + k] * (1 - s) + W[o + 4 + k] * s) * (1 - t) + (W[q + k] * (1 - s) + W[q + 4 + k] * s) * t); }
 const warpXZ = (x, z) => { if (!WP.on) return [x, z]; const d = warpD(x, z); return [x + d[0], z + d[1]]; };
 function unwarpXZ(X, Z) { if (!WP.on) return [X, Z]; let x = X, z = Z; for (let i = 0; i < 12; i++) { const [a, b] = warpXZ(x, z), ex = X - a, ez = Z - b; if (Math.abs(ex) + Math.abs(ez) < 1e-4) break; const e = 0.05, p = warpXZ(x + e, z), q = warpXZ(x, z + e), m = [(p[0] - a) / e, (q[0] - a) / e, (p[1] - b) / e, (q[1] - b) / e], det = m[0] * m[3] - m[1] * m[2]; if (Math.abs(det) < 0.05) { x += ex * 0.5; z += ez * 0.5; } else { x += (m[3] * ex - m[1] * ez) / det; z += (m[0] * ez - m[2] * ex) / det; } } return [x, z]; }
