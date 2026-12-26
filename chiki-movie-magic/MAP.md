@@ -94,3 +94,4 @@ Add a check to `smoke.py` whenever you fix a bug, so it stays fixed.
 ## Doodle menu families with pictures (v665)
 - `DOODLE_CATS` = Shawn's families from the brush library artifact (same as Sanuk Site's, minus Sanuk-only brushes); `OLD_CATS` only picks quips.
 - `brushTile()` / `brushImg(id)`: brush buttons with pictures from `brushes/<id>.jpg` (240×180). Make them with `python3 dev/brush_shots.py out/ [ids]` then resize. sw.js keeps them for offline.
+- **Takes over takes**: `overwriteVoice` silences the older voice with `a.mute` entries (third value not `'u'`; `'u'` = words cut by hand). `soundStretches` turns them into grey blocks in `audioLanes`; `muteSound`, `unmuteSound(ea, solo)` and `clipMenu` (right click) act on them. A muted piece is `vol:0` with its old volume in `_vol`. Voice waves share one scale (`waveRef`, `waveTall`).

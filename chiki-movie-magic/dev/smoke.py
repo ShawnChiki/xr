@@ -37,6 +37,16 @@ async def main():
         # captions are off unless turned on: ACTION shows Mouths, EDIT has no Captions tab (v667)
         r = await app.ev("[capsOn(), RAILS.perform.some(e => e[0]==='mouths'), RAILS.edit.some(e => e[0]==='captions')]")
         check(r == [False, True, False], f'captions should start hidden {r}')
+        # a newer take silences the older one, which shows as its own stretch and can be used instead; mute keeps the volume; undo works (v677)
+        r = await app.ev("""(() => { const keep = show.audio, cid = show.chars[0].id, mk = (id, at, dur) => ({id, cid, b64:'AAAA', mime:'audio/webm', dur, at, vol:1}), A = id => show.audio.find(a => a.id === id), st = (id, t) => { const a = A(id); return (a.vol ?? 1) > 0 && !(a.mute || []).some(m => t >= m[0] && t <= m[1]); };
+            show.audio = [mk(901, 0, 10)]; const c2 = mk(902, 3, 4); overwriteVoice(c2, 5); show.audio.push(c2); const out = [];
+            const S = soundStretches(A(901), 0, 10); out.push(S.length === 3 && S[1][2] && !S[0][2] && !st(901, 5) && st(902, 5));
+            unmuteSound({a:A(901), sid:curScene, part:[S[1][0], S[1][1]]}, true); out.push(st(901, 5) && !st(902, 5) && st(901, 1));
+            unmuteSound({a:A(902), sid:curScene, part:[3, 7]}, true); out.push(!st(901, 5) && st(902, 5));
+            undo(); out.push(st(901, 5) && !st(902, 5));
+            A(901).vol = 0.5; muteSound({a:A(901), sid:curScene, part:[0, 10]}); out.push(A(901).vol === 0 && serialize().scenes.find(s => s.id === curScene).audio.find(a => a.id === 901)._vol === 0.5);
+            unmuteSound({a:A(901), sid:curScene}); out.push(A(901).vol === 0.5); show.audio = keep; state.edAud = null; stashScene(); return out; })()""")
+        check(all(r), f'takes over takes {r}')
         # GitHub: a zipped save comes back whole through the loading bar, an old unzipped one still opens, and each scene is saved once (v676)
         r = await app.ev("""(async () => { const F = {}, gone = [], bars = new Set(), sl = setLoad; let up = 0;
             Object.assign(GHS, {ok:true, token:'x', login:'t'}); GHS.list = async () => F.index || [];
