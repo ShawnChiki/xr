@@ -189,3 +189,4 @@ Rules worth knowing
 - Phase `export` counts as `picture` in `workPhase()`. Play's own shape buttons use the same `pShape`; `aShape` 'reel' is only left for old saved settings.
 - Films: `aBar` = step numbers and counts, `aCap` = boxes, dots and lines on the pieces, 'rules' in `aSteps` = the steps at the start. All off unless asked for; saved designs without `aBar` are reset to `FILMS[0]`. `FILMS` = just the park, with the diagram, camera tour. Play opens on the finished park.
 - Warp: the picture is smaller (`picRect`) and `warpDraw` draws the grid and gold balls over the whole view, past the frame.
+- The name's colour (v2.7): `xMarkC` 'auto' = the opposite hue of the strongest colour behind it (`markSee`; `markWatch` looks at the live picture twice a second, pictures, films and vector files look at themselves), or a picked colour. `xMarkS` = its width, in % of the short side.
