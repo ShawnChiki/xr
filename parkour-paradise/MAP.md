@@ -167,3 +167,14 @@ Rules worth knowing
 ## Paths slider (v2.3)
 - `q_paths` (0 to 100) is the slider; `pathN` turns it into the share of pieces that `n_paths` used to be (60 = the old 10%, 100 = the old 20%, above which nothing more fitted). `stepN('paths')` reads it. Older designs are converted by `pathV` when they open.
 - `joinAll` never takes platforms away when Paths is off or below the stop bar: without them nothing can be joined, and from v2.0 to v2.2 that emptied the park.
+
+## Clean walls, orbit, show-me, videos (v2.4)
+- Round platforms get concrete too: rail kind `round` (own, `fix`), four short straight lengths per old segment, mitred on the outside.
+- `oneMaterial` (dress.js): a brick wall connected to a concrete stair or ramp rail turns concrete up to its next opening. `wallHeights`: every straight run draws a height from `WALLH` (setting `wVary`); runs that touch a stair keep 0.96 so tops line up, long runs may step every 4 m (`stepAt`), and nothing taller than what's free above it (`room`). Brick walls of other heights are kinds `garden0` to `garden5`.
+- No newel posts any more: `squareCorners` runs the platform's wall on over the stair's end, all stairs, ramps and round walls share `linkThick()`, and a wall in line with a stair takes its thickness. A flush filler only where two sloping walls meet at a corner with no flat wall.
+- Leaning terrace walls and boxes: `hipAt` (massing.js) says whether two of them can meet in a hip at an outside corner. If they can't, the shorter one stands straight. Boxes against a wall now carry on round its outside corners.
+- Columns only stand on ground or on whole floor (the cell and its four neighbours), never on a bar, a hole or a round rim.
+- Turning: `spotAt(x, y)` finds the spot under the pointer when you press, and `picOrbit(dx, dy, spot)` / `orbit` turn round it (`turnRound`).
+- The eye on a row of the build order: `flashStep(k)` (stage.js, `FL`), drawn over everything for 2.4 s.
+- Videos: `FILMS` (anim.js) are presets of `aSteps, aFails, aCap, aMarks, aCam`. `aCam` 'glide' = in, across and out, starting and ending on the full frame.
+

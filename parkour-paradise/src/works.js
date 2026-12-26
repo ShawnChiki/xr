@@ -88,7 +88,7 @@ function brickwork(occ, res, used, MS, top) {   // → [[matrix, colour, kind, w
 }
 for (const k of ['mAmt', 'mWide', 'mStep', 'mFloor', 'mPly', 'mBalls', 'mRoof', 'mRoofC', 'mCurve']) onSet[k] = () => reworks();
 const reworks = () => { colourSetup(); if (boardName() === 'park') syncStage(); picDirty('model'); };
-for (const k of ['bPiles', 'bSeed', 'tSteel', 'tCol']) onSet[k] = reworks; for (const k of ['bFill', 'bTile', 'bPave', 'tVary', 'gDraft', 'gHolds', 'mUnder', 'rMetal']) onSet[k] = reworks;
+for (const k of ['bPiles', 'bSeed', 'tSteel', 'tCol']) onSet[k] = reworks; for (const k of ['bFill', 'bTile', 'bPave', 'tVary', 'wVary', 'gDraft', 'gHolds', 'mUnder', 'rMetal']) onSet[k] = reworks;
 for (const s of SETTINGS) if (/^(tint|rail)_/.test(s.id)) onSet[s.id] = reworks;
 onSet.cKlamp = () => { if (klampSync()) { reworks(); dirtyAll(); } };
-onSet.rMix = reworks; onSet.rThick = () => { RAILS.concrete.geo = parapet(); reworks(); };
+onSet.rMix = reworks; onSet.rThick = () => { RAILS.concrete.geo = parapet(); RAILS.round.geo = parapet(); reworks(); };
