@@ -40,7 +40,7 @@ Other files here: `sw.js` (offline cache), `capworker.js` (caption speech-to-tex
 - **Camera takes and film**: `takeFromSamples`, `startPlay`/`stopPlay`/`updatePlay`, "the film: a row of clips", `filmClips`, `filmAt`, `filmRange`, `ensureCuts`.
 - **Face cam, focus blur, MP4 export**: "face cam", "focus blur", "the film's sound for the MP4", `exportMP4`, `exportBlender`, `renderFilmAudio`.
 - **Lights, motion paths, keyframes, seams, smoothing**: their own headings.
-- **Save / load**: "save / load" (`serialize`, `deserialize`).
+- **Save / load**: "save / load" (`serialize`, `deserialize`). The open scene's `tracks` and `audio` are saved in `scenes` only (`show` holds empty ones). GitHub (`GHS`, `ghPushWorld`, `ghOpen`): worlds are zipped (`<gid>.json.z`, `gz:true` in the index); older ones are plain `.json`. Loading bar: `setLoad(label, f)`, `buildLoad(msg)` follows the clay being put together.
 - **Menus**: `drawUI` (main menu), `drawCharsWin` (Tools window), `drawLayersWin` (Parts window), `PAGE_DRAW` (page id → draw function), "LOOKS" (Bubbly look).
 - **Captions** (off): `src/captions/` (see its README). **Mouths** stay in page.html: "MOUTH SHAPES", `drawLipTimeline`.
 - **Puppet body**: "pose first", "character outline", "bendy sculpted arms", "arms that join the hands", "FACE PULLS", "body diagram", "copy a hand", "where an eye turns around".

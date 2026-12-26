@@ -37,6 +37,19 @@ async def main():
         # captions are off unless turned on: ACTION shows Mouths, EDIT has no Captions tab (v667)
         r = await app.ev("[capsOn(), RAILS.perform.some(e => e[0]==='mouths'), RAILS.edit.some(e => e[0]==='captions')]")
         check(r == [False, True, False], f'captions should start hidden {r}')
+        # GitHub: a zipped save comes back whole through the loading bar, an old unzipped one still opens, and each scene is saved once (v676)
+        r = await app.ev("""(async () => { const F = {}, gone = [], bars = new Set(), sl = setLoad; let up = 0;
+            Object.assign(GHS, {ok:true, token:'x', login:'t'}); GHS.list = async () => F.index || [];
+            GHS.commit = async (files, msg, onUp) => { for (const f of files){ if (f.gone){ gone.push(f.path); delete F[f.path]; } else F[f.path] = b64ToU8(f.b64); if (f.path.endsWith('index.json')) F.index = JSON.parse(new TextDecoder().decode(F[f.path])).worlds; } onUp(5e5, 1e6); up++; };
+            GHS.api = async (path, o) => { const f = F[decodeURIComponent(path.split('/contents/')[1].split('?')[0])]; if (!f) return null; for (let i=1;i<=4;i++){ o.onDown(f.length*i/4); bars.add(document.getElementById('loadbar').textContent); } return f; };
+            show.audio.push({id:77, b64:'AAAA', mime:'audio/webm', dur:1, at:0, cid:show.chars[0].id}); const nT = Object.keys(show.tracks).length, gid0 = state.worldGid;
+            const o = serialize(), once = o.show.audio.length === 0 && Object.keys(o.show.tracks).length === 0;
+            state.worldGid = 'told'; F.index = [{gid:'told', name:'x', saved:1, size:9}]; F[GHS.dir+'/worlds/told.json'] = new TextEncoder().encode(JSON.stringify(o));
+            const until = async () => { for (let i=0;i<400 && (ghBusy || loadBar);i++) await new Promise(r => setTimeout(r, 25)); return show.audio.some(a => a.id === 77) && Object.keys(show.tracks).length === nT && !loadBar; };
+            show.audio = []; stashScene(); await ghOpen(F.index[0]); const oldOk = await until();
+            await ghPushWorld(); const e = F.index[0]; show.audio = []; show.tracks = {}; stashScene(); await ghOpen(e); const newOk = await until();
+            return [once, oldOk, !!e.gz && gone.length === 1, newOk, [...bars].some(b => /Downloading/.test(b)), document.getElementById('loadbar').style.display]; })()""")
+        check(r == [True, True, True, True, True, 'none'], f'GitHub save/open {r}')
         # songs ticked as used can be hidden, and the arrows skip them (v668)
         r = await app.ev("(() => { markSong(3, true); setHideUsed(true); const m = {song:2}; stepSong(m, 1); const h = [songHidden(3), m.song, !!serialize().songUse['Chase!'][0]]; markSong(3, false); setHideUsed(false); return h; })()")
         check(r == [True, 4, True], f'used songs {r}')
