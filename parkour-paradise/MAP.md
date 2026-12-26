@@ -178,3 +178,8 @@ Rules worth knowing
 - The eye on a row of the build order: `flashStep(k)` (stage.js, `FL`), drawn over everything for 2.4 s.
 - Videos: `FILMS` (anim.js) are presets of `aSteps, aFails, aCap, aMarks, aCam`. `aCam` 'glide' = in, across and out, starting and ending on the full frame.
 
+## Walls calmer, handrails, short diagonals (v2.5)
+- The Railings and walls spot (`railPage`) has the wall heights too: `wVary` (how many change), `wLow`, `wTall` (limits, in cm; `wallDraw` picks from `WALLH`), and `cGrab` = the ramp handrails: 'white', 'dark', 'floor' or a colour.
+- `wholeLeans`: a straight wall leans from end to end or not at all. Walls that meet at a corner where one leans share a height, so there are no notches.
+- Cage diagonals are short ones across the corners (7 eighths or so), out of the way of the swing. `KITV` 18.
+- While a film is stopped, `picDirty` sets `ANIM.redo`, so zooming, sliding and turning reach the film's camera.

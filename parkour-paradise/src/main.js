@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v2.4', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v2.5', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -98,7 +98,10 @@ const SETTINGS = [
   { id: 'cKlamp', d: 1, page: 'none', label: 'Klamps', type: 'choice', def: '#aeb8c2', opts: [['#aeb8c2', 'Galvanised']] },
   { id: 'kHug', d: 1, page: 'grow', sec: 'How it grows', label: 'Pipes hug the walls', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround, help: () => 'Pipes and ducts run along walls and buildings, stay within 3 m of something that can carry them, and bend down into the ground where they would stop in mid-air.' },
   { id: 'mUnder', d: 1, page: 'grow', sec: 'Solid concrete', label: 'Beams and columns under overhangs', type: 'toggle', def: false, show: () => S.gGround && S.mAmt > 0 },
-  { id: 'wVary', d: 1, page: 'grow', sec: 'Walls', label: 'Walls of different heights', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => railKinds().includes('concrete'), help: () => 'From low enough to sit on to too high to see over (2.5 m). Walls beside stairs and ramps keep the usual height, so their tops line up.' },
+  { id: 'wVary', d: 1, page: 'none', label: 'Walls that change height', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: (v) => (v ? v + '%' : 'All the same'), show: () => railKinds().includes('concrete') },
+  { id: 'wLow', d: 1, page: 'none', label: 'Lowest', type: 'choice', def: 46, opts: [[46, '46 cm, a seat'], [71, '71 cm, a vault'], [96, '96 cm, the usual']], show: () => S.wVary > 0 && railKinds().includes('concrete') },
+  { id: 'wTall', d: 1, page: 'none', label: 'Tallest', type: 'choice', def: 246, opts: [[96, '96 cm'], [146, '1.5 m'], [196, '2 m'], [246, '2.5 m']], show: () => S.wVary > 0 && railKinds().includes('concrete') },
+  { id: 'cGrab', d: 1, page: 'none', label: 'Handrails on the ramps', type: 'choice', def: 'white', opts: [['white', 'White'], ['dark', 'Dark'], ['floor', 'Same as the floor']] },
   { id: 'gDraft', d: 1, page: 'grow', sec: 'Walls', label: 'Walls, railings and benches that lean', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround && S.mAmt > 0, help: () => 'Concrete walls sloping outwards towards the ground, most often by about 15° and up to 45° where there is room. They always leave two clear metres in front.' },
   { id: 'gHolds', d: 1, page: 'grow', sec: 'Walls', label: 'Big walls with climbing holds', type: 'slider', min: 0, max: 100, step: 5, def: 0, fmt: pct, show: () => S.gGround && S.mAmt > 0, help: () => 'Concrete walls about 3 m or taller, and at least 3 m long.' },
   { id: 'bFill', d: 1, page: 'grow', sec: 'Bricks and tiles', label: 'Structures walled in brick', type: 'slider', min: 0, max: 100, step: 5, def: 100, fmt: pct, show: () => (tiered() || full()) && S.pWalls === 'brick', help: () => 'Brick only fills the panels of a concrete frame. Floors, stairs, parapets, benches and the walls that hold back the terraces are always concrete.' },

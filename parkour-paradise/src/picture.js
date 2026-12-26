@@ -44,7 +44,8 @@ const outMat = fsMat(`uniform sampler2D A, L, X, geo; uniform int mode; uniform 
 const ANIM = { on: false, play: false, plan: null, cam: null, in: false, busy: false, stop: false };
 const PIC = { i: 0, T: null, model: true, cols: true, dirty: true, busy: false, c: [0, 2, 0], R: 10, lo: [0, 0, 0], hi: [1, 1, 1], per: 2 };
 const MODEL_ONLY = ['pCols', 'pGround', 'pWalls'], INSTANT = ['pAO', 'pAmb', 'pSun', 'pSteps', 'pMist', 'pMistA', 'pBg', 'pWhat', 'pcol', 'pSize', 'pFormat', 'p3Lens', 'p3Col'];
-function picDirty(id) { PIC.v = (PIC.v || 0) + 1; if (id === 'model') PIC.model = true; else if (MODEL_ONLY.includes(id)) PIC.cols = true; if (INSTANT.includes(id)) PIC.redo = true; else { PIC.i = 0; PIC.redo = true; } }
+function picDirty(id) { PIC.v = (PIC.v || 0) + 1; if (ANIM.on && !ANIM.busy) ANIM.redo = true;   // (a film works its camera out from the picture's, so zooming or sliding while it's stopped has to reach it)
+  if (id === 'model') PIC.model = true; else if (MODEL_ONLY.includes(id)) PIC.cols = true; if (INSTANT.includes(id)) PIC.redo = true; else { PIC.i = 0; PIC.redo = true; } }
 const HCOL = ['#6A2BFF', '#1E5BFF', '#00B3A6', '#19B34A', '#FFD400', '#FF7A00', '#E8212B', '#FF2D95'];
 function picModel() {   // bring the picture's copy of the park up to date
   if (HOLD.on && G.on) return; if (ANIM.on || (!PIC.model && !PIC.cols)) return; PIC.in = true; try { picModel0(); } finally { PIC.in = false; } }
