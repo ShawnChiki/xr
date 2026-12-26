@@ -194,3 +194,7 @@ Rules worth knowing
 - Wide stairs (v2.8): `WIDE` in starter.js (4 or 6 m wide, 10 m long). One 2 m lane is the `door`; the other lanes are `I.soft` (engine.js), open wherever something level meets them (`leads`, dress.js), railed otherwise. `wide_stairs` = their share of the Stairs step. Older designs get the parts in `freshen` (KITV 19).
 - Shuffle list: while a row is dragged an open step folds away and the list closes up round that row (`ORD.top`), so it stays under the pointer; `ORD.full` keeps the page's length so it can't scroll.
 - The yellow dice over the view (`#tbNew`) regenerates everything (`rollDice`), in every tab with a park in it except Play. `plazaV`: all four boxes sit inside the railing; `freshen` moves older parks' pieces so their floors stay put.
+
+## Video steps, round plazas (v2.9)
+- `aLab` 'Name every step': the log of `simulate` carries the exact step of every piece (`s`: the row being built, or `G.step` = join / refit / ends); `stepRuns` splits a chapter by it, `buildPlan` gives each run readable time and `plan.labs` holds the names. `FILMS[0]` (the default) = with the diagram, without the rules.
+- Round plazas have no square tabs in the part any more; dress.js adds a `lip` (kind in `RAILS`, floor colour) only where a path leads onto the circle.

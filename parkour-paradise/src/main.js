@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v2.8', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v2.9', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -116,11 +116,12 @@ const SETTINGS = [
   { id: 'rThick', d: 1, page: 'grow', sec: 'Wall thickness', label: 'Concrete parapets', type: 'slider', min: 10, max: 60, step: 2, def: 30, fmt: (v) => v + ' cm', show: () => railKinds().includes('concrete') },
   // Play
   { id: 'aPos', page: 'none', label: 'Where it is', type: 'slider', min: 0, max: 100, step: 0.5, def: 0, fmt: () => chapNow() },
-  { id: 'aSteps', d: 1, page: 'none', label: 'Steps', type: 'choice', def: 'ground,grow,mass,rails,pipes,bricks', opts: [['x', 'x']] },
-  { id: 'aFails', d: 1, page: 'play', sec: 'How it plays', label: 'Show the tries that didn’t fit', type: 'toggle', def: false },
+  { id: 'aSteps', d: 1, page: 'none', label: 'Steps', type: 'choice', def: 'ground,grow,mass,rails,pipes,bricks,warp,colour', opts: [['x', 'x']] },
+  { id: 'aFails', d: 1, page: 'play', sec: 'How it plays', label: 'Show the tries that didn’t fit', type: 'toggle', def: true },
   { id: 'aCam', d: 1, page: 'play', sec: 'How it plays', label: 'Camera', type: 'choice', def: 'still', opts: [['still', 'Still'], ['push', 'Moves in'], ['pull', 'Pulls back'], ['glide', 'In, across and out']] },
-  { id: 'aMarks', d: 1, page: 'play', sec: 'How it plays', label: 'Flash each new piece green', type: 'toggle', def: false },
-  { id: 'aCap', d: 1, page: 'play', sec: 'How it plays', label: 'Boxes, dots and lines on the pieces', type: 'toggle', def: false },
+  { id: 'aMarks', d: 1, page: 'play', sec: 'How it plays', label: 'Flash each new piece green', type: 'toggle', def: true },
+  { id: 'aCap', d: 1, page: 'play', sec: 'How it plays', label: 'Boxes, dots and lines on the pieces', type: 'toggle', def: true },
+  { id: 'aLab', d: 1, page: 'play', sec: 'How it plays', label: 'Name every step', type: 'toggle', def: false, help: () => 'Writes the exact step in the top left corner while it happens: Slides, Ramps, Plazas, Joining it all up and so on.' },
   { id: 'aBar', d: 1, page: 'play', sec: 'How it plays', label: 'Step numbers and counts', type: 'toggle', def: false },
   { id: 'aLen', d: 1, page: 'film', sec: 'Film', label: 'Length', type: 'choice', def: 20, opts: [[10, '10 s'], [15, '15 s'], [20, '20 s'], [30, '30 s'], [60, '1 min']] },
   { id: 'aShape', d: 1, page: 'none', label: 'Film shape', type: 'choice', def: 'pic', opts: [['pic', 'Same as the picture'], ['reel', 'Reel, 9:16']] },
