@@ -15,6 +15,8 @@ function syncWarp() {
   for (let x = g0(A.cx); x <= A.cx + A.h; x += B) for (let z = Math.ceil(A.cz - A.h); z < A.cz + A.h; z++) ln(x, z, x, z + 1); for (let z = g0(A.cz); z <= A.cz + A.h; z += B) for (let x = Math.ceil(A.cx - A.h); x < A.cx + A.h; x++) ln(x, z, x + 1, z);
   warpLines.geometry.dispose(); warpLines.geometry = new THREE.BufferGeometry(); warpLines.geometry.setAttribute('position', new THREE.Float32BufferAttribute(P, 3));
 }
+const warpOver = () => !inXR && workPhase() === 'warp' && linked();   // (on the framed picture, the grid and its balls carry on past the frame, over the dark around it)
+function warpDraw() { if (!warpOver() || !warpG.visible) return; const A = viewRect(), V = artRect(), c = eye(), ac = renderer.autoClear; c.setViewOffset(V.w, V.h, A.x - V.x, A.y - V.y, A.w, A.h); c.updateProjectionMatrix(); renderer.autoClear = false; renderer.setRenderTarget(null); port(A); renderer.clearDepth(); renderer.render(warpG, c); renderer.autoClear = ac; renderer.setScissorTest(false); c.clearViewOffset(); c.updateProjectionMatrix(); }
 function warpSizes() { if (!warpG.visible) return; const s = inXR ? 0.022 / (world.scale.x || 1) : orbNow().r * 0.02; wBalls.forEach((m, i) => { m.scale.setScalar(s * (i === warpHot ? 1.35 : 1)); m.material = i === warpHot ? wHot : wGold; }); }
 function warpShow(was) { if (was !== WP.on) syncStage(); else syncWarp(); picDirty('model'); if (!wDrag || was !== WP.on) dirtyAll(); }
 function warpDone() { saveSoon(); clearTimeout(wSettle); wSettle = setTimeout(() => { if (warpNeed() > S.gExt && D.park.length && !G.on) { growRing(); G.redo = true; } }, 350); }   // (the edges moved in: grow a little more park out there)

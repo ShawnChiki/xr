@@ -183,3 +183,9 @@ Rules worth knowing
 - `wholeLeans`: a straight wall leans from end to end or not at all. Walls that meet at a corner where one leans share a height, so there are no notches.
 - Cage diagonals are short ones across the corners (7 eighths or so), out of the way of the swing. `KITV` 18.
 - While a film is stopped, `picDirty` sets `ANIM.redo`, so zooming, sliding and turning reach the film's camera.
+
+## Export, frame buttons, the name, warp past the frame (v2.6)
+- `src/export.js`: the signature (`MARK` = "Shawn Chiki" outlined from his Chiki 9 font; `markDraw` for pictures and films, `markSvg` for vector files, `markTick` for the preview on `#sig`; setting `xMark`), the frame bar over the preview (`#frame`, `framePick`, `FRAMES`; `onSet.pShape` keeps the new shape inside what has grown) and `parkGLB` (one .glb, metres, Y up, a mesh per part, colours in a small palette picture; `parkSoup` collects the triangles).
+- Phase `export` counts as `picture` in `workPhase()`. Play's own shape buttons use the same `pShape`; `aShape` 'reel' is only left for old saved settings.
+- Films: `aBar` = step numbers and counts, `aCap` = boxes, dots and lines on the pieces, 'rules' in `aSteps` = the steps at the start. All off unless asked for; saved designs without `aBar` are reset to `FILMS[0]`. `FILMS` = just the park, with the diagram, camera tour. Play opens on the finished park.
+- Warp: the picture is smaller (`picRect`) and `warpDraw` draws the grid and gold balls over the whole view, past the frame.

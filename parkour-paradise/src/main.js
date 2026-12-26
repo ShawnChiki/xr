@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v2.5', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v2.6', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -116,11 +116,12 @@ const SETTINGS = [
   { id: 'rThick', d: 1, page: 'grow', sec: 'Wall thickness', label: 'Concrete parapets', type: 'slider', min: 10, max: 60, step: 2, def: 30, fmt: (v) => v + ' cm', show: () => railKinds().includes('concrete') },
   // Play
   { id: 'aPos', page: 'none', label: 'Where it is', type: 'slider', min: 0, max: 100, step: 0.5, def: 0, fmt: () => chapNow() },
-  { id: 'aSteps', d: 1, page: 'none', label: 'Steps', type: 'choice', def: 'rules,ground,grow,mass,rails,pipes,bricks,warp,colour', opts: [['x', 'x']] },
-  { id: 'aFails', d: 1, page: 'play', sec: 'How it plays', label: 'Show the tries that didn’t fit', type: 'toggle', def: true },
+  { id: 'aSteps', d: 1, page: 'none', label: 'Steps', type: 'choice', def: 'ground,grow,mass,rails,pipes,bricks', opts: [['x', 'x']] },
+  { id: 'aFails', d: 1, page: 'play', sec: 'How it plays', label: 'Show the tries that didn’t fit', type: 'toggle', def: false },
   { id: 'aCam', d: 1, page: 'play', sec: 'How it plays', label: 'Camera', type: 'choice', def: 'still', opts: [['still', 'Still'], ['push', 'Moves in'], ['pull', 'Pulls back'], ['glide', 'In, across and out']] },
-  { id: 'aMarks', d: 1, page: 'play', sec: 'How it plays', label: 'Flash each new piece green', type: 'toggle', def: true },
-  { id: 'aCap', d: 1, page: 'play', sec: 'How it plays', label: 'Graph, boxes and counts', type: 'toggle', def: true },
+  { id: 'aMarks', d: 1, page: 'play', sec: 'How it plays', label: 'Flash each new piece green', type: 'toggle', def: false },
+  { id: 'aCap', d: 1, page: 'play', sec: 'How it plays', label: 'Boxes, dots and lines on the pieces', type: 'toggle', def: false },
+  { id: 'aBar', d: 1, page: 'play', sec: 'How it plays', label: 'Step numbers and counts', type: 'toggle', def: false },
   { id: 'aLen', d: 1, page: 'film', sec: 'Film', label: 'Length', type: 'choice', def: 20, opts: [[10, '10 s'], [15, '15 s'], [20, '20 s'], [30, '30 s'], [60, '1 min']] },
   { id: 'aShape', d: 1, page: 'none', label: 'Film shape', type: 'choice', def: 'pic', opts: [['pic', 'Same as the picture'], ['reel', 'Reel, 9:16']] },
   { id: 'aSong', d: 1, page: 'none', label: 'Song', type: 'choice', def: '', opts: [['', 'None']] },
@@ -168,7 +169,7 @@ const SETTINGS = [
   { id: 'kDuct', d: 1, page: 'colp', sec: 'Pipes', label: 'Square ducts', type: 'choice', def: 'metal', opts: [['metal', 'Galvanised metal'], ['pipes', 'Like the pipes']] },
   { id: 'rKinds', d: 1, page: 'none', label: 'Kinds of handrail', type: 'choice', def: 'bars', opts: [['bars', 'Bars']] },
   // Picture
-  { id: 'pShape', d: 1, page: 'pic1', sec: 'Frame', label: 'Shape', type: 'choice', def: 1, opts: [[1, 'Square'], [0.8, '4:5'], [1.5, '3:2'], [2.5, 'Wide pan']] },
+  { id: 'pShape', d: 1, page: 'pic1', sec: 'Frame', label: 'Shape', type: 'choice', def: 1, opts: [[1, 'Square'], [0.8, '4:5'], [0.5625, '9:16'], [1.5, '3:2'], [1.7778, '16:9'], [2.5, 'Wide pan']] },
   { id: 'pProj', d: 1, page: 'pic1', sec: 'Camera', label: 'View', type: 'choice', def: 'iso', opts: [['iso', 'Isometric'], ['persp', 'Perspective']] },
   { id: 'pAz', d: 1, page: 'pic1', sec: 'Camera', label: 'Turn', type: 'slider', min: 0, max: 360, step: 1, def: 45, fmt: deg },
   { id: 'pEl', d: 1, page: 'pic1', sec: 'Camera', label: 'Tilt', type: 'slider', min: -89, max: 90, step: 0.25, def: 35.25, fmt: (v) => (Math.abs(v - 35.25) < 0.01 ? 'True isometric' : v < 0 ? deg(v) + ' (from below)' : v === 90 ? 'Plan' : deg(v)) },
@@ -197,8 +198,9 @@ const SETTINGS = [
   { id: 'p3Deep', page: 'pic3d', sec: '3D glasses', label: 'How 3D', type: 'slider', min: 0, max: 100, step: 5, def: 40, fmt: pct, show: () => S.p3On },
   { id: 'p3Pop', page: 'pic3d', sec: '3D glasses', label: 'Sinks in or pops out', type: 'slider', min: -100, max: 100, step: 10, def: 0, fmt: (v) => (!v ? 'Half and half' : v < 0 ? 'Sinks in ' + -v + '%' : 'Pops out ' + v + '%'), show: () => S.p3On },
   { id: 'p3Col', page: 'pic3d', sec: '3D glasses', label: 'Colour', type: 'slider', min: 0, max: 100, step: 10, def: 60, fmt: (v) => (v ? pct(v) : 'Black and white'), show: () => S.p3On && S.p3Lens === 'cyan', help: () => 'Less colour is easier on the eyes. Bright reds and blues can shimmer through the glasses.' },
-  { id: 'pSize', page: 'save', sec: 'Save', label: 'Size', type: 'choice', def: 4096, opts: [[2048, '2K'], [4096, '4K'], [6000, '6K print'], [7200, '7K wide']], help: () => '4K prints at 34 cm wide at 300 dpi, 6K at 50 cm, 7K at 61 cm. A park four times as wide needs 7K to keep its small details.' },
-  { id: 'pFormat', page: 'save', sec: 'Save', label: 'Format', type: 'choice', def: 'png', opts: [['png', 'PNG'], ['jpg', 'JPG']] },
+  { id: 'xMark', page: 'none', label: 'My name in the corner', type: 'toggle', def: true, help: () => '“Shawn Chiki” in your bubble letters, small, at the top right of every picture, vector file and video.' },
+  { id: 'pSize', page: 'save', sec: 'Picture', label: 'Size', type: 'choice', def: 4096, opts: [[2048, '2K'], [4096, '4K'], [6000, '6K print'], [7200, '7K wide']], help: () => '4K prints at 34 cm wide at 300 dpi, 6K at 50 cm, 7K at 61 cm. A park four times as wide needs 7K to keep its small details.' },
+  { id: 'pFormat', page: 'save', sec: 'Picture', label: 'Format', type: 'choice', def: 'png', opts: [['png', 'PNG'], ['jpg', 'JPG']] },
   // View, App
   { id: 'vKeep', page: 'view', sec: 'Look', label: 'Same view in every tab', type: 'toggle', def: true, help: () => 'Grow, Sketch and Warp show the picture’s own frame, so the view stays put when you change tabs. Off: they have a free 3D view of their own.' },
   { id: 'mbR', page: 'view', sec: 'Mouse', label: 'Drag with the right button', type: 'choice', def: 'orb', opts: [['orb', 'Turns the view'], ['pan', 'Slides the view']] }, { id: 'mbM', page: 'view', sec: 'Mouse', label: 'Drag with the middle button', type: 'choice', def: 'pan', opts: [['pan', 'Slides the view'], ['orb', 'Turns the view']] }, { id: 'mLeft', page: 'view', sec: 'Mouse', label: 'Drag empty space with the left', type: 'choice', def: 'orb', opts: [['orb', 'Turns the view'], ['pan', 'Slides the view']] },
@@ -235,7 +237,7 @@ function applyHeadsetDefaults() { for (const d of SETTINGS) if (d.heavy && !touc
 // PHASES: the tabs down the left. ('design' is the Parts tab: the shared menu code falls back to a page of that name)
 // =====================================================================================================
 const PHASES = [
-  { id: 'picture', name: 'Picture', icon: 'shot', col: C.yellow }, { id: 'colour', name: 'Colour', icon: 'paint', col: C.teal }, { id: 'sketch', name: 'Sketch', icon: 'pen', col: C.orange }, { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'warp', name: 'Warp', icon: 'warp', col: C.pink }, { id: 'play', name: 'Play', icon: 'play', col: C.green }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple },
+  { id: 'picture', name: 'Picture', icon: 'shot', col: C.yellow }, { id: 'colour', name: 'Colour', icon: 'paint', col: C.teal }, { id: 'sketch', name: 'Sketch', icon: 'pen', col: C.orange }, { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'warp', name: 'Warp', icon: 'warp', col: C.pink }, { id: 'play', name: 'Play', icon: 'play', col: C.green }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple }, { id: 'export', name: 'Export', icon: 'save', col: C.red },
   { id: 'design', name: 'Modules', icon: 'cube', col: C.orange },
   { id: 'files', name: 'Files', icon: 'save', col: C.blue, set: true }, { id: 'view', name: 'View', icon: 'eye', col: C.teal, set: true }, { id: 'app', name: 'App', icon: 'gear', col: '#3A3A3A', set: true }, { id: 'about', name: 'About', icon: 'info', col: C.blue, set: true },
 ];
@@ -245,7 +247,7 @@ const PH = { ...Object.fromEntries(PHASES.map((p) => [p.id, p])), connect: { id:
 let curPhase = 'design', lastWork = 'design';
 function phaseNow() { return curPhase; }
 // The board you see while a settings tab (Files, View…) is open stays the one you were working on.
-const workPhase = () => { const w = PH[curPhase] && !PH[curPhase].set ? curPhase : lastWork; return w === 'colour' || w === 'play' ? 'picture' : w; };   // (Colour is worked on the live picture)
+const workPhase = () => { const w = PH[curPhase] && !PH[curPhase].set ? curPhase : lastWork; return w === 'colour' || w === 'play' || w === 'export' ? 'picture' : w; };   // (Colour is worked on the live picture)
 const boardName = () => ({ connect: 'connect', dont: 'dont', grow: 'park', sketch: 'park', warp: 'park', picture: 'park', mix: 'park' })[workPhase()] || null;
 
 // ---------- the design ----------
@@ -341,6 +343,7 @@ onSet.capN = () => syncStage();
 // @include vision.js
 // @include mix.js
 // @include files.js
+// @include export.js
 // @include pages.js
 
 // =====================================================================================================
@@ -357,12 +360,12 @@ renderer.setAnimationLoop((t) => {
   growFrame(); if (inXR) xrTick(dt); const busy = !inXR && G.on; const still = busy && !HOLD.on; if (renderer.shadowMap.autoUpdate === still) { renderer.shadowMap.autoUpdate = !still; renderer.shadowMap.needsUpdate = true; }   // (on a screen, growing goes first: drawn ten times a second, and the shadows come when it's done)
   if (ui.toast && performance.now() > ui.toastUntil) { ui.toast = ''; menuWin.dirty = true; }
   for (const w of wins) if (w.dirty && (inXR ? w.kind !== 'panel' : w.kind === 'panel')) drawWin(w);
-  visTick(dt); flashTick(dt); if (inXR) { warpSizes(); picXRTick(dt); renderer.render(scene, camera); return; }
+  visTick(dt); flashTick(dt); markTick(); if (inXR) { warpSizes(); picXRTick(dt); renderer.render(scene, camera); return; }
   if (busy && t - drawn < 95) return; drawn = t; const V = artRect(); if (V.w < 4 || V.h < 4 || (phaseNow() === 'mix' && platform !== 'phone')) return;
   if (workPhase() === 'picture' || workPhase() === 'mix') { picScreen(viewRect(), dt); return; } if (PIC.busy) return;
-  camOf(); warpSizes(); renderer.setScissorTest(false); if (linked()) { const c0 = renderer.getClearColor(new THREE.Color()), a0 = renderer.getClearAlpha(); renderer.setRenderTarget(null); renderer.setClearColor(0x262626, 1); renderer.clear(); renderer.setClearColor(c0, a0); } port(V); camera.aspect = V.w / V.h; camera.fov = (Math.atan(halfT()) * 360) / Math.PI; camera.updateProjectionMatrix(); { const h = orbNow().r * halfT(), w = (h * V.w) / V.h; Object.assign(isoCam, { left: -w, right: w, top: h, bottom: -h }); isoCam.updateProjectionMatrix(); } if (fineView(V, dt)) { flashDraw(V); return; } renderer.render(scene, eye()); if (['grow', 'sketch', 'warp'].includes(workPhase())) inkOver(V); renderer.setScissorTest(false); flashDraw(V);
+  camOf(); warpSizes(); renderer.setScissorTest(false); if (linked()) { const c0 = renderer.getClearColor(new THREE.Color()), a0 = renderer.getClearAlpha(); renderer.setRenderTarget(null); renderer.setClearColor(0x262626, 1); renderer.clear(); renderer.setClearColor(c0, a0); } port(V); camera.aspect = V.w / V.h; camera.fov = (Math.atan(halfT()) * 360) / Math.PI; camera.updateProjectionMatrix(); { const h = orbNow().r * halfT(), w = (h * V.w) / V.h; Object.assign(isoCam, { left: -w, right: w, top: h, bottom: -h }); isoCam.updateProjectionMatrix(); } if (fineView(V, dt)) { flashDraw(V); warpDraw(); return; } { const w = warpOver() && warpG.visible; if (w) warpG.visible = false; renderer.render(scene, eye()); if (w) warpG.visible = true; } if (['grow', 'sketch', 'warp'].includes(workPhase())) inkOver(V); renderer.setScissorTest(false); flashDraw(V); warpDraw();
 });
 addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
 await filesStart();
 started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
-window.PP = { RKIND, gk, picRect, FILMS, filmPick, filmIs, FL, flashStep, spotAt, picDirty, PS, ck, RMX, visBoard, visG, visTick, VIS, visRead, visPaint, visKey, openGaps, SND, filmGrid, filmLen, filmSound, filmHits, songTry, soundPlay, soundStop, soundPos, songsLoad, songBeat, shp, buildPlan, JOIN, hops, retrack, doorsClear, rollGroups, joinAll, HOLD, regrowQuiet, linked, artRect, cageBar, eye, picCam, slant, GLOOK, ORD, dirtyAll, paintShapes, swingBar, stepMore, INK, rollStep, rollsNow, sizeTo, groundBase, syncStage, SK, SKL, SKB, skSets, skStart, skTo, skEnd, skNear, skOn, skClear, unck, growSketch, camRig, camBody, camBall, picBoard, isoShown, camRigSync, skM, shapeGeos, pathColour, starterDesign, rollDice, genBack, genOn, GEN, gradStops, setStops, GRAD, GRADS, wallThick, tabOf, get phase() { return curPhase; }, get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
+window.PP = { parkSoup, parkGLB, framePick, frameIs, markBox, MARK, warpOver, RKIND, gk, picRect, FILMS, filmPick, filmIs, FL, flashStep, spotAt, picDirty, PS, ck, RMX, visBoard, visG, visTick, VIS, visRead, visPaint, visKey, openGaps, SND, filmGrid, filmLen, filmSound, filmHits, songTry, soundPlay, soundStop, soundPos, songsLoad, songBeat, shp, buildPlan, JOIN, hops, retrack, doorsClear, rollGroups, joinAll, HOLD, regrowQuiet, linked, artRect, cageBar, eye, picCam, slant, GLOOK, ORD, dirtyAll, paintShapes, swingBar, stepMore, INK, rollStep, rollsNow, sizeTo, groundBase, syncStage, SK, SKL, SKB, skSets, skStart, skTo, skEnd, skNear, skOn, skClear, unck, growSketch, camRig, camBody, camBall, picBoard, isoShown, camRigSync, skM, shapeGeos, pathColour, starterDesign, rollDice, genBack, genOn, GEN, gradStops, setStops, GRAD, GRADS, wallThick, tabOf, get phase() { return curPhase; }, get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
