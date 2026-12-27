@@ -45,6 +45,7 @@ Some apps keep their code in small files under `<app>/src/` (plus shared pieces 
 Apps built this way: `parkour-paradise` (tests: `python3 parkour-paradise/dev/smoke.py`), `chiki-kit-alpha` (its tests: `python3 chiki-kit-alpha/dev/smoke.py` after rebuilding, must print OK).
 **ChikiMovieMagic** is built this way too (`src/page.html` plus `src/captions/`, which is switched off and can be skipped):
 read `chiki-movie-magic/MAP.md` first; it also covers its tests (`dev/smoke.py`) and its Updates list (`dev/changes.py`).
+**Rampsmith** too (since Dec 2026): read `rampsmith/MAP.md` first; its structural check is `python3 rampsmith/dev/check.py`.
 **Sanuk Site** (first called Postcard Park) is a separate copy of ChikiMovieMagic (its Build phase plus places from Shawn's photos), also one big `index.html`
 edited directly. The two are meant to drift: a change in one is never copied to the other unless Shawn asks.
 Read `sanuk-site/MAP.md` first; it covers adding a place from a photo (`dev/place_tool.py`), its tests (`dev/smoke.py`) and its Updates list.
