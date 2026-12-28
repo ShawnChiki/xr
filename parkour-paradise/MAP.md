@@ -198,3 +198,9 @@ Rules worth knowing
 ## Video steps, round plazas (v2.9)
 - `aLab` 'Name every step': the log of `simulate` carries the exact step of every piece (`s`: the row being built, or `G.step` = join / refit / ends); `stepRuns` splits a chapter by it, `buildPlan` gives each run readable time and `plan.labs` holds the names. `FILMS[0]` (the default) = with the diagram, without the rules.
 - Round plazas have no square tabs in the part any more; dress.js adds a `lip` (kind in `RAILS`, floor colour) only where a path leads onto the circle.
+
+## Rows for walls, arches, roofs and spheres; zoom buttons (v3.0)
+- `LATE` (engine.js): steps worked out after growing (massing.js for walls, `covers` in works.js for the rest, in row order). `rowOn(k)` = above the Stop bar. Their dice (`rollOf`) only rework, the park stays. Orders saved before v3.0 get the rows just above the bar.
+- Arches need `mGap` metres of level, empty ground beside both curved sides and 1 m at the ends; quarter pipes need the same as a run-up. That strip goes in `used`, so nothing is put there later.
+- `#zoomB` (screen.js): zoom buttons, hold to keep going. Trackpad pinch = wheel with ctrlKey, or Safari's gesture events.
+- Fonts (v3.0): `marks.js` = his name outlined in nine of his fonts (`xMarkF`), `markfonts.css` = the same fonts as `M_<name>` for the step names in videos (`aLabF`). Both were cut from Sanuk Site's font block with fontTools. `fontPick` (pages.js) draws the buttons.
