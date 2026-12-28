@@ -47,6 +47,14 @@ async def main():
             A(901).vol = 0.5; muteSound({a:A(901), sid:curScene, part:[0, 10]}); out.push(A(901).vol === 0 && serialize().scenes.find(s => s.id === curScene).audio.find(a => a.id === 901)._vol === 0.5);
             unmuteSound({a:A(901), sid:curScene}); out.push(A(901).vol === 0.5); show.audio = keep; state.edAud = null; stashScene(); return out; })()""")
         check(all(r), f'takes over takes {r}')
+        # parts cut out of the middle: hopped over, counted out of the length, undone, and saved with the world (v678)
+        r = await app.ev("""(async () => { setPhase('edit'); if (limitOn()) toggleLimit(); const L = filmLength(), out = [L > 1]; if (L <= 1) return out; const a = L*0.3, b = L*0.5;
+            addCutOut(b, a); const K = keptParts(); out.push(K.length === 2 && Math.abs(keptLen() - (L - (b - a))) < 0.05, Math.abs(filmOfOut(a + 0.05, K) - (b + 0.05)) < 0.05);
+            const buf = new AudioBuffer({length:Math.round(L*8000), numberOfChannels:1, sampleRate:8000}); out.push(Math.abs(spliceSound(buf, K).duration - keptLen()) < 0.01);
+            toggleMusicFlow(); const c = serialize().shots.cuts.find(c => c.id === shots.cut); out.push(c.skips.length === 1 && c.musicFlow === true);
+            shots.playhead = a - 0.05; startPlay('film'); updatePlay(0.1); play.t = a + 0.01; updatePlay(0.001); out.push(play.t >= b - 0.02); stopPlay();
+            undo(); undo(); out.push(!(ensureCuts().skips || []).length && !ensureCuts().musicFlow); if (!limitOn()) toggleLimit(); return out; })()""")
+        check(all(r), f'cut-out parts {r}')
         # GitHub: a zipped save comes back whole through the loading bar, an old unzipped one still opens, and each scene is saved once (v676)
         r = await app.ev("""(async () => { const F = {}, gone = [], bars = new Set(), sl = setLoad; let up = 0;
             Object.assign(GHS, {ok:true, token:'x', login:'t'}); GHS.list = async () => F.index || [];

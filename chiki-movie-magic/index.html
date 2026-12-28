@@ -208,7 +208,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '677';
+const VERSION = '678';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -5198,10 +5198,10 @@ function spatialNode(ctx, node, c, tk, u0, u1, timeOf, vis){
 }
 let audioSkip = null;   // while re-recording: whose old lines stay quiet
 function recSkipSet(){ if (state.hearOld) return null; const s2 = new Set(); if (show.embodied) s2.add(show.embodied.c.id); if (show.grab && show.grab.c) s2.add(show.grab.c.id); if (show.grabL && show.grabL.c) s2.add(show.grabL.c.id); for (const id of NET.assign.keys()) s2.add(id); for (const sd of ['left','right']){ const c = sockOn(sd); if (c) s2.add(c.id); } for (const id of netSocks.keys()) s2.add(id); if (show.rec && show.rec.voiceFor != null) s2.add(show.rec.voiceFor); return s2.size ? s2 : null; }
-async function audioPlayFrom(t, rate=1, only, tk, cont){
+async function audioPlayFrom(t, rate=1, only, tk, cont, muT){
   audioStop(cont && musicSrc && !only); cont = !!(cont && musicSrc && !only); const token = audioToken; let t0 = null;
   if (NET.on && NET.host && !only && !tk){ showAudOn = true; netSend({t:'aplay', at:t, r:rate, skip:audioSkip ? [...audioSkip] : null}); }   // the show's sound: partners start it at the same spot
-  if (!only && !cont) musicPlayFrom(t, rate, tk && tk._seg ? laneGain('music') : 1);
+  if (!only && !cont) musicPlayFrom(muT ?? t, rate, tk && tk._seg ? laneGain('music') : 1);
   for (const c of (only ? [only] : show.audio)){
     if (!only && !tk && audioSkip && audioSkip.has(c.cid) && (c.at||0) + (c.dur||0) > t) continue;   // the take you're redoing: don't talk over yourself
     let buf = null; try { buf = playBuf(c, await decodeClip(c)); } catch(e){}
@@ -5229,7 +5229,22 @@ function audioPendingTick(){
   const now = actx.currentTime; audioPending = audioPending.filter(J => { if (J.token !== audioToken) return false; if (J.when - now < 1.5){ startClip(J); return false; } return true; });
 }
 // the whole film's voices, mixed offline for the MP4
-async function renderFilmAudio(total, only){
+// the finished film's sound: cut-out parts taken away with a tiny fade at each join, the music hopping or flowing on
+const softLimit = out => { for (let ch=0; ch<out.numberOfChannels; ch++){ const d = out.getChannelData(ch); for (let i=0; i<d.length; i++){ const x = d[i], ax = Math.abs(x); if (ax > 0.78) d[i] = Math.sign(x)*(0.78 + 0.2*Math.tanh((ax - 0.78)/0.2)); } } return out; };   // loud peaks round off under full scale instead of clipping
+function spliceSound(buf, K){
+  if (!buf) return null; const sr = buf.sampleRate, P = K.map(q => [Math.round(q[0]*sr), Math.round(q[1]*sr)]), N = Math.max(1, P.reduce((n, q) => n + q[1] - q[0], 0)), out = new AudioBuffer({length:N, numberOfChannels:buf.numberOfChannels, sampleRate:sr}), F = Math.round(sr*0.008);
+  for (let ch=0; ch<buf.numberOfChannels; ch++){ const s = buf.getChannelData(ch), d = out.getChannelData(ch); let o = 0;
+    P.forEach(([a, b], k) => { const n = b - a; if (a < s.length) d.set(s.subarray(a, Math.min(b, s.length)), o); const f = Math.min(F, n >> 1);
+      if (k > 0) for (let i=0; i<f; i++) d[o+i] *= i/f; if (k < P.length-1) for (let i=0; i<f; i++) d[o+n-1-i] *= i/f; o += n; }); }
+  return out;
+}
+async function filmSound(only){
+  const K = keptParts(), L = filmLength(), flow = K.length > 1 && !!ensureCuts().musicFlow; if (!flow || (only && !only.music)) return spliceSound(await renderFilmAudio(L, only), K);
+  const M = [[K[0][0], K[0][0] + keptLen(K)]]; if (only) return spliceSound(await renderFilmAudio(L, only), M);
+  const v = spliceSound(await renderFilmAudio(L, null, 'voices'), K), m = spliceSound(await renderFilmAudio(L, {music:true}, 'music'), M); if (!v || !m) return v ? softLimit(v) : m ? softLimit(m) : null;
+  for (let ch=0; ch<v.numberOfChannels; ch++){ const d = v.getChannelData(ch), q = m.getChannelData(ch); for (let i=0, n=Math.min(d.length, q.length); i<n; i++) d[i] += q[i]; } return softLimit(v);
+}
+async function renderFilmAudio(total, only, raw){   // raw: 'voices' or 'music' alone, before the limiter (they get mixed afterwards)
   const sr = 48000, oac = new OfflineAudioContext(2, Math.max(1, Math.ceil(total*sr)), sr);
   let acc = 0, any = false;
   for (const tk of filmClips()){
@@ -5244,7 +5259,7 @@ async function renderFilmAudio(total, only){
       src.start(acc + (s0 - tk.inT)/rate, s0 - at, s1 - s0); any = true;
     }
     const mu = tk.sceneId===curScene ? show.music : (sc && sc.music);
-    if (mu && mu.song >= 0 && (!only || only.music)){ const mo = await musicBuf(mu), mb = mo.buf, ms = oac.createBufferSource(), mg = oac.createGain(); ms.buffer = mb; ms.loop = true; ms.playbackRate.value = mRate(mu, rate)*mo.rate; mg.gain.value = (mu.vol ?? 0.5) * laneGain('music');
+    if (mu && mu.song >= 0 && raw !== 'voices' && (!only || only.music)){ const mo = await musicBuf(mu), mb = mo.buf, ms = oac.createBufferSource(), mg = oac.createGain(); ms.buffer = mb; ms.loop = true; ms.playbackRate.value = mRate(mu, rate)*mo.rate; mg.gain.value = (mu.vol ?? 0.5) * laneGain('music');
       mg.connect(oac.destination);
       for (const q of musicPieces(mu)){ const st = Math.max(tk.inT, q.a), en = Math.min(tk.outT, q.b); if (en <= st + 0.01) continue;
         const s2 = oac.createBufferSource(); s2.buffer = mb; s2.loop = true; s2.playbackRate.value = mRate(mu, rate)*mo.rate; s2.connect(mg); const kd = musicKeyed(mu);
@@ -5252,9 +5267,7 @@ async function renderFilmAudio(total, only){
         s2.start(acc + (st - tk.inT)/rate, (((kd ? musicPos(mu, q.at, st) : (st - q.at)*mSpeed(mu))*mo.scale) % mb.duration + mb.duration) % mb.duration); s2.stop(acc + (en - tk.inT)/rate); any = true; } }
     acc += Lc;
   }
-  if (!any) return null; const out = await oac.startRendering();
-  for (let ch=0; ch<out.numberOfChannels; ch++){ const d = out.getChannelData(ch); for (let i=0; i<d.length; i++){ const x = d[i], ax = Math.abs(x); if (ax > 0.78) d[i] = Math.sign(x)*(0.78 + 0.2*Math.tanh((ax - 0.78)/0.2)); } }   // soft limit: loud peaks round off under full scale instead of clipping
-  return out;
+  if (!any) return null; const out = await oac.startRendering(); return raw ? out : softLimit(out);
 }
 let micStream = null;
 let micAn = null, micBuf = null, micLvl = 0;
@@ -6419,13 +6432,13 @@ function ensureCuts(){
 const sceneCuts = () => { ensureCuts(); return shots.cuts.filter(x => x.sceneId === curScene); };
 function switchCut(d){ const cur = ensureCuts(), L = sceneCuts(), i = L.indexOf(cur), nx = L[(i+d+L.length)%L.length];
   shots.cut = nx.id; shots.sceneCut[curScene] = nx.id; shots.seq = nx.seq; shots._seqCut = nx.id; shots.seqSel = null; shots.playhead = 0; stopPlay(); sceneDirty = true; requestUI(); }
-function newCut(){ const cur = ensureCuts(), id = Math.max(...shots.cuts.map(c=>c.id))+1, c = {id, name:'Cut '+(sceneCuts().length+1), sceneId:curScene, seq:JSON.parse(JSON.stringify(cur.seq)), mix:JSON.parse(JSON.stringify(cur.mix||{}))};
+function newCut(){ const cur = ensureCuts(), id = Math.max(...shots.cuts.map(c=>c.id))+1, c = {id, name:'Cut '+(sceneCuts().length+1), sceneId:curScene, seq:JSON.parse(JSON.stringify(cur.seq)), mix:JSON.parse(JSON.stringify(cur.mix||{})), skips:JSON.parse(JSON.stringify(cur.skips||[])), musicFlow:!!cur.musicFlow};
   shots.cuts.push(c); shots.cut = id; shots.sceneCut[curScene] = id; shots.seq = c.seq; shots._seqCut = id; shots.seqSel = null; sceneDirty = true; toast(c.name+' starts as a copy of '+cur.name+': change it freely'); requestUI(); }
 function deleteCut(){ const cur = ensureCuts(); if (sceneCuts().length < 2) return; shots.cuts = shots.cuts.filter(c=>c!==cur); const nx = sceneCuts()[0];
   shots.cut = nx.id; shots.sceneCut[curScene] = nx.id; shots.seq = nx.seq; shots._seqCut = nx.id; shots.seqSel = null; shots.playhead = 0; stopPlay(); sceneDirty = true; toast('Deleted '+cur.name); requestUI(); }
 function copyTake(t){ return {...t, keys:t.keys.map(k=>({t:k.t, p:k.p.slice(), q:k.q.slice()})), fovTrack: t.fovTrack ? t.fovTrack.slice() : null, face: t.face ? JSON.parse(JSON.stringify(t.face)) : undefined}; }
-function snapShots(){ return {takes: shots.takes.map(copyTake), seq:JSON.parse(JSON.stringify(shots.seq)), sel:shots.sel}; }
-function restoreShots(s){ shots.takes = s.takes.map(copyTake); shots.seq = migrateSeq(JSON.parse(JSON.stringify(s.seq))); ensureCuts(); shots.sel = s.sel; pathDirty = true; requestUI(); }
+function snapShots(){ const cc = ensureCuts(); return {cutId:cc.id, skips:JSON.parse(JSON.stringify(cc.skips || [])), musicFlow:!!cc.musicFlow, takes: shots.takes.map(copyTake), seq:JSON.parse(JSON.stringify(shots.seq)), sel:shots.sel}; }
+function restoreShots(s){ shots.takes = s.takes.map(copyTake); shots.seq = migrateSeq(JSON.parse(JSON.stringify(s.seq))); { const cc = ensureCuts(); if (s.skips && s.cutId === cc.id){ cc.skips = JSON.parse(JSON.stringify(s.skips)); cc.musicFlow = s.musicFlow; } } shots.sel = s.sel; pathDirty = true; requestUI(); }
 function pushShotsUndo(before){ pushUndo({type:'shots', snap:before}); }
 
 let rec = null;
@@ -6517,12 +6530,15 @@ function updatePlay(dt){
     }
   } else {
     play.t += realDt(play);
-    const [La, L] = filmRange(); if (play.t >= L){ if (state.edLoop !== false && !play.rec && L - La > 0.2){ play.t = La; play.clipId = null; play.seg = null; audioStop(); } else { shots.playhead = L; stopPlay(); return; } }   // EDIT loops: back to the start bracket and round again (not while recording live cuts)
+    const [La, L] = filmRange(); for (const [q0, q1] of cutOuts(La, L)) if (play.t >= q0 && play.t < q1 - 1e-6){ play.t = q1; play.clipId = null; play.hop = true; break; }   // hop over a cut-out part
+    if (play.t >= L){ if (state.edLoop !== false && !play.rec && L - La > 0.2){ play.t = La; play.clipId = null; play.seg = null; play.hop = false; audioStop(); } else { shots.playhead = L; stopPlay(); return; } }   // EDIT loops: back to the start bracket and round again (not while recording live cuts)
     shots.playhead = play.t; const f = filmAt(play.t);
     if (play._ar && performance.now() > play._ar){ play._ar = 0; play.clipId = null; }
     if (f){ poseShotCam(f.tk, f.u); const sk = f.tk._seg ?? f.tk.id; if (play.clipId !== sk){ const pv = play.seg; play.clipId = sk; play.seg = f.tk; activateScene(f.tk.sceneId);
-      const cont = !!(pv && (pv.sceneId ?? 1) === (f.tk.sceneId ?? 1) && Math.abs(pv.outT - f.tk.inT) < 0.06 && Math.abs(spd(pv) - spd(f.tk)) < 1e-3);   // the same moment seen from another camera
-      if (!play.silent) audioPlayFrom(f.u, spd(f.tk), null, f.tk, cont); else audioStop(); } }
+      const same = !!(pv && (pv.sceneId ?? 1) === (f.tk.sceneId ?? 1) && Math.abs(spd(pv) - spd(f.tk)) < 1e-3), flow = !!ensureCuts().musicFlow && cutOuts(La, L).length > 0;
+      const cont = same && (play.hop ? flow : Math.abs(pv.outT - f.tk.inT) < 0.06); play.hop = false; let muT = null;
+      if (flow && !cont){ const gone = cutOuts(La, L).reduce((n, q) => n + clamp(play.t - q[0], 0, q[1] - q[0]), 0), mf = filmAt(play.t - gone); if (mf && (mf.tk.sceneId ?? 1) === (f.tk.sceneId ?? 1)) muT = mf.u; }   // seamless music: as far into the song as the finished film would be   // the same moment seen from another camera
+      if (!play.silent) audioPlayFrom(f.u, spd(f.tk), null, f.tk, cont, muT); else audioStop(); } }
     uiTick += dt; if (uiTick > 0.1){ uiTick = 0; requestUI(); }
   }
 }
@@ -7073,11 +7089,13 @@ async function exportMP4(fresh){
   const whole = !!state.exportWhole && scenes.length > 1, startScene = curScene, keepSeq = shots.seq;
   if (whole){ ensureCuts(); shots.sceneCut = shots.sceneCut || {};   // each scene's chosen cut, in scene order
     const seq = [], mix = {}; for (const sc of scenes){ const L = shots.cuts.filter(x => x.sceneId === sc.id), c = L.find(x => x.id === shots.sceneCut[sc.id]) || L[0]; if (c){ seq.push(...c.seq); Object.assign(mix, c.mix || {}); } }
-    shots._whole = {id:-1, name:'Whole film', seq, mix, fin:0, fout:null}; shots.seq = seq; }
+    const skips = []; let off = 0, flow = false; for (const sc of scenes){ const L = shots.cuts.filter(x => x.sceneId === sc.id), c = L.find(x => x.id === shots.sceneCut[sc.id]) || L[0]; if (!c) continue;   // each scene's cut-out parts, moved to where that scene sits in the whole film
+      shots._whole = {id:-1, seq:c.seq, mix:c.mix || {}}; shots.seq = c.seq; const n = filmLength(); for (const q of c.skips || []) if (q.a < n) skips.push({a:off + q.a, b:off + Math.min(q.b, n)}); if (c.musicFlow && (c.skips || []).length) flow = true; off += n; }
+    shots._whole = {id:-1, name:'Whole film', seq, mix, fin:0, fout:null, skips, musicFlow:flow}; shots.seq = seq; }
   const clips = filmClips(); if (!clips.length){ if (whole){ shots._whole = null; shots.seq = keepSeq; } toast('No clips on the timeline yet'); return; }
   stopPlay(); stopShow();
-  const [W,H] = exportSize(), fps = shots.fps, total = filmLength(), [fa, fb] = filmRange();
-  const frames = Math.max(1, Math.round((fb-fa)*fps));
+  const [W,H] = exportSize(), fps = shots.fps, K = keptParts(), outLen = keptLen(K);
+  const frames = Math.max(1, Math.round(outLen*fps));
   exporting = {i:0, frames, cancel:false}; exportKeepAwake(); workView(); requestUI();
   let er = null, punch = null;
   const fmt = exportFmt(), Q = exportQ(), mkv = fmt === 'mkv', webm = fmt === 'webm';
@@ -7102,8 +7120,8 @@ async function exportMP4(fresh){
     const target = new ArrayBufferTarget();
     stashScene();
     let abuf = null, aCfg = null, snd = null, sndWhy = '';
-    try { abuf = await renderFilmAudio(total); } catch(e){ console.warn('audio mix failed', e); sndWhy = 'the sound mix failed ('+(e.message||e)+')'; }
-    if (abuf){ try { snd = await encodeSoundTrack(abuf, fa, fb, webm); } catch(e){ console.warn(e); } if (!snd) sndWhy = 'this browser could not encode '+(webm ? 'Opus ' : '')+'sound'; }
+    try { abuf = await filmSound(); } catch(e){ console.warn('audio mix failed', e); sndWhy = 'the sound mix failed ('+(e.message||e)+')'; }
+    if (abuf){ try { snd = await encodeSoundTrack(abuf, 0, outLen, webm); } catch(e){ console.warn(e); } if (!snd) sndWhy = 'this browser could not encode '+(webm ? 'Opus ' : '')+'sound'; }
     if (snd) aCfg = {codec:snd.codec};
     if (snd && snd.codec === 'opus' && !(snd.desc && snd.desc.length >= 19 && snd.desc[0] === 79 && snd.desc[4] === 72)) snd.desc = opusHead(snd.ch || 2, snd.sr || 48000);   // Matroska needs the OpusHead
     const vk = config.codec.slice(0, 4), mkvV = {avc1:'V_MPEG4/ISO/AVC', hvc1:'V_MPEGH/ISO/HEVC', hev1:'V_MPEGH/ISO/HEVC', vp09:'V_VP9', av01:'V_AV1', vp8:'V_VP8'}[vk] || 'V_VP9';
@@ -7124,7 +7142,7 @@ async function exportMP4(fresh){
     for (let i=0;i<frames;i++){
       if (encErr) throw encErr;
       if (exporting.cancel) throw new Error('cancelled');
-      const f = filmAt(fa + i/fps); if (!f) break; activateScene(f.tk.sceneId);
+      const f = filmAt(filmOfOut(i/fps, K)); if (!f) break; activateScene(f.tk.sceneId);
       evalTake(f.tk, f.u, cam.position, cam.quaternion);
       _nextFrame = f.tk._clip ? clipFrameAt(f.tk._clip, f.u) : null; finishShotCam(cam, vfov(fovAt(f.tk, f.u), W/H), W/H, f.tk.shiftX, f.tk.shiftY, f.tk.straight, f.tk.scale); capCamRef = cam;
       wobbleRestore(); if (i === 0) exporting._wob = new Map();
@@ -7192,7 +7210,7 @@ async function exportBlender(fresh){
   const clips = filmClips(); if (!clips.length){ toast('No clips on the timeline yet'); return; }
   if (inStudio()){ toast('Leave the character studio first'); return; }
   stopPlay(); stopShow();
-  const fps = shots.fps, [fa, fb] = filmRange(), frames = Math.max(1, Math.round((fb-fa)*fps)), [W,H] = exportSize();
+  const fps = shots.fps, K = keptParts(), outLen = keptLen(K), frames = Math.max(1, Math.round(outLen*fps)), [W,H] = exportSize();
   exporting = {i:0, frames, cancel:false, what:'Blender'}; requestUI();
   const renamed = [], hidden = [];
   try {
@@ -7214,7 +7232,7 @@ async function exportBlender(fresh){
     await lipsFlushAll();
     for (let i=0;i<frames;i++){
       if (exporting.cancel) throw new Error('cancelled');
-      const f = filmAt(fa + i/fps); if (!f) break;
+      const f = filmAt(filmOfOut(i/fps, K)); if (!f) break;
       wobbleRestore();
       applyShowPose(f.u); applyFace(1/fps, f.u); updateArms(); animateDoodles(i/fps); applyPulls(); wobbleApply(1/fps, wob); if (chains.length) updateChains(1/fps);
       nodes.forEach((o, k) => { const R = rec[k]; R.p.set([o.position.x, o.position.y, o.position.z], i*3); R.q.set([o.quaternion.x, o.quaternion.y, o.quaternion.z, o.quaternion.w], i*4); R.s.set([o.scale.x, o.scale.y, o.scale.z], i*3); });
@@ -7249,8 +7267,8 @@ async function exportBlender(fresh){
     applyShowPose(show.t);
     // sounds: the full mix, the music on its own, and each voice clip on its own (where it plays in the film)
     toast('Mixing the sounds…'); await new Promise(r => setTimeout(r, 30));
-    const files = [{name:'scene.glb', data:new Uint8Array(glb)}], sounds = [], sr = 48000, s0 = Math.round(fa*sr), s1 = Math.round(fb*sr);
-    const addWav = async (fname, label, only, channel, mute, whole) => { let b = null; try { b = await renderFilmAudio(fb, only); } catch(e){ console.warn(e); } if (!b) return;
+    const files = [{name:'scene.glb', data:new Uint8Array(glb)}], sounds = [], sr = 48000, s0 = 0, s1 = Math.round(outLen*sr);
+    const addWav = async (fname, label, only, channel, mute, whole) => { let b = null; try { b = await filmSound(only); } catch(e){ console.warn(e); } if (!b) return;
       const a = Math.min(s0, b.length), z = Math.min(s1, b.length), span = whole ? [a, z] : soundSpan(b, a, z); if (!span) return;
       files.push({name:'sounds/'+fname, data:wavBytes(b, span[0], span[1])}); sounds.push({file:'sounds/'+fname, name:label, frame:Math.round((span[0]-s0)/sr*fps), channel, mute:!!mute}); };
     await addWav('full_mix.wav', 'Full mix (like the MP4)', null, 1, true, true);
@@ -7861,7 +7879,7 @@ function serialize(){
     lights: lights.map(l=>({id:l.id, p:l.p, col:l.col, bright:l.bright, range:l.range})),
     chains,
     views,
-    shots: {takes: shots.takes.map(copyTake), seq:shots.seq, sel:shots.sel, aspect:shots.aspect, res:shots.res, fps:shots.fps, small:!!shots.small, q:shots.q, fmt:shots.fmt, punch:!!shots.punch, blackRoom:shots.blackRoom, takeSeq:shots.takeSeq, spatial:shots.spatial ?? 1, lookHear:shots.lookHear ?? 1, subs:shots.subs !== false, subSize:shots.subSize ?? 1, cap:shots.cap||null, fcap:shots.fcap||null, capOffC:shots.capOffC||[], cuts:(ensureCuts(), shots.cuts.map(c=>({id:c.id, name:c.name, sceneId:c.sceneId ?? null, seq:c.seq.slice(), mix:c.mix||{}, fin:c.fin||0, fout:c.fout ?? null}))), sceneCut:shots.sceneCut||{}, xfade:shots.xfade ?? 0.3, cut:shots.cut, clipSeq:shots.clipSeq||1},
+    shots: {takes: shots.takes.map(copyTake), seq:shots.seq, sel:shots.sel, aspect:shots.aspect, res:shots.res, fps:shots.fps, small:!!shots.small, q:shots.q, fmt:shots.fmt, punch:!!shots.punch, blackRoom:shots.blackRoom, takeSeq:shots.takeSeq, spatial:shots.spatial ?? 1, lookHear:shots.lookHear ?? 1, subs:shots.subs !== false, subSize:shots.subSize ?? 1, cap:shots.cap||null, fcap:shots.fcap||null, capOffC:shots.capOffC||[], cuts:(ensureCuts(), shots.cuts.map(c=>({id:c.id, name:c.name, sceneId:c.sceneId ?? null, seq:c.seq.slice(), mix:c.mix||{}, fin:c.fin||0, fout:c.fout ?? null, skips:(c.skips||[]).map(q => ({a:q.a, b:q.b})), musicFlow:!!c.musicFlow}))), sceneCut:shots.sceneCut||{}, xfade:shots.xfade ?? 0.3, cut:shots.cut, clipSeq:shots.clipSeq||1},
     scenes: (stashScene(), scenes.map(sc=>({id:sc.id, name:sc.name, places:sc.places||{}, music:sc.music||null, fcap:sc.fcap||undefined, audio:(sc.audio||[]).filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, _vol:a.vol === 0 && a._vol ? a._vol : undefined, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep, capPlace:a.capPlace||undefined, capCam:a.capCam||undefined, cuts:a.cuts||undefined, cutsFor:a.cutsFor||undefined, mouth:a.mouth||undefined, wts:a.wtsFor === a.sub && a.wts ? a.wts : undefined, wtsFor:a.wtsFor === a.sub && a.wts ? a.wtsFor : undefined, lips:a.lipsEd && a.lips ? a.lips : undefined, lipsEd:a.lipsEd && a.lips ? true : undefined})), tracks:Object.fromEntries(Object.entries(sc.tracks||{}).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), takes:(sc.takes||[]).map(t=>({...t, before:Object.fromEntries(Object.entries(t.before||{}).map(([k,v])=>[k, v ? r5(v) : null]))}))}))), curScene, sceneSeq,
     show: {music:show.music, tracks:inScenes ? {} : Object.fromEntries(Object.entries(show.tracks).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), audio:inScenes ? [] : show.audio.filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, _vol:a.vol === 0 && a._vol ? a._vol : undefined, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep, capPlace:a.capPlace||undefined, capCam:a.capCam||undefined, cuts:a.cuts||undefined, cutsFor:a.cutsFor||undefined, mouth:a.mouth||undefined, wts:a.wtsFor === a.sub && a.wts ? a.wts : undefined, wtsFor:a.wtsFor === a.sub && a.wts ? a.wtsFor : undefined, lips:a.lipsEd && a.lips ? a.lips : undefined, lipsEd:a.lipsEd && a.lips ? true : undefined})),
            chars:show.chars.map(c=>({id:c.id, name:c.name, type:c.type, place:c.place, placed:c.placed, guide:c.guide||null, locked:!!c.locked, voiceFx:c.voiceFx||'none', voicePitch:c.voicePitch||0, voiceFxp:c.voiceFxp||null, arms:c.arms||null, shoulders:c.shoulders||null, lookOn:!!c.lookOn, lookRest:c.lookRest||null, sock:c.sock||null, outline:c.outline||null, light:c.light||null, bendArms:c.bendArms, bend:c.bend||null, pulls:c.pulls||null, pullSeq:c.pullSeq||0, mount:c.mount||null, lipOff:c.lipOff||undefined})), charSeq:show.charSeq, audioSeq:show.audioSeq},
@@ -9535,7 +9553,7 @@ function drawChip(){
   } else if (state.phase==='shoot'){
     t = rec ? (rec.phase==='rec' ? 'REC '+fmtTime(rec.t) : 'READY…') : play ? 'PLAYING' : (selTake()?.name || 'NO TAKES').toUpperCase();
     tc = rec ? '#ff3b30' : '#1e6bff';
-  } else if (state.phase==='edit'){ t = 'FILM '+fmtTime(filmLength()); tc = '#5e2bff'; }
+  } else if (state.phase==='edit'){ t = 'FILM '+fmtTime(keptLen()); tc = '#5e2bff'; }
   else if (state.phase==='light'){ t = lights.length+' LIGHT'+(lights.length===1?'':'S'); tc = '#ffd400'; }
   else if (state.phase==='perform'){ t = show.rec ? (show.rec.phase==='rec' ? 'REC '+fmtTime(show.rec.t) : 'READY…') : show.playing ? 'PLAYING' : show.embodied ? 'IN '+show.embodied.c.name.toUpperCase() : 'SHOW '+fmtTime(showLength()); tc = show.rec ? '#ff3b30' : '#ff2d95'; }
   else return;
@@ -10162,7 +10180,7 @@ function drawExport(X,W){
     [[0,'Off'],[4,'4'],[9,'9'],[16,'16']].forEach(([n,l],i)=> button(X+lw+i*(gw+8), y, gw, 40, l, gN===n, ()=>{ shots.exportGrid = n; sceneDirty = true; if (n) toast('The video shows '+n+' takes side by side: this clip’s takes first, then others from the scene'); requestUI(); }, UI.violet));
     y += 48; }
   const [w,h] = exportSize();
-  txt(w+' × '+h+'  ·  '+shots.fps+' fps  ·  '+fmtTime(filmLength())+(shots.exportGrid ? '  ·  grid of '+shots.exportGrid : ''), X, y+12, 16, UI.yellow,'left',700); y += 30;
+  txt(w+' × '+h+'  ·  '+shots.fps+' fps  ·  '+fmtTime(keptLen())+(shots.exportGrid ? '  ·  grid of '+shots.exportGrid : ''), X, y+12, 16, UI.yellow,'left',700); y += 30;
   if (state.lastSound && !exporting){ txt('Last video: '+state.lastSound, X, y+2, 13, /^NO/.test(state.lastSound) ? UI.red : UI.green, 'left', 800); y += 20; }
   if (exporting){
     rr(X,y,W,56,14,UI.off); rr(X,y,Math.max(28,W*exporting.i/exporting.frames),56,14,UI.green);
@@ -15409,6 +15427,7 @@ function clipRange(c){
   return b - a > 0.05 ? {a, b, sp:spd(T[0]), T} : null;
 }
 function visibleK(c, u){ let k = 0; for (const s of c.sw) if (s.t <= u + 1e-6) k = s.k; const tk = takeById(c.takes[k]); return tk && tk.keys.length ? k : 0; }
+let edRuler = null;   // where the time bar was last drawn (right click on it cuts parts out)
 function filmClips(){
   const out = []; let start = 0;
   for (const c of shots.seq){
@@ -15422,7 +15441,31 @@ function filmClips(){
   return out;
 }
 function clipFilmStart(c){ let acc = 0; for (const x of shots.seq){ if (x===c) return acc; const R = clipRange(x); if (R) acc += (R.b-R.a)/R.sp; } return acc; }
-function filmRange(){ const L = filmLength(), a = clamp(ensureCuts().fin || 0, 0, L), b0 = ensureCuts().fout == null ? L : clamp(ensureCuts().fout, a, L), b = b0 > a + 0.05 ? b0 : L; return [a, limitOn() ? Math.min(b, a + 60) : b]; }   // exports stop at 1:00 while the limit is on
+function filmRange(){ const L = filmLength(), a = clamp(ensureCuts().fin || 0, 0, L), b0 = ensureCuts().fout == null ? L : clamp(ensureCuts().fout, a, L), b = b0 > a + 0.05 ? b0 : L; if (!limitOn()) return [a, b];
+  let left = 60, t = a; for (const q of cutOuts(a, b)){ if (q[0] - t >= left) break; left -= q[0] - t; t = q[1]; } return [a, Math.min(b, t + left)]; }   // exports stop at 1:00 while the limit is on (cut-out parts don't count)
+// CUT-OUT PARTS: stretches in the middle of the film that playing and exporting hop over. They live on the cut, in film time like the yellow brackets: skips = [{a, b}].
+// Voices, moves and cameras always hop together. The music hops too, unless the cut's musicFlow is on: then the song plays straight through the joins
+function cutOuts(a, b){   // tidy list of [from, to] between two film times: sorted, overlaps joined
+  const out = []; for (const q of (ensureCuts().skips || []).map(q => [Math.max(a, q.a), Math.min(b, q.b)]).filter(q => q[1] - q[0] > 0.02).sort((x, y) => x[0] - y[0])){ const l = out[out.length-1]; if (l && q[0] <= l[1] + 0.02) l[1] = Math.max(l[1], q[1]); else out.push(q); }
+  return out; }
+function keptParts(){ const [a, b] = filmRange(), out = []; let t = a; for (const [q0, q1] of cutOuts(a, b)){ if (q0 > t + 0.02) out.push([t, q0]); t = q1; } if (b > t + 0.02) out.push([t, b]); return out.length ? out : [[a, b]]; }
+const keptLen = (K = keptParts()) => K.reduce((n, q) => n + q[1] - q[0], 0);
+function filmOfOut(o, K){ for (const q of K){ if (o < q[1] - q[0]) return q[0] + o; o -= q[1] - q[0]; } return K[K.length-1][1]; }   // seconds into the finished film → film time on the timeline
+function cutOutEdit(fn, msg){ const b = editSnap(), c = ensureCuts(), was = JSON.stringify(c.skips || []); c.skips = (c.skips || []).map(q => ({...q})); fn(c);
+  const L = filmLength(); if (keptLen() < 0.5 || (c.skips.length && keptParts().length === 1 && cutOuts(...filmRange()).some(q => q[0] <= filmRange()[0] + 0.02 && q[1] >= filmRange()[1] - 0.02))){ c.skips = JSON.parse(was); toast('That would cut out the whole film'); return false; }
+  pushShotsUndo(b); sceneDirty = true; if (play) stopPlay(); if (msg) toast(msg); requestUI(); return true; }
+function addCutOut(t0, t1){ const a = +Math.min(t0, t1).toFixed(2), b = +Math.max(t0, t1).toFixed(2); if (b - a < 0.1){ toast('Pick an end a bit further along'); return; }
+  if (cutOutEdit(c => { c.skips.push({a, b}); c.skips = cutOuts0(c.skips); }, 'Cut out '+(b - a).toFixed(1)+' s. Drag the red brackets to adjust it, right click it to bring it back')) state.cutFrom = null; }
+const cutOuts0 = L => { const out = []; for (const q of L.map(q => ({...q})).sort((x, y) => x.a - y.a)){ const l = out[out.length-1]; if (l && q.a <= l.b + 0.02) l.b = Math.max(l.b, q.b); else out.push(q); } return out; };
+function toggleMusicFlow(){ const b = editSnap(), c = ensureCuts(); c.musicFlow = !c.musicFlow; pushShotsUndo(b); sceneDirty = true; if (play && play.mode === 'film') play.clipId = null; toast(c.musicFlow ? 'Seamless: the song plays straight through your cuts' : 'Chopped: the song jumps with the picture'); requestUI(); }
+function rulerMenu(t){   // right click on the time bar
+  const c = ensureCuts(), i = (c.skips || []).findIndex(q => t >= q.a && t <= q.b), M = [];
+  if (i >= 0) M.push(['↩ Bring this part back', () => cutOutEdit(k => { k.skips.splice(i, 1); }, 'That part is back')]);
+  else if (state.cutFrom && state.cutFrom.cut === c.id) M.push([t >= state.cutFrom.t ? '✂ Cut out to here' : '✂ Cut out from here to the red mark', () => addCutOut(state.cutFrom.t, t)], ['✕ Never mind', () => { state.cutFrom = null; }]);
+  else M.push(['✂ Cut out from here…', () => { state.cutFrom = {t, cut:c.id}; toast('Now right click where the cut should end'); }]);
+  if ((c.skips || []).length) M.push(['♪ Music at cuts: '+(c.musicFlow ? 'seamless → make it chopped' : 'chopped → make it seamless'), toggleMusicFlow]);
+  return M;
+}
 function clipAt(t){ let acc = 0; for (const c of shots.seq){ const R = clipRange(c); if (!R) continue; const L = (R.b-R.a)/R.sp; if (t < acc+L) return {c, R, start:acc, u:R.a + (t-acc)*R.sp}; acc += L; }
   const last = [...shots.seq].reverse().find(c=>clipRange(c)); if (!last) return null; const R = clipRange(last); return {c:last, R, start:acc-(R.b-R.a)/R.sp, u:R.b}; }
 const clipById = id => shots.seq.find(c=>c.id===id);
@@ -15593,9 +15636,22 @@ function drawEditor(X, Y, W, big){
     g.restore();
     const setA = px => { ensureCuts().fin = +clamp(snapFilm(tOf(px)), 0, filmRange()[1] - 0.5).toFixed(2); if (ensureCuts().fin < 0.05) ensureCuts().fin = 0; sceneDirty = true; requestUI(); };
     const setB = px => { const v = clamp(snapFilm(tOf(px)), filmRange()[0] + 0.5, total);
-      if (limitOn() && v > filmRange()[0] + 60.3){ toggleLimit(); toast('1-minute limit is off now, so your film can run longer (⏱ in ACTION turns it back on)'); }   // pulling past a minute means you want more
+      if (limitOn() && v - cutOuts(filmRange()[0], v).reduce((n, q) => n + q[1] - q[0], 0) > filmRange()[0] + 60.3){ toggleLimit(); toast('1-minute limit is off now, so your film can run longer (⏱ in ACTION turns it back on)'); }   // pulling past a minute means you want more
       ensureCuts().fout = v > total - 0.05 ? null : +v.toFixed(2); sceneDirty = true; requestUI(); };
-    hit(xa-12, Y-4, 24, rh+8, setA, setA); hit(xb-12, Y-4, 24, rh+8, setB, setB); }
+    hit(xa-12, Y-4, 24, rh+8, setA, setA); hit(xb-12, Y-4, 24, rh+8, setB, setB);
+    // cut-out parts: dark, between red brackets you can drag
+    const cc = ensureCuts(), RED = '#ff3b30'; g.save(); g.beginPath(); g.rect(TX, Y-4, TW, 2000); g.clip();
+    (cc.skips || []).forEach(q => { const x0 = tx(q.a), x1 = tx(q.b); g.fillStyle = x1 - x0 > 60 ? '#0b0b1c' : 'rgba(0,0,0,0.62)'; g.fillRect(x0, Y, x1 - x0, rh);
+      for (const [x, d] of [[x0, 1], [x1, -1]]){ g.fillStyle = RED; g.fillRect(x-(d>0?0:3), Y-3, 3, rh+6); g.fillRect(d>0 ? x : x-9, Y-3, 9, 4); g.fillRect(d>0 ? x : x-9, Y+rh-1, 9, 4); }
+      if (x1 - x0 > 60) txt('✂ '+(q.b - q.a).toFixed(1)+'s', (x0 + x1)/2, Y + rh/2, 11, '#ff9a94', 'center', 800); });
+    if (state.cutFrom && state.cutFrom.cut === cc.id){ const x = tx(state.cutFrom.t); g.fillStyle = RED; g.fillRect(x-1, Y-3, 3, rh+6); g.fillRect(x-1, Y-3, 12, 4); g.fillRect(x-1, Y+rh-1, 12, 4); }
+    g.restore();
+    (cc.skips || []).forEach((q, i) => { for (const side of ['a', 'b']){ const x = tx(q[side]); if (x < TX - 8 || x > TX + TW + 8) continue; let snap = null, was = null;
+      const mv = px => { const Q = ensureCuts().skips, me = Q && Q[i]; if (!me) return; if (!snap){ snap = editSnap(); was = {...me}; Q[i] = {...me}; }
+        const m = Q[i], lo = i > 0 ? Q[i-1].b + 0.1 : 0, hi = i < Q.length-1 ? Q[i+1].a - 0.1 : total, v = snapFilm(tOf(px)); if (side === 'a') m.a = +clamp(v, lo, m.b - 0.1).toFixed(2); else m.b = +clamp(v, m.a + 0.1, hi).toFixed(2);
+        if (keptLen() < 0.5) Object.assign(m, was); if (play) stopPlay(); requestUI(); };
+      hit(side === 'a' ? x - 5 : x - 13, Y-4, 18, rh+8, () => {}, mv, () => { if (snap){ pushShotsUndo(snap); sceneDirty = true; snap = null; requestUI(); } }); } });
+    if (big) edRuler = {x:TX, y:Y-4, w:TW, h:rh+8, t:px => snapFilm(tOf(px))}; }
   let y = Y + rh + 6;
   // video lanes
   const nl = clamp(Math.max(1, ...shots.seq.map(c=>c.takes.length)), 1, 48), lh = big ? [nl > 6 ? 24 : 32, nl > 6 && !state.edTall ? 30 : 44, 64][state.edRowV ?? 1] : (nl > 4 ? 22 : 30);
@@ -15823,6 +15879,7 @@ function drawEditor(X, Y, W, big){
         button(bx3, cY0 + 3, bw3, capRowH - 10, '▲', false, () => { state.capScroll = clamp(state.capScroll - 1, 0, cMx); requestUI(); }, cOff > 0 ? UI.yellow : UI.off);
         button(bx3, cY0 + (capShowN - 1)*capRowH + 3, bw3, capRowH - 10, '▼', false, () => { state.capScroll = clamp(state.capScroll + 1, 0, cMx); requestUI(); }, cOff < cMx ? UI.yellow : UI.off);
         txt((cOff + 1)+'–'+(cOff + capShowN)+' of '+capLanes.length, X + 104, cY0 - secH/2 - 2, 12, UI.yellow, 'left', 800); } } }
+  g.save(); g.beginPath(); g.rect(TX, Y+rh+4, TW, y-Y); g.clip(); for (const q of ensureCuts().skips || []){ const x0 = tx(q.a), x1 = tx(q.b); g.fillStyle = 'rgba(8,8,24,0.6)'; g.fillRect(x0, Y+rh+4, x1-x0, y-Y-rh-4); g.fillStyle = '#ff3b30'; g.fillRect(x0, Y+rh+4, 1.5, y-Y-rh-4); g.fillRect(x1-1.5, Y+rh+4, 1.5, y-Y-rh-4); } g.restore();   // the lanes go dark there too
   // playhead
   { const px = tx(shots.playhead); if (px >= TX && px <= TX+TW){ g.fillStyle = UI.yellow; g.fillRect(px-2, Y-2, 4, y-Y+2); } }
   return y;
@@ -15873,7 +15930,9 @@ function editorButtons(X, y, W, big, compact){
     ['♪ rows '+'SML'[state.edRowA ?? 1], ()=>{ state.edRowA = ((state.edRowA ?? 1)+1)%3; requestUI(); }, '#2a3060'],
     ['− zoom', ()=>{ state.tlZoom = Math.max(1, (state.tlZoom||1)/2); state.tlVs = null; requestUI(); }, '#2a3060'],
     ['+ zoom', ()=>{ state.tlZoom = Math.min(64, (state.tlZoom||1)*2); state.tlVs = null; requestUI(); }, '#2a3060'],
-    ['♪ Snap to music', ()=>{ state.musicSnap = !state.musicSnap; saveSnapPref(); requestUI(); }, '#ffd400', !!state.musicSnap]];
+    ['♪ Snap to music', ()=>{ state.musicSnap = !state.musicSnap; saveSnapPref(); requestUI(); }, '#ffd400', !!state.musicSnap],
+    ...((ensureCuts().skips || []).length ? [[ensureCuts().musicFlow ? '♪ Music at cuts: seamless' : '♪ Music at cuts: chopped', toggleMusicFlow, '#ff2d95', !!ensureCuts().musicFlow]] : []),
+    ...(PHONE || renderer.xr.isPresenting ? rulerMenu(shots.playhead).filter(q => q[0][0] !== '♪').map(([l, fn]) => [l.replace(/ from here…| from here to the red mark/, state.cutFrom ? ' to here' : ' from here').replace('Bring this part back', 'Bring back'), () => { fn(); requestUI(); }, '#ff3b30']) : [])];   // no right click there: the same steps at the playhead
   if (compact){ const its = items.filter(([l]) => !/^(▶ Play|■ Stop|● Record|■ Stop rec|⛶ Full|↕ )/.test(l)); g.font = ff(13, 800);   // the Program monitor has play; a tight row of tools
     let x = X, yy = y; for (const [l, fn, col, on] of its){ const w = Math.max(54, g.measureText(l).width + 22); if (x + w > X + W){ x = X; yy += 38; } button(x, yy, w, 32, l, !!on, fn, col); x += w + 6; }
     return yy + 40; }
@@ -16132,7 +16191,7 @@ function netShots(){
   if (!NET.host || !NET.peers.size) return; const now = performance.now(); if (now - shotsT < 300) return; shotsT = now;
   ensureCuts();
   const sig = JSON.stringify([shots.seq, shots.cut, shots.cuts.map(c=>[c.id, c.name, c.mix]), shots.aspect, shots.blackRoom, shots.takes.map(t=>[t.id, t.keys.length, t.inT, t.outT, t.speed, t.fov, t.edited, t.shiftX, t.shiftY])]);
-  if (sig !== shotsSigSent){ shotsSigSent = sig; netSend({t:'shots', takes:shots.takes.map(lightTake), cuts:shots.cuts.map(c=>({id:c.id, name:c.name, seq:c.seq, mix:c.mix||{}})), cut:shots.cut, aspect:shots.aspect, blackRoom:shots.blackRoom}); }
+  if (sig !== shotsSigSent){ shotsSigSent = sig; netSend({t:'shots', takes:shots.takes.map(lightTake), cuts:shots.cuts.map(c=>({id:c.id, name:c.name, seq:c.seq, mix:c.mix||{}, skips:c.skips, musicFlow:c.musicFlow})), cut:shots.cut, aspect:shots.aspect, blackRoom:shots.blackRoom}); }
   const ph = JSON.stringify([+shots.playhead.toFixed(2), play && play.mode==='film' ? 1 : 0]);
   if (state.phase==='edit' && ph !== phSent){ phSent = ph; netSend({t:'ph', p:+(play && play.mode==='film' ? play.t : shots.playhead).toFixed(3), pl: play && play.mode==='film' ? 1 : 0}); }
 }
@@ -17689,6 +17748,7 @@ function clipMenu(){   // the short list for the clip under the pointer
 function wsContext(win, areaId, e, x, y){   // right click: pick what's under the pointer (a clip, a sound, a take), then the things you can do to it
   const n = wsFind(areaId); if (!n) return; const t = wsType(n), h = hitAt(win, x, y);
   if (h && h.tab != null){ wsTabMenu(n, h.tab, e.clientX, e.clientY); return; }
+  if (t === 'timeline' && edRuler && x >= edRuler.x && x <= edRuler.x + edRuler.w && y >= edRuler.y && y <= edRuler.y + edRuler.h){ wsMenu(null, e.clientX, e.clientY, rulerMenu(edRuler.t(x)), 'Film time '+fmtTime(edRuler.t(x))); return; }
   if (h && h.fn && h.pick){ const ph = shots.playhead; uiPointer(win, 'down', x, y); uiPointer(win, 'up', x, y); if (t === 'timeline') shots.playhead = ph; drawUI(); }
   if (t === 'timeline' && h && h.pick){ const m = clipMenu(); if (m.length){ wsMenu(null, e.clientX, e.clientY, m); return; } }   // on a clip: only what you'd do to a clip
   const ex = [], ea = state.edAud, c = clipById(shots.clipSel), S = state.src, stk = S && takeById(S.id), pl = play && play.mode === 'film';
