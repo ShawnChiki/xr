@@ -115,6 +115,6 @@ function visTick(dt) {   // every frame
 const CU_VIS = { fade: 0 }, visOnPicture = (cv) => { if (S.vOn && VIS.lines && VIS.key === visKey() && !stereo()) visPaint(cv.getContext('2d'), cv.width, cv.height); return cv; };
 function visPage(L) {
   L.section('Parkour vision'); L.setting(SET.vOn); if (!S.vOn) return; if (VIS.busy) L.text('Reading the park…', { weight: 800 }); for (const id of ['vShow', 'vLevel', 'vFade']) L.setting(SET[id]); if (S.vShow === 'lines') { L.setting(SET.vMany); L.setting(SET.vTags); small(L, [{ label: 'Find other lines', icon: 'dice', disabled: () => VIS.busy, on: () => { VIS.seed++; dirtyAll(); } }]); }
-  if (stereo()) L.text('The lines come back when the 3D glasses are off.'); L.setting(SET.gGaps);
+  if (stereo()) L.text('The lines come back when the 3D glasses are off.');
 }
 onSet.gGaps = () => reworks(); for (const k of ['vShow', 'vLevel', 'vTags', 'vFade']) onSet[k] = () => { PIC.redo = true; };

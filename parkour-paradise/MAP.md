@@ -207,3 +207,8 @@ Rules worth knowing
 
 ## The opening of a video (v3.1)
 - `aOpen` (OPENS in anim.js): the finished park first, then its layers go, last built first. An `open` chapter in front of the others (`aOpenP` = its share); `openPlan` splits it over the layers, `openWhen` says when a piece leaves (0 to 1 within its layer), `animAt` hands `animCore` that as `op`. `openDraw` = the red line, boxes, outlines (`aOpenLook`), `stepName` the names. Same sounds, softer (`filmHits`).
+
+## Railings row, folding menus (v3.2)
+- `rails` is a STEPS/LATE row (engine.js): its dice only changes `rollOf('rails')` in `railDraw`; below the red bar, dressing drops every guard rail except bar cages' and lips. Its dropdown = `STEPSET.rails` + `railPage` (the mix). Wall heights and brick piles are in the Walls row.
+- Sections fold: the wrapper at the end of pages.js replaces `L.section` on the pages in `FOLD_OPEN` (which lists what starts open; the person's own choice is kept in localStorage `pp.folds`). A shut section still runs, clipped to nothing, and its hits are dropped. `setsBySection` draws each section of a page once.
+- One place each: picture shape = the frame buttons over the view (menu only in VR), gradient = Colour, build order = Grow, gaps to jump = Railings, video size and shading = Export, headset settings show only in the headset.
