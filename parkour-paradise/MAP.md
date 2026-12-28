@@ -204,3 +204,6 @@ Rules worth knowing
 - Arches need `mGap` metres of level, empty ground beside both curved sides and 1 m at the ends; quarter pipes need the same as a run-up. That strip goes in `used`, so nothing is put there later.
 - `#zoomB` (screen.js): zoom buttons, hold to keep going. Trackpad pinch = wheel with ctrlKey, or Safari's gesture events.
 - Fonts (v3.0): `marks.js` = his name outlined in nine of his fonts (`xMarkF`), `markfonts.css` = the same fonts as `M_<name>` for the step names in videos (`aLabF`). Both were cut from Sanuk Site's font block with fontTools. `fontPick` (pages.js) draws the buttons.
+
+## The opening of a video (v3.1)
+- `aOpen` (OPENS in anim.js): the finished park first, then its layers go, last built first. An `open` chapter in front of the others (`aOpenP` = its share); `openPlan` splits it over the layers, `openWhen` says when a piece leaves (0 to 1 within its layer), `animAt` hands `animCore` that as `op`. `openDraw` = the red line, boxes, outlines (`aOpenLook`), `stepName` the names. Same sounds, softer (`filmHits`).
