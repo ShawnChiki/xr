@@ -52,6 +52,9 @@ async def main():
             addCutOut(b, a); const K = keptParts(); out.push(K.length === 2 && Math.abs(keptLen() - (L - (b - a))) < 0.05, Math.abs(filmOfOut(a + 0.05, K) - (b + 0.05)) < 0.05);
             const buf = new AudioBuffer({length:Math.round(L*8000), numberOfChannels:1, sampleRate:8000}); out.push(Math.abs(spliceSound(buf, K).duration - keptLen()) < 0.01);
             toggleMusicFlow(); const c = serialize().shots.cuts.find(c => c.id === shots.cut); out.push(c.skips.length === 1 && c.musicFlow === true);
+            { const keep = JSON.stringify(show.music); show.music.song = 0; delete show.music.segs; delete show.music.spk; const at = (t, l) => { const q = l.blocks.find(q => t >= q[0] && t < q[1]); return q ? q[4] + (t - q[0])*q[5] : null; }, mus = () => audioLanes().find(l => l.key === 'music');   // seamless: the lane shows the song where it really plays
+              const F = mus(); c.musicFlow; ensureCuts().musicFlow = false; const C = mus(); ensureCuts().musicFlow = true; const p = at(a - 0.1, F), q = at(b + 0.1, F);
+              out.push(at((a+b)/2, F) === null, Math.abs((q - p) - 0.2*F.blocks[0][5]) < 0.02, Math.abs(at(b + 0.1, C) - q - (b - a)*F.blocks[0][5]) < 0.03); for (const k in show.music) delete show.music[k]; Object.assign(show.music, JSON.parse(keep)); }
             shots.playhead = a - 0.05; startPlay('film'); updatePlay(0.1); play.t = a + 0.01; updatePlay(0.001); out.push(play.t >= b - 0.02); stopPlay();
             undo(); undo(); out.push(!(ensureCuts().skips || []).length && !ensureCuts().musicFlow); if (!limitOn()) toggleLimit(); return out; })()""")
         check(all(r), f'cut-out parts {r}')
