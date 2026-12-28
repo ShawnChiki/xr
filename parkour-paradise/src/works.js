@@ -111,4 +111,4 @@ const reworks = () => { colourSetup(); if (boardName() === 'park') syncStage(); 
 for (const k of ['bPiles', 'bSeed', 'tSteel', 'tCol']) onSet[k] = reworks; for (const k of ['bFill', 'bTile', 'bPave', 'tVary', 'wVary', 'wLow', 'wTall', 'cGrab', 'gDraft', 'gHolds', 'mUnder', 'rMetal']) onSet[k] = reworks;
 for (const s of SETTINGS) if (/^(tint|rail)_/.test(s.id)) onSet[s.id] = reworks;
 onSet.cKlamp = () => { if (klampSync()) { reworks(); dirtyAll(); } };
-onSet.rMix = reworks; onSet.rThick = () => { RAILS.concrete.geo = parapet(); RAILS.round.geo = parapet(); reworks(); };
+onSet.rMix = reworks; onSet.rThick = reworks;   // (the wall block itself is always PARA thick and every wall is stretched from it, so opening a design or undoing can't leave an old one behind)
