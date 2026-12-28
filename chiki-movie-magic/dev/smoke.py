@@ -65,6 +65,10 @@ async def main():
             take([2, 4]); out.push(T().mode === 'own' && T().list.length === 2); take([]); out.push(T().list.length === 2); const n = serialize().scenes.find(s => s.id === curScene).tracks['b'+id]; out.push(!!n && n.samples.length === 27);
             blinkEdit(curScene, c, () => []); out.push(T().mode === 'own' && !T().list.length && blinkAt(c, 2.05) === 0); undo(); out.push(T().list.length === 2); show.tracks = keep; stashScene(); return out; })()""")
         check(all(r), f'blinks {r}')
+        # while a film is made the screen loop leaves the puppets alone, and automatic eyes do the same thing every time (v681)
+        r = await app.ev("""(async () => { setPhase('edit'); const c = show.chars[0], L = partsOf(c)[0], out = []; exporting = {i:0, frames:1}; applyShowPose(0.5); L.group.position.x += 0.37; const x = L.group.position.x; await new Promise(r => setTimeout(r, 500)); out.push(L.group.position.x === x);
+            const go = () => { c._gzWho = null; c._gzK = null; let a = ''; for (let t=0; t<9; t+=0.1){ const G = autoGaze(c, V(), t); a += G.wy.toFixed(4)+','; } return a; }; const A = go(); out.push(A === go(), new Set(A.split(',')).size > 4); exporting = null; return out; })()""")
+        check(all(r), f'export owns the puppets {r}')
         # GitHub: a zipped save comes back whole through the loading bar, an old unzipped one still opens, and each scene is saved once (v676)
         r = await app.ev("""(async () => { const F = {}, gone = [], bars = new Set(), sl = setLoad; let up = 0;
             Object.assign(GHS, {ok:true, token:'x', login:'t'}); GHS.list = async () => F.index || [];
