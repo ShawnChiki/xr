@@ -42,7 +42,7 @@ function applyTheme(){
   scene.background=new THREE.Color(css('--scene'));if(vrHook.bg)vrHook.bg();
   groundMat.color.set(css('--ground'));
   const L=n=>new THREE.Color(css(n)).convertSRGBToLinear();
-  groundMat.color.copy(L('--ground'));edgeMat.color.copy(L('--edge'));edgeMat2.color.copy(L('--add'));hoverMat.color.copy(L('--hover'));
+  groundMat.color.copy(L('--ground'));edgeMat.color.copy(L('--edge'));edgeMat2.color.copy(L('--add'));edgeMatOn.color.set(0xFF2E88).convertSRGBToLinear();hoverMat.color.copy(L('--hover'));
   steelMat.color.copy(L('--steel'));pipeMat.color.copy(L('--steel'));angleMat.color.copy(L('--steel'));woodMat.color.copy(L('--wood'));pineMat.color.copy(L('--pine'));
   applyLook();makeGrid();if(RES)buildRampMesh();updateGhost();
 }
@@ -93,13 +93,8 @@ function buildRampMesh(){
 let CANDS=[];
 function candidates(){return RES?RES.chains.filter(c=>c.convex&&!c.vert&&c.len>=3):[];}
 let FCANDS=[];
-function filletCands(){return RES?RES.chains.filter(c=>c.len>=3):[];}
 const edgeSet=()=>state.ui.etool==='fillet'?FCANDS:CANDS;
-const edgeMat2=new THREE.LineBasicMaterial({});
-function addFillet(ci){const c=FCANDS[ci];if(!c)return;const last=[...state.ops].reverse().find(o=>o.type==='fillet');
-  const op=mkOp('fillet',{r:last?last.r:(c.convex?6:24),edge:{fa:c.fa,fb:c.fb,mid:chainMid(c)}});state.ops.push(op);state.ui.filSel=op.uid;
-  toast((c.convex?'Edge rounded over':'Corner filled in')+' · '+fin(op.r)+' radius');refreshTab();scheduleRebuild();pushHist();}
-const filletLost=op=>!!(RES&&RES.fillets&&RES.fillets.some(f=>f.uid===op.uid&&f.lost));
+const edgeMat2=new THREE.LineBasicMaterial({}),edgeMatOn=new THREE.LineBasicMaterial({depthTest:false,transparent:true});
 // the middle of an edge, in the coordinates the shapes are drawn in (before any floor-frame lift)
 function chainMid(c){const p=c.pts,n=p.length/3,lf=(RES&&RES.lift)||0;let tot=0;const half=c.len/2;for(let i=1;i<n;i++){const d=Math.hypot(p[3*i]-p[3*i-3],p[3*i+1]-p[3*i-2],p[3*i+2]-p[3*i-1]);if(tot+d>=half){const t=(half-tot)/(d||1);return[p[3*i-3]+(p[3*i]-p[3*i-3])*t,p[3*i-2]+(p[3*i+1]-p[3*i-2])*t-lf,p[3*i-1]+(p[3*i+2]-p[3*i-1])*t];}tot+=d;}return[p[0],p[1]-lf,p[2]];}
 function matchRuns(){
@@ -145,8 +140,8 @@ function autoLips(){
 function buildEdges(){
   disposeGroup(edgeGroup);
   const show=state.ui.tab==='coping',fil=state.ui.etool==='fillet',E=edgeSet();edgeGroup.visible=show;const hint=$('#hint');hint.hidden=!show||!E.length;
-  hint.textContent=fil?'Tap an edge to round it. Blue edges stick out, green ones are inside corners':'Tap a blue edge to add or remove coping';
-  E.forEach((c,i)=>{const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(c.pts,3));const l=new THREE.Line(g,fil&&!c.convex?edgeMat2:edgeMat);l.userData.ci=i;l.renderOrder=3;edgeGroup.add(l);});
+  hint.textContent=fil?'Tap an edge to round it, tap it again to undo that':'Tap a blue edge to add or remove coping';
+  E.forEach((c,i)=>{const g=new THREE.BufferGeometry();g.setAttribute('position',new THREE.Float32BufferAttribute(c.pts,3));const on=fil&&filOn(c),l=new THREE.Line(g,on?edgeMatOn:fil&&!c.convex?edgeMat2:edgeMat);l.userData.on=!!on;l.userData.ci=i;l.renderOrder=3;edgeGroup.add(l);});
   if(vrHook.edges)vrHook.edges();
 }
 function rdp3(P,tol){if(P.length<3)return P;let md=0,mi=0;const a=P[0],b=P[P.length-1],ab=b.clone().sub(a),L=ab.length();for(let i=1;i<P.length-1;i++){const d=L>1e-9?P[i].clone().sub(a).cross(ab).length()/L:P[i].distanceTo(a);if(d>md){md=d;mi=i;}}if(md<=tol)return[a,b];return rdp3(P.slice(0,mi+1),tol).slice(0,-1).concat(rdp3(P.slice(mi),tol));}
@@ -185,7 +180,7 @@ function buildCoping(){
   $('#copCnt').textContent=state.cop.runs.length?String(state.cop.runs.length):'';
 }
 let hovered=-1;
-function setHover(i){if(i===hovered)return;hovered=i;disposeGroup(hoverGroup);if(i>=0&&edgeSet()[i]){const m=tubeFor(edgeSet()[i],.9,0,hoverMat);if(m){m.castShadow=false;hoverGroup.add(m);}}renderer.domElement.style.cursor=i>=0?'pointer':'';}
+function setHover(i){if(i===hovered)return;hovered=i;disposeGroup(hoverGroup);if(i>=0&&edgeSet()[i]){const fil=state.ui.etool==='fillet',on=fil&&filOn(edgeSet()[i]),S=!fil?[i]:on?FCANDS.map((c,k)=>k).filter(k=>{const o=filOn(FCANDS[k]);return o&&filId(o)===filId(on);}):edgeString(i).filter(k=>!filOn(FCANDS[k]));for(const k of S){const m=tubeFor(edgeSet()[k],.9,0,hoverMat);if(m){m.castShadow=false;hoverGroup.add(m);}}}renderer.domElement.style.cursor=i>=0?'pointer':'';}
 function toggleRun(ci){
   const k=state.cop.runs.findIndex(r=>r.ci===ci);const c=CANDS[ci];
   const key=c?c.fa+'/'+c.fb:'';state.cop.skip=(state.cop.skip||[]).filter(s=>s!==key);
@@ -199,7 +194,7 @@ let cpMeshes=[];
 const eul=o=>new THREE.Euler((o.rx||0)*Math.PI/180,(o.ry||0)*Math.PI/180,(o.rz||0)*Math.PI/180,'YXZ');
 function updateGhost(){
   disposeGroup(ghostGroup);cpMeshes=[];if(!state)return;
-  const all=state.ui.showCut,sel=state.ui.view==='framing'&&!all?null:state.ui.sel;
+  const all=state.ui.showCut,sel=(state.ui.view==='framing'||state.ui.tab==='coping')&&!all?null:state.ui.sel; // while picking edges, no see-through shape in the way
   for(const op of state.ops){
     const isSel=op.uid===sel;if(!(all||isSel)||!op.on||op.type==='fillet')continue;
     const col=new THREE.Color(css(op.mode==='add'||op.mode==='fill'?'--add':'--sub'));

@@ -1,13 +1,13 @@
 /* ---------- after geometry ---------- */
 function afterResult(){
   ghostGroup.position.y=(RES&&RES.lift)||0;
-  buildRampMesh();CANDS=candidates();FCANDS=filletCands();
+  followEdges();buildRampMesh();CANDS=candidates();FCANDS=filletCands();
   if(state.autoLip){state.autoLip=false;autoLips();}
   matchRuns();buildEdges();buildCoping();setHover(-1);
   framingDirty=true;
   if(state.ui.view==='framing'||state.ui.tab==='build'){ensureFraming();buildFrameMeshes();}
   const b=RES.bbox;$('#dims').textContent=`${fft(b[3]-b[0])} long × ${fft(b[5]-b[2])} wide × ${fft(b[4])} tall`;
-  if(state.ui.tab!=='shape')refreshTab();
+  if(state.ui.tab==='coping'&&state.ui.etool==='fillet'&&(filDrag||body.contains(document.activeElement)&&document.activeElement.type==='number'))filNotes();else if(state.ui.tab!=='shape')refreshTab();
   if(pendingFit){pendingFit=false;fitView();}
   if(vrHook.result)vrHook.result();
 }
@@ -44,7 +44,6 @@ function setP(path,v){const[o,k]=resolve(path);o[k]=v;}
 function resolve(path){const p=path.split('.');let o,i;if(p[0]==='op'){o=state.ops.find(x=>x.uid==p[1]);i=2;}else{o=state[p[0]];i=1;}for(;i<p.length-1;i++)o=o[p[i]];return[o,p[p.length-1]];}
 function opSummary(op){
   const md={sub:'subtract',add:'add',cut:'cut above',fill:'fill below'}[op.mode];
-  if(op.type==='fillet')return filletLost(op)?'edge moved · pick it again in Edges':`round an edge · R ${fin(op.r)}`;
   if(op.type==='cyl')return`${md} · R ${fin(op.r)} × ${fin(op.len)}`;
   if(op.type==='cone')return`${md} · R ${fin(op.r1)}→${fin(op.r2)} · H ${fin(op.h)}`;
   if(op.type==='bowl')return`${md} · flat R ${fin(op.r)} · curve ${fin(op.R)} · H ${fin(op.h)}`;
@@ -77,7 +76,7 @@ function shapeTab(){
     ${state.stock.liftOn?fld(s+'.lift','Room under skin',{min:1.5,max:12})+`<p class="note">The whole design is lifted until its lowest point leaves this much room under the skin. 3½″ matches a floor framed with 2×4s on edge, so the ramp can run out flush into it. This frame stands on 1½″ plates, so 5″ is what leaves room for full-depth 2×4 blocking at the lowest point.${RES&&RES.lift>0.01?' Lifted '+fin(RES.lift)+' now.':RES?' Nothing needs lifting right now.':''}</p>`:''}</section>
   <section class="sec"><div class="sechead"><h3>Operations</h3><small>applied top to bottom</small></div>
     <div class="adds">${['cyl','cone','bowl','nurbs','box'].map(k=>`<button type="button" data-add="${k}">${ICON[k]}<span>${k==='nurbs'?'NURBS':TYPE_NAMES[k]}</span></button>`).join('')}</div>
-    ${state.ops.length?`<ol class="ops">${state.ops.map(opCard).join('')}</ol>`:'<div class="empty">No operations yet. Add a cylinder, cone, NURBS surface or box to carve the stock.</div>'}
+    ${state.ops.some(o=>!isFil(o))?`<ol class="ops">${state.ops.filter(o=>!isFil(o)).map(opCard).join('')}</ol>${state.ops.some(isFil)?`<p class="note">Then ${filGroups().length} edge${filGroups().length>1?'s are':' is'} rounded. Those are under Edges → Fillet.</p>`:''}`:'<div class="empty">No operations yet. Add a cylinder, cone, NURBS surface or box to carve the stock.</div>'}
   </section>`;
 }
 function opCard(op){
@@ -90,7 +89,7 @@ function opCard(op){
 }
 function opBody(op){
   const p='op.'+op.uid;
-  if(op.type==='fillet')return`<input class="opname" data-name="${op.uid}" value="${esc(op.name)}" placeholder="Fillet name" aria-label="Name">${fld(p+'.r','Radius',{min:.5,max:120})}<p class="note">${filletLost(op)?'The edge this fillet was on has moved or gone. Delete it and pick the edge again in the Edges tab.':'Rounds one edge with a ball of this radius rolled along it, touching both faces. It works on the shape made by everything above it in the list, so keep fillets at the bottom.'}</p>`;const modes=op.type==='nurbs'?[['cut','Cut above'],['fill','Fill below']]:op.type==='bowl'?[['sub','Bowl, cut in'],['add','Mound, added on']]:[['sub','Subtract'],['add','Add']];
+  const modes=op.type==='nurbs'?[['cut','Cut above'],['fill','Fill below']]:op.type==='bowl'?[['sub','Bowl, cut in'],['add','Mound, added on']]:[['sub','Subtract'],['add','Add']];
   let h=`<input class="opname" data-name="${op.uid}" value="${esc(op.name)}" placeholder="${typeName(op)} name" aria-label="Name">
   <div class="seg" role="group" aria-label="Mode">${modes.map(([k,l])=>`<button type="button" data-mode="${k}" class="${op.mode===k?'on':''}">${l}</button>`).join('')}</div>
   <p class="note">In the view, pick Move, Turn or Stretch and drag the handles. Tap a see-through shape in the view to pick it.</p>`;
@@ -129,12 +128,7 @@ function ptEditor(op){
 function copingTab(){
   const runs=state.cop.runs;
   const fil=state.ui.etool==='fillet',tools=`<div class="seg" role="group" aria-label="Edge tool"><button type="button" data-etool="coping" class="${fil?'':'on'}">Coping</button><button type="button" data-etool="fillet" class="${fil?'on':''}">Fillet</button></div>`;
-  if(fil){const F=state.ops.filter(o=>o.type==='fillet');
-    return `<section class="sec">${tools}<div class="sechead"><h3>Fillets</h3><small>${FCANDS.length} pickable edges</small></div>
-    <p class="note">Tap any edge in the view to round it. An edge that sticks out is rolled over, like a lip you can roll in on. An inside corner is filled with a curve, like a transition between a wall and a floor.</p>
-    ${F.length?`<ul class="runs">${F.map((op,i)=>`<li class="run fil ${filletLost(op)?'lost':''}"><span class="sw"></span><span class="rl"><b>${esc(op.name||'Fillet '+(i+1))}</b><span>${filletLost(op)?'Edge moved. Remove it and pick the edge again.':''}</span>${filletLost(op)?'':fld('op.'+op.uid+'.r','Radius',{min:.5,max:120})}</span><span></span><button type="button" class="ib" data-rmfil="${op.uid}" aria-label="Remove">${ICON.del}</button></li>`).join('')}</ul>`
-      :'<div class="empty">No fillets yet. Tap an edge in the view.</div>'}
-    <p class="note">A roll narrower than about 14″ is framed as part of the surface next to it. A wider one gets its own module.</p></section>`;}
+  if(fil)return filletTab(tools);
   return `<section class="sec">${tools}<div class="sechead"><h3>Coping runs</h3><small>${CANDS.length} pickable edges</small></div>
     <p class="note">Blue lines in the view are convex edges that can take coping. Tap one to add it; tap again to remove it.</p>
     <div class="row"><button type="button" class="sbtn primary" data-cop="auto">Pick the lips for me</button><button type="button" class="sbtn" data-cop="clear">Clear all</button></div>

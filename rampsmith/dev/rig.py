@@ -11,7 +11,7 @@ window.RS={get FR(){return FR},get RES(){return RES},get state(){return state},e
  preset(k){RES=null;FR=null;framingDirty=true;loadPreset(k);state.ui.tab='build';afterLoad(false);},
  dump(){return JSON.parse(snapshot())},
  view(v){state.ui.view=v;syncView();},redraw(){buildFrameMeshes();},hide(re){for(const o of frameGroup.children)o.visible=true;},
- partsDXF,buildTab,vrEnter,vrDrawMenu,vrExit,get M(){return VR.M},stickCSV,solidVol,bbOf,VR,PRESETS,frameGroup,get part(){return state.ui.part},dress:window.RSX};
+ chainMid,filGroups,edgeString,get FCANDS(){return FCANDS},get CANDS(){return CANDS},partsDXF,buildTab,vrEnter,vrDrawMenu,vrExit,get M(){return VR.M},stickCSV,solidVol,bbOf,VR,PRESETS,frameGroup,get part(){return state.ui.part},dress:window.RSX};
 """
 def html(path=None):
     p = Path(path) if path else HERE.parent / 'index.html'
@@ -46,4 +46,7 @@ class Page:
         if js: self.pg.evaluate(js)
         self.pg.evaluate('([c,t])=>{RS.camera.position.set(...c);RS.controls.target.set(...t);RS.controls.update()}', [cam, tgt])
         self.pg.wait_for_timeout(700); self.pg.query_selector('#view').screenshot(path=out)
+    def edge(self, i):
+        """where the middle of pickable fillet edge i is on the screen"""
+        return self.pg.evaluate("""i=>{const m=RS.chainMid(RS.FCANDS[i]),v=new RS.THREE.Vector3(m[0],m[1]+(RS.RES.lift||0),m[2]).project(RS.camera),r=document.querySelector('#view canvas').getBoundingClientRect();return[r.left+(v.x+1)/2*r.width,r.top+(1-v.y)/2*r.height]}""", i)
     def close(self): self.b.close(); self.pw.stop()

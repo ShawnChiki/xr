@@ -347,17 +347,16 @@ function finalize(polys, merge) {
   faces.forEach((f, fi) => { const L = f.ids.length; for (let i = 0; i < L; i++) { const o = emap.get(f.ids[(i + 1) % L] * NV + f.ids[i]); if (o !== undefined && (faces[o].fid === f.fid || mg[f.fid] === faces[o].fid || mg[faces[o].fid] === f.fid)) { const a = find(fi), b = find(o); if (a !== b) par[a] = b; } } });
   const tcomp = new Int32Array(tface.length); for (let t = 0; t < tface.length; t++) tcomp[t] = find(tface[t]);
   const COS_FEAT = Math.cos(12 * Math.PI / 180), segs = [];
-  faces.forEach(f => {
-    const L = f.ids.length;
-    for (let i = 0; i < L; i++) {
-      const a = f.ids[i], b = f.ids[(i + 1) % L]; if (a > b) continue;
-      const o = emap.get(b * NV + a); if (o === undefined) continue;
-      const g = faces[o]; if (g.fid === f.fid || dot(f.n, g.n) > COS_FEAT) continue;
-      const convex = dot(f.n, sub(g.c, pt(a))) < -1e-3;
-      const [A, B] = f.fid < g.fid ? [f, g] : [g, f];
-      segs.push({ a, b, fa: A.fid, fb: B.fid, nA: A.n, nB: B.n, key: A.fid + '|' + B.fid, convex });
-    }
-  });
+  // corners that landed a hair apart count as one here, and each stretch is taken once, so an edge walks as one unbroken line
+  const wcell = new Map(), weld = new Int32Array(NV), W = .02;
+  for (let i = 0; i < NV; i++) { const x = P[3 * i], y = P[3 * i + 1], z = P[3 * i + 2], X = Math.round(x / W), Y = Math.round(y / W), Z = Math.round(z / W); let hit = -1;
+    for (let a = -1; a < 2 && hit < 0; a++) for (let b = -1; b < 2 && hit < 0; b++) for (let c = -1; c < 2; c++) { const q = wcell.get(ck(X + a, Y + b, Z + c)); if (q !== undefined && Math.abs(P[3 * q] - x) + Math.abs(P[3 * q + 1] - y) + Math.abs(P[3 * q + 2] - z) < .01) { hit = q; break; } }
+    if (hit < 0) wcell.set(ck(X, Y, Z), hit = i); weld[i] = hit; }
+  const wmap = new Map(), taken = new Set(); faces.forEach((f, fi) => { const L = f.ids.length; for (let i = 0; i < L; i++) { const a = weld[f.ids[i]], b = weld[f.ids[(i + 1) % L]]; if (a !== b) { const k = a * NV + b, l = wmap.get(k); if (l) l.push(fi); else wmap.set(k, [fi]); } } });
+  for (const [k, l] of wmap) { const a = Math.floor(k / NV), b = k % NV, m = wmap.get(b * NV + a); if (!m) continue;
+    for (const fi of l) for (const gi of m) { const f = faces[fi], g = faces[gi]; if (f.fid >= g.fid || dot(f.n, g.n) > COS_FEAT) continue; const key = f.fid + '|' + g.fid, once = Math.min(a, b) + '_' + Math.max(a, b) + '|' + key; if (taken.has(once)) continue; taken.add(once);
+      const d = sub(pt(b), pt(a)), t = dot(cross(f.n, g.n), d); // f runs along this edge from a to b
+      segs.push({ a, b, fa: f.fid, fb: g.fid, nA: f.n, nB: g.n, key, convex: t > 0 }); } }
   const groups = new Map();
   for (const s of segs) { let g = groups.get(s.key); if (!g) groups.set(s.key, g = []); g.push(s); }
   const COS_TURN = Math.cos(50 * Math.PI / 180), chains = [];
@@ -426,136 +425,12 @@ function finalize(polys, merge) {
   for (let i = 0; i < pos.length; i += 3) for (let k = 0; k < 3; k++) { if (pos[i + k] < bb[k]) bb[k] = pos[i + k]; if (pos[i + k] > bb[k + 3]) bb[k + 3] = pos[i + k]; }
   return { pos: new Float32Array(pos), nor: new Float32Array(nor), tfid: new Int32Array(tfid), tcomp, chains, bchains, bbox: bb, overhang, faces: faces.length };
 }
-/* ---------- fillets: a ball of the given radius rolled along an edge, tangent to both faces ---------- */
-function closestOnTri(p, a, b, c) {
-  const ab = sub(b, a), ac = sub(c, a), ap = sub(p, a), d1 = dot(ab, ap), d2 = dot(ac, ap);
-  if (d1 <= 0 && d2 <= 0) return a;
-  const bp = sub(p, b), d3 = dot(ab, bp), d4 = dot(ac, bp); if (d3 >= 0 && d4 <= d3) return b;
-  const vc = d1 * d4 - d3 * d2; if (vc <= 0 && d1 >= 0 && d3 <= 0) { const v = d1 / (d1 - d3); return [a[0] + ab[0] * v, a[1] + ab[1] * v, a[2] + ab[2] * v]; }
-  const cp = sub(p, c), d5 = dot(ab, cp), d6 = dot(ac, cp); if (d6 >= 0 && d5 <= d6) return c;
-  const vb = d5 * d2 - d1 * d6; if (vb <= 0 && d2 >= 0 && d6 <= 0) { const w = d2 / (d2 - d6); return [a[0] + ac[0] * w, a[1] + ac[1] * w, a[2] + ac[2] * w]; }
-  const va = d3 * d6 - d5 * d4; if (va <= 0 && (d4 - d3) >= 0 && (d5 - d6) >= 0) { const w = (d4 - d3) / ((d4 - d3) + (d5 - d6)); return [b[0] + (c[0] - b[0]) * w, b[1] + (c[1] - b[1]) * w, b[2] + (c[2] - b[2]) * w]; }
-  const den = 1 / (va + vb + vc), v = vb * den, w = vc * den; return [a[0] + ab[0] * v + ac[0] * w, a[1] + ab[1] * v + ac[1] * w, a[2] + ab[2] * v + ac[2] * w];
-}
-function faceTris(polys, fid, bb, reach) {
-  const T = [];
-  for (const p of polys) { if (p.fid !== fid) continue; const v = p.v; let ok = false;
-    for (const q of v) if (q[0] > bb[0] - reach && q[0] < bb[3] + reach && q[1] > bb[1] - reach && q[1] < bb[4] + reach && q[2] > bb[2] - reach && q[2] < bb[5] + reach) { ok = true; break; }
-    if (!ok) continue; for (let i = 1; i < v.length - 1; i++) T.push([v[0], v[i], v[i + 1]]); }
-  return T;
-}
-function closestOn(T, p) { let best = null, bd = 1e18; for (const t of T) { const q = closestOnTri(p, t[0], t[1], t[2]), dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2], d = dx * dx + dy * dy + dz * dz; if (d < bd) { bd = d; best = q; } } return best; }
-function insideSolid(polys, p) { // ray cast along a skew direction, counting crossings
-  const D = [.3713, .5571, .7428]; let c = 0;
-  for (const q of polys) { const n = q.plane.n, den = dot(n, D); if (Math.abs(den) < 1e-9) continue; const t = (q.plane.w - dot(n, p)) / den; if (t <= 1e-7) continue;
-    const x = [p[0] + D[0] * t, p[1] + D[1] * t, p[2] + D[2] * t], v = q.v; let inside = true;
-    for (let i = 0; i < v.length; i++) { const a = v[i], b = v[(i + 1) % v.length]; if (dot(cross(sub(b, a), sub(x, a)), n) < -1e-9) { inside = false; break; } }
-    if (inside) c++; }
-  return (c & 1) === 1;
-}
-function joinChain(chains, ch) { // an edge that the mesh split at a junction still continues the same corner: follow it
-  if (ch.closed) return ch;
-  let pts = Array.from(ch.pts), nA = Array.from(ch.nA), nB = Array.from(ch.nB), len = ch.len; const used = new Set([ch]);
-  const P = (a, i) => [a[3 * i], a[3 * i + 1], a[3 * i + 2]], near = (a, b) => Math.abs(a[0] - b[0]) + Math.abs(a[1] - b[1]) + Math.abs(a[2] - b[2]) < .06;
-  const rev = c => { const n = c.pts.length / 3, o = { pts: [], nA: [], nB: [] }; for (let i = n - 1; i >= 0; i--) for (const k of ['pts', 'nA', 'nB']) o[k].push(c[k][3 * i], c[k][3 * i + 1], c[k][3 * i + 2]); return o; };
-  for (let g = 0; g < 16; g++) { let grew = false;
-    for (const c of chains) { if (used.has(c) || c.closed || c.fa !== ch.fa || c.fb !== ch.fb || c.convex !== ch.convex) continue;
-      const n = pts.length / 3, m = c.pts.length / 3, s0 = P(pts, 0), e0 = P(pts, n - 1), c0 = P(c.pts, 0), c1 = P(c.pts, m - 1);
-      const tail = nrm(sub(e0, P(pts, n - 2))), head = nrm(sub(P(pts, 1), s0)), cf = nrm(sub(P(c.pts, 1), c0)), cl = nrm(sub(c1, P(c.pts, m - 2)));
-      let o = null, at = 0;
-      if (near(e0, c0) && dot(tail, cf) > .64) { o = c; at = 1; } else if (near(e0, c1) && dot(tail, cl) < -.64) { o = rev(c); at = 1; }
-      else if (near(s0, c1) && dot(head, cl) > .64) { o = c; at = -1; } else if (near(s0, c0) && dot(head, cf) < -.64) { o = rev(c); at = -1; }
-      if (!o) continue; used.add(c); len += c.len; grew = true;
-      if (at > 0) { pts = pts.concat(Array.from(o.pts).slice(3)); nA = nA.concat(Array.from(o.nA).slice(3)); nB = nB.concat(Array.from(o.nB).slice(3)); }
-      else { const k = o.pts.length - 3; pts = Array.from(o.pts).slice(0, k).concat(pts); nA = Array.from(o.nA).slice(0, k).concat(nA); nB = Array.from(o.nB).slice(0, k).concat(nB); } }
-    if (!grew) break; }
-  if (used.size === 1) return ch;
-  const n = pts.length / 3, a = P(pts, 0), b = P(pts, n - 1), closed = n > 3 && near(a, b), ab = sub(b, a), l2 = dot(ab, ab); let dev = 0;
-  for (let i = 1; i < n - 1; i++) { const w = sub(P(pts, i), a), t = l2 > 1e-9 ? dot(w, ab) / l2 : 0; dev = Math.max(dev, vlen(sub(w, [ab[0] * t, ab[1] * t, ab[2] * t]))); }
-  return Object.assign({}, ch, { pts, nA, nB, len, closed, curved: closed || dev > .75 });
-}
-function filletTool(polys, snap, op, d, types) {
-  const E = op.edge; if (!E) return null; const r = Math.max(.25, +op.r || 0);
-  let ch = null, bd = 24 * 24;
-  for (const c of snap.chains) { if (c.fa !== E.fa || c.fb !== E.fb) continue; let m = 1e18; for (let i = 3; i < c.pts.length; i += 3) { const a0 = [c.pts[i - 3], c.pts[i - 2], c.pts[i - 1]], dv = [c.pts[i] - a0[0], c.pts[i + 1] - a0[1], c.pts[i + 2] - a0[2]], w = sub(E.mid, a0), l2 = dot(dv, dv), tt = l2 > 0 ? Math.max(0, Math.min(1, dot(w, dv) / l2)) : 0, q = (w[0] - dv[0] * tt) ** 2 + (w[1] - dv[1] * tt) ** 2 + (w[2] - dv[2] * tt) ** 2; if (q < m) m = q; } if (m < bd) { bd = m; ch = c; } }
-  if (!ch) return null; ch = joinChain(snap.chains, ch);
-  const add = (a, b) => [a[0] + b[0], a[1] + b[1], a[2] + b[2]], mul = (a, k) => [a[0] * k, a[1] * k, a[2] * k];
-  const s = ch.convex ? 1 : -1, N0 = ch.pts.length / 3, pt = i => [ch.pts[3 * i], ch.pts[3 * i + 1], ch.pts[3 * i + 2]];
-  const closed = ch.closed, NV = closed ? N0 - 1 : N0;
-  // stations: every bend of the edge, and at least one every 6 inches
-  const keep = [0]; let acc = 0, lastDir = null;
-  for (let i = 1; i < NV; i++) { const a = pt(i - 1), b = pt(i), dv = sub(b, a), l = vlen(dv); acc += l; const nx = i + 1 < N0 ? nrm(sub(pt(i + 1), b)) : null, cur = l > 1e-9 ? mul(dv, 1 / l) : lastDir;
-    const bend = nx && cur ? dot(nx, cur) < 0.99995 : false; if (i === NV - 1 && !closed || bend && acc > .2 || acc >= 6) { keep.push(i); acc = 0; } lastDir = cur; }
-  if (keep.length < 2) return null; if (closed && keep.length < 3) return null;
-  const bb = [1e18, 1e18, 1e18, -1e18, -1e18, -1e18]; for (let i = 0; i < N0; i++) { const p = pt(i); for (let k = 0; k < 3; k++) { if (p[k] < bb[k]) bb[k] = p[k]; if (p[k] > bb[k + 3]) bb[k + 3] = p[k]; } }
-  const reach = Math.min(120, r * 5 + 4), TA = faceTris(polys, ch.fa, bb, reach), TB = faceTris(polys, ch.fb, bb, reach); if (!TA.length || !TB.length) return null;
-  const K = keep.length, st = [];
-  for (let q = 0; q < K; q++) { const i = keep[q], P = pt(i); let t;
-    if (closed) t = nrm(sub(pt(keep[(q + 1) % K]), pt(keep[(q + K - 1) % K]))); else t = nrm(sub(pt(keep[Math.min(K - 1, q + 1)]), pt(keep[Math.max(0, q - 1)])));
-    const nA = nrm([ch.nA[3 * i], ch.nA[3 * i + 1], ch.nA[3 * i + 2]]), nB = nrm([ch.nB[3 * i], ch.nB[3 * i + 1], ch.nB[3 * i + 2]]);
-    let dA = nrm(cross(nA, t)); if (s * dot(dA, nB) > 0) dA = mul(dA, -1); let dB = nrm(cross(nB, t)); if (s * dot(dB, nA) > 0) dB = mul(dB, -1);
-    let phi = Math.acos(Math.max(-1, Math.min(1, dot(dA, dB)))); phi = Math.max(.3, Math.min(Math.PI - .05, phi));
-    let b = add(dA, dB); b = vlen(b) > 1e-6 ? nrm(b) : mul(nrm(add(nA, nB)), -s); const e2 = nrm(cross(t, b));
-    let C = add(P, mul(b, r / Math.sin(phi / 2))), QA = null, QB = null, uA, uB, rA = 0, rB = 0;
-    for (let it = 0; it < 6; it++) { QA = closestOn(TA, C); QB = closestOn(TB, C); uA = sub(C, QA); rA = vlen(uA); uB = sub(C, QB); rB = vlen(uB); if (rA < 1e-6 || rB < 1e-6) break; uA = mul(uA, 1 / rA); uB = mul(uB, 1 / rB);
-      const eA = r - rA, eB = r - rB; if (Math.abs(eA) + Math.abs(eB) < 2e-4 || it === 5) break;
-      const a11 = dot(uA, b), a12 = dot(uA, e2), a21 = dot(uB, b), a22 = dot(uB, e2), det = a11 * a22 - a12 * a21; if (Math.abs(det) < 1e-5) break;
-      let x = (eA * a22 - a12 * eB) / det, y = (a11 * eB - a21 * eA) / det; const sl = Math.hypot(x, y); if (sl > r) { x *= r / sl; y *= r / sl; } C = add(C, add(mul(b, x), mul(e2, y))); }
-    if (!(Math.abs(rA - r) < r * .08 && Math.abs(rB - r) < r * .08)) { // fall back to flat-face tangency
-      const dd = r / Math.tan(phi / 2); C = add(P, mul(b, r / Math.sin(phi / 2))); QA = add(P, mul(dA, dd)); QB = add(P, mul(dB, dd)); uA = mul(nA, -s); uB = mul(nB, -s); rA = rB = r; }
-    st.push({ P, t, C, QA, QB, uA, uB, phi, dT: Math.max(vlen(sub(QA, P)), vlen(sub(QB, P))) });
-  }
-  const phis = st.map(x => x.phi).sort((a, b) => a - b), phm = phis[phis.length >> 1], arcLen = r * (Math.PI - phm), n = Math.max(5, Math.min(28, Math.ceil((Math.PI - phm) / (2 * Math.acos(Math.max(0, 1 - .04 / r))))));
-  let dMax = 0; for (const x of st) if (x.dT > dMax) dMax = x.dT; const m = Math.max(.75, .15 * dMax);
-  const ringOf = x => { const R = [x.QA], a = sub(x.QA, x.C), bq = sub(x.QB, x.C), la = vlen(a), lb = vlen(bq), ah = mul(a, 1 / la), bh = mul(bq, 1 / lb), th = Math.acos(Math.max(-1, Math.min(1, dot(ah, bh)))), sn = Math.sin(th);
-    for (let k = 1; k < n; k++) { const f = k / n, w1 = sn > 1e-4 ? Math.sin((1 - f) * th) / sn : 1 - f, w2 = sn > 1e-4 ? Math.sin(f * th) / sn : f, l = la + (lb - la) * f; R.push(add(x.C, mul(add(mul(ah, w1), mul(bh, w2)), l))); }
-    R.push(x.QB, sub(x.QB, mul(x.uB, m)), sub(x.P, mul(add(x.uA, x.uB), m / Math.max(.2, 1 + dot(x.uA, x.uB)))), sub(x.QA, mul(x.uA, m))); return R; };
-  let rings = st.map(ringOf);
-  const hx = d.stock.L / 2, hz = d.stock.W / 2, sideFid = p => Math.abs(p[0] + hx) < .03 ? 0 : Math.abs(p[0] - hx) < .03 ? 1 : Math.abs(p[1]) < .03 ? 2 : Math.abs(p[2] + hz) < .03 ? 4 : Math.abs(p[2] - hz) < .03 ? 5 : -1;
-  const base = op.uid * 16; let cap0 = base + 2, cap1 = base + 2;
-  if (!closed) { const f0 = sideFid(st[0].P), f1 = sideFid(st[K - 1].P), ext = Math.min(30, dMax + m + .5);
-    // Past each end: is there a wall of material standing in the way, or open air? A cut runs on through open air so no nub is left
-    // where the next face crosses at an angle; a fill runs on into a wall so no gap is left in the corner.
-    const wallAt = (x, dir) => { const air = nrm(add(x.uA, x.uB)), q = add(add(x.P, mul(x.t, dir * .6)), mul(air, -.5 * s)); return insideSolid(polys, q); };
-    const w0 = wallAt(st[0], -1), w1 = wallAt(st[K - 1], 1);
-    if (s > 0 ? !w0 : w0) rings.unshift(rings[0].map(p => sub(p, mul(st[0].t, ext)))); else if (s < 0 && f0 >= 0) cap0 = f0;
-    if (s > 0 ? !w1 : w1) rings.push(rings[rings.length - 1].map(p => add(p, mul(st[K - 1].t, ext)))); else if (s < 0 && f1 >= 0) cap1 = f1; }
-  const M = rings[0].length, tris = [], NR = rings.length;
-  for (let q = 0; q < (closed ? NR : NR - 1); q++) { const R0 = rings[q], R1 = rings[(q + 1) % NR];
-    for (let j = 0; j < M; j++) { const j2 = (j + 1) % M, fid = j < n ? base : base + 1, a = R0[j], b = R0[j2], c = R1[j2], e = R1[j]; tris.push([[a, b, c], fid], [[a, c, e], fid]); } }
-  if (!closed) { const R0 = rings[0], R1 = rings[NR - 1], pv = M - 2;
-    for (let j = 0; j < M; j++) { const j2 = (j + 1) % M; if (j === pv || j2 === pv) continue; tris.push([[R0[pv], R0[j2], R0[j]], cap0], [[R1[pv], R1[j], R1[j2]], cap1]); } }
-  let vol = 0; for (const [t] of tris) vol += dot(t[0], cross(t[1], t[2]));
-  const P = []; for (const [t, fid] of tris) { const p = mkPoly(vol < 0 ? [t[0], t[2], t[1]] : t, fid); if (p) P.push(p); }
-  if (P.length < 8) return null;
-  // what the new face is for the framing: a short roll joins the neighbouring surface; a wide one is a surface of its own
-  let yA = 0, yB = 0; for (let i = 0; i < N0; i++) { yA += ch.nA[3 * i + 1]; yB += ch.nB[3 * i + 1]; } yA /= N0; yB /= N0;
-  const curvy = fid => { const o = types[fid >> 4]; return o && (fid & 15) === 0 && o !== 'box' ? 1 : 0; };
-  let target = null;
-  if (arcLen < 14) { const okA = yA >= .3, okB = yB >= .3; if (okA !== okB) target = okA ? ch.fa : ch.fb; else if (curvy(ch.fa) !== curvy(ch.fb)) target = curvy(ch.fa) ? ch.fa : ch.fb; else target = yA >= yB ? ch.fa : ch.fb; }
-  const p0 = st[0].P, p1 = st[K - 1].P, info = { uid: op.uid, convex: ch.convex, len: ch.len, arc: arcLen, mid: st[K >> 1].P };
-  if (!ch.curved && !closed) { const dv = [p1[0] - p0[0], 0, p1[2] - p0[2]]; if (vlen(dv) > 3) info.dir = nrm(dv); }
-  else { let sx = 0, sz = 0, sxx = 0, szz = 0, sxz = 0, sx3 = 0, sz3 = 0, sxzz = 0, sxxz = 0, y0 = 1e9, y1 = -1e9; const nn = st.length;
-    for (const x of st) { const X = x.P[0], Z = x.P[2]; sx += X; sz += Z; if (x.P[1] < y0) y0 = x.P[1]; if (x.P[1] > y1) y1 = x.P[1]; }
-    const mx = sx / nn, mz = sz / nn; for (const x of st) { const X = x.P[0] - mx, Z = x.P[2] - mz; sxx += X * X; szz += Z * Z; sxz += X * Z; sx3 += X * X * X; sz3 += Z * Z * Z; sxzz += X * Z * Z; sxxz += X * X * Z; }
-    const det = sxx * szz - sxz * sxz; if (Math.abs(det) > 1e-6 && y1 - y0 < 1.5) { const b1 = .5 * (sx3 + sxzz), b2 = .5 * (sz3 + sxxz), cx = (b1 * szz - b2 * sxz) / det, cz = (b2 * sxx - b1 * sxz) / det, R = Math.sqrt(cx * cx + cz * cz + (sxx + szz) / nn);
-      let err = 0; for (const x of st) err = Math.max(err, Math.abs(Math.hypot(x.P[0] - mx - cx, x.P[2] - mz - cz) - R)); if (err < .6) info.circ = [cx + mx, cz + mz]; } }
-  return { P, mode: s > 0 ? 'sub' : 'union', target, info };
-}
 function runJob(d) {
   const t0 = Date.now();
   // with a floor frame asked for, the stock runs on below the ground so the lowest surface can be found and everything raised to clear it
   const want = Math.max(0, +d.minY || 0), pad = want > 0 ? want + 12 : 0;
   let polys = pad ? orientOut(boxLocal(d.stock.L, d.stock.H + pad, d.stock.W)).map(f => mkPoly(f.v.map(v => [v[0], v[1] + (d.stock.H - pad) / 2, v[2]]), f.k)).filter(Boolean) : stockPolys(d.stock);
-  const merge = {}, fillets = [], types = {}; for (const op of d.ops) types[op.uid] = op.type;
-  for (let i = 0; i < d.ops.length; i++) { const op = d.ops[i];
-    if (op.type === 'fillet') { // neighbouring fillets in the list are all rolled on the shape as it stood before the first of them
-      let j = i; while (j < d.ops.length && d.ops[j].type === 'fillet') j++;
-      const snap = finalize(polys, merge), src = polys;
-      for (let k = i; k < j; k++) { let f = null; try { f = filletTool(src, snap, d.ops[k], d, types); } catch (e) { f = null; if (d.debug) throw e; }
-        if (!f) { fillets.push({ uid: d.ops[k].uid, lost: true }); continue; }
-        polys = csg(polys, f.P, f.mode); if (f.target != null) merge[d.ops[k].uid * 16] = f.target; fillets.push(f.info); }
-      i = j - 1; continue; }
+  for (const op of d.ops) { if (op.type === 'fillet') continue;
     const P = opPolys(op, d.stock.H); if (!P.length) continue;
     polys = csg(polys, P, (op.mode === 'add' || op.mode === 'fill') ? 'union' : 'sub');
   }
@@ -563,22 +438,25 @@ function runJob(d) {
   // anything added stays inside the stock's footprint and above the ground: what hangs outside or below is sawn off
   const slab = (lo, hi, fid) => orientOut(boxLocal(hi[0] - lo[0], hi[1] - lo[1], hi[2] - lo[2])).map(f => mkPoly(f.v.map(v => [v[0] + (lo[0] + hi[0]) / 2, v[1] + (lo[1] + hi[1]) / 2, v[2] + (lo[2] + hi[2]) / 2]), fid)).filter(Boolean);
   const ext = () => { const b = [1e9, 1e9, 1e9, -1e9, -1e9, -1e9]; for (const p of polys) for (const v of p.v) for (let k = 0; k < 3; k++) { if (v[k] < b[k]) b[k] = v[k]; if (v[k] > b[k + 3]) b[k + 3] = v[k]; } return b; };
-  let trimmed = false;
-  { const hx = d.stock.L / 2, hz = d.stock.W / 2, e = 1e-4, S = stockPolys(d.stock), fidOf = (ax, sg) => { for (const p of S) if (p.plane.n[ax] * sg > .9) return p.fid; return 0; };
+  let trimmed = false; const trim = () => { const hx = d.stock.L / 2, hz = d.stock.W / 2, e = 1e-4, S = stockPolys(d.stock), fidOf = (ax, sg) => { for (const p of S) if (p.plane.n[ax] * sg > .9) return p.fid; return 0; };
     let b = ext(); const lo = [b[0] - 9, b[1] - 9, b[2] - 9], hi = [b[3] + 9, b[4] + 9, b[5] + 9];
     if (b[0] < -hx - e) { polys = csg(polys, slab(lo, [-hx, hi[1], hi[2]], fidOf(0, -1)), 'sub'); trimmed = true; }
     if (b[3] > hx + e) { polys = csg(polys, slab([hx, lo[1], lo[2]], hi, fidOf(0, 1)), 'sub'); trimmed = true; }
     if (b[2] < -hz - e) { polys = csg(polys, slab(lo, [hi[0], hi[1], -hz], fidOf(2, -1)), 'sub'); trimmed = true; }
     if (b[5] > hz + e) { polys = csg(polys, slab([lo[0], lo[1], hz], hi, fidOf(2, 1)), 'sub'); trimmed = true; }
-    if (!pad && b[1] < -e) { polys = csg(polys, slab(lo, [hi[0], 0, hi[2]], 2), 'sub'); trimmed = true; } }
+    if (!pad && b[1] < -e) { polys = csg(polys, slab(lo, [hi[0], 0, hi[2]], 2), 'sub'); trimmed = true; } };
+  trim();
   let dropped = 0; const keep = () => { if (d.stock.pieces === 'all') return; const k = keepBiggest(polys); polys = k.polys; dropped = Math.max(dropped, k.dropped); };
   keep();
-  if (pad) { let lo = 1e9; for (const p of polys) { if (p.plane.n[1] < .25) continue; for (const v of p.v) if (v[1] < lo) lo = v[1]; }
+  // the fillets come last, on the finished shape. Their edges are the ones that shape had before any was rounded, and go back to the app so each can be picked again
+  const some = d.ops.some(o => o.type === 'fillet'), fil = some || pad ? applyFillets(polys, d) : { merge: {}, info: [] }, merge = fil.merge; if (some) { polys = fil.polys; keep(); }
+  if (pad) { let lo = 1e9; const soft = new Set(d.ops.filter(o => o.type === 'fillet').map(o => o.uid)); // rounding an edge never lifts the ramp
+    for (const p of polys) { if (p.plane.n[1] < .25 || p.fid > 15 && soft.has(p.fid >> 4)) continue; for (const v of p.v) if (v[1] < lo) lo = v[1]; }
     const b = ext(), y0 = lo < 1e8 ? Math.min(0, lo - want) : 0, bx = slab([b[0] - 9, Math.min(b[1], y0 - pad) - 9, b[2] - 9], [b[3] + 9, y0, b[5] + 9], 2);
-    polys = csg(polys, bx, 'sub'); lift = -y0;
+    polys = (some ? localCsg : csg)(polys, bx, 'sub'); lift = -y0;
     if (lift > 1e-6) polys = polys.map(p => mkPoly(p.v.map(v => [v[0], v[1] + lift, v[2]]), p.fid)).filter(Boolean); }
   if (pad) keep();
-  const r = finalize(polys, merge); r.lift = lift; r.trimmed = trimmed; r.dropped = dropped; r.merge = merge; r.fillets = fillets; r.id = d.id; r.ms = Date.now() - t0; return r;
+  const r = finalize(polys, merge); r.lift = lift; r.trimmed = trimmed; r.dropped = dropped; r.merge = merge; r.fillets = fil.info; r.fchains = fil.chains || joinChains(r.chains); if (lift > 1e-6) for (const c of r.fchains) { c.pts = Array.from(c.pts); for (let i = 1; i < c.pts.length; i += 3) c.pts[i] += lift; } r.id = d.id; r.ms = Date.now() - t0; return r;
 }
 if (typeof WorkerGlobalScope !== 'undefined' && typeof self !== 'undefined' && self instanceof WorkerGlobalScope) {
   self.onmessage = e => {

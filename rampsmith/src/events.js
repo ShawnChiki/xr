@@ -1,10 +1,10 @@
 /* ---------- events: panel ---------- */
-document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(!b)return;state.ui.tab=b.dataset.tab;buildEdges();setHover(-1);body.scrollTop=0;if(state.ui.tab==='build'&&framingDirty&&RES){renderTabs();body.innerHTML='<div class="empty">Cutting every piece to the surface…</div>';const st=statusEl.textContent;setStatus('Framing…','busy');setTimeout(()=>{refreshTab();buildFrameMeshes();setStatus(st);},40);return;}refreshTab();});
+document.querySelector('.tabs').addEventListener('click',e=>{const b=e.target.closest('[data-tab]');if(!b)return;state.ui.tab=b.dataset.tab;buildEdges();updateGhost();setHover(-1);body.scrollTop=0;if(state.ui.tab==='build'&&framingDirty&&RES){renderTabs();body.innerHTML='<div class="empty">Cutting every piece to the surface…</div>';const st=statusEl.textContent;setStatus('Framing…','busy');setTimeout(()=>{refreshTab();buildFrameMeshes();setStatus(st);},40);return;}refreshTab();});
 body.addEventListener('input',e=>{
   const t=e.target;
   if(t.dataset.name){const op=state.ops.find(o=>o.uid==t.dataset.name);op.name=t.value;const b=t.closest('.op').querySelector('.opt b');b.textContent=op.name||typeName(op);pushHist();return;}
   const path=t.dataset.path;if(!path)return;const v=parseFloat(t.value);if(!isFinite(v))return;
-  setP(path,v);
+  setP(path,v);const fo=path.startsWith('op.')&&state.ops.find(o=>o.uid==path.split('.')[1]);if(fo&&isFil(fo))setFilletR(filId(fo),Math.max(.25,v));
   body.querySelectorAll(`[data-path="${path}"]`).forEach(el=>{if(el!==t)el.value=el.type==='number'?numStr(v):v;});
   const ft=body.querySelector(`[data-ft="${path}"]`);if(ft)ft.textContent=fft(v);
   onChange(path,t);
@@ -41,8 +41,7 @@ body.addEventListener('click',e=>{
   if(t.dataset.add){const op=mkOp(t.dataset.add,newOpDefaults(t.dataset.add));state.ops.push(op);state.ui.sel=op.uid;refreshTab();updateGhost();scheduleRebuild();pushHist();return;}
   if(t.dataset.act){const uid=+t.closest('.op').dataset.uid,i=state.ops.findIndex(o=>o.uid===uid),op=state.ops[i];e.stopPropagation();
     if(t.dataset.act==='on')op.on=!op.on;
-    else if(t.dataset.act==='up'&&i>0)[state.ops[i-1],state.ops[i]]=[state.ops[i],state.ops[i-1]];
-    else if(t.dataset.act==='down'&&i<state.ops.length-1)[state.ops[i+1],state.ops[i]]=[state.ops[i],state.ops[i+1]];
+    else if(t.dataset.act==='up'||t.dataset.act==='down'){const s=t.dataset.act==='up'?-1:1;let j=i+s;while(state.ops[j]&&isFil(state.ops[j]))j+=s;if(state.ops[j])[state.ops[j],state.ops[i]]=[state.ops[i],state.ops[j]];}
     else if(t.dataset.act==='dup'){const c=JSON.parse(JSON.stringify(op));c.uid=uidSeq++;c.name=(op.name||typeName(op))+' copy';state.ops.splice(i+1,0,c);state.ui.sel=c.uid;}
     else if(t.dataset.act==='del'){state.ops.splice(i,1);if(state.ui.sel===uid)state.ui.sel=null;toast('Operation deleted · Undo to restore');}
     refreshTab();updateGhost();scheduleRebuild();pushHist();return;}
@@ -54,7 +53,9 @@ body.addEventListener('click',e=>{
   if((t.dataset.nu||t.dataset.nv)&&op){regrid(op,t.dataset.nu?+t.dataset.nu:op.nu,t.dataset.nv?+t.dataset.nv:op.nv);refreshTab();updateGhost();scheduleRebuild();pushHist();return;}
   if(t.dataset.pat&&op){applyPattern(op,t.dataset.pat);refreshTab();updateGhost();scheduleRebuild();pushHist();return;}
   if(t.dataset.etool){state.ui.etool=t.dataset.etool;buildEdges();setHover(-1);refreshTab();return;}
-  if(t.dataset.rmfil){const i=state.ops.findIndex(o=>o.uid==t.dataset.rmfil);if(i>=0){state.ops.splice(i,1);toast('Fillet removed · Undo to restore');refreshTab();scheduleRebuild();pushHist();}return;}
+  if(t.dataset.rmfil){removeFillet(+t.dataset.rmfil);return;}
+  if(t.dataset.filall==='even'){evenFillets();return;}
+  if(t.dataset.filall==='clear'){state.ops=state.ops.filter(o=>!isFil(o));toast('All fillets removed · Undo to restore');filChanged();return;}
   if(t.dataset.cop==='auto'){const n=autoLips();copChanged();refreshTab();pushHist();toast(n?`Added ${n} lip run${n>1?'s':''}`:'No new lips found at the top of the ramp');return;}
   if(t.dataset.cop==='clear'){state.cop.runs=[];state.cop.skip=[];copChanged();refreshTab();pushHist();return;}
   if(t.dataset.rmrun!=null){{const rr=state.cop.runs[+t.dataset.rmrun];if(rr)(state.cop.skip=state.cop.skip||[]).push(rr.fa+'/'+rr.fb);}state.cop.runs.splice(+t.dataset.rmrun,1);copChanged();refreshTab();pushHist();return;}
@@ -103,8 +104,11 @@ $('#fit').addEventListener('click',fitView);
 
 const ray=new THREE.Raycaster(),mouse=new THREE.Vector2();
 function setRay(ev){const r=renderer.domElement.getBoundingClientRect();mouse.x=((ev.clientX-r.left)/r.width)*2-1;mouse.y=-((ev.clientY-r.top)/r.height)*2+1;ray.setFromCamera(mouse,camera);}
-function pickEdge(){if(!edgeGroup.visible)return-1;const d=camera.position.distanceTo(controls.target);ray.params.Line.threshold=Math.max(1.5,d*.012);const h=ray.intersectObjects(edgeGroup.children,false)[0];return h?h.object.userData.ci:-1;}
+function pickEdge(){if(!edgeGroup.visible)return-1;const d=camera.position.distanceTo(controls.target);ray.params.Line.threshold=Math.max(1.5,d*.012);return nearEdge(ray.intersectObjects(edgeGroup.children,false),h=>h.point);}
+// of the edges under the pointer, the one closest to it that isn't behind the ramp
+function nearEdge(H){if(!H.length)return-1;const w=rampMesh&&ray.intersectObject(rampMesh,false)[0],wall=w?w.distance+Math.max(4,ray.params.Line.threshold*1.5):1e9;let best=-1,bd=1e9;for(const h of H){if(h.distance>wall&&!h.object.userData.on)continue;const d=Math.sqrt(ray.ray.distanceSqToPoint(h.point))/h.distance+(h.distance>wall?.01:0);if(d<bd){bd=d;best=h.object.userData.ci;}}return best;}
 let drag=null,down=null;
+body.addEventListener('pointerdown',e=>{if(e.target.type==='range')filDrag=true;});for(const k of['pointerup','pointercancel'])window.addEventListener(k,()=>{if(filDrag){filDrag=false;if(state.ui.tab==='coping'&&state.ui.etool==='fillet')setTimeout(refreshTab,0);}});
 view.addEventListener('pointerdown',ev=>{
   if(ev.target!==renderer.domElement)return;
   down={x:ev.clientX,y:ev.clientY};setRay(ev);
@@ -127,7 +131,7 @@ window.addEventListener('pointerup',ev=>{
   if(drag){drag=null;controls.enabled=true;pushHist();return;}
   if(!down||ev.target!==renderer.domElement){down=null;return;}
   const moved=Math.hypot(ev.clientX-down.x,ev.clientY-down.y);down=null;
-  if(moved<6&&state.ui.tab==='coping'){setRay(ev);const ci=pickEdge();if(ci>=0){state.ui.etool==='fillet'?addFillet(ci):toggleRun(ci);}}
+  if(moved<6&&state.ui.tab==='coping'){setRay(ev);const ci=pickEdge();if(ci>=0){state.ui.etool==='fillet'?toggleFillet(ci):toggleRun(ci);}}
   else if(moved<6&&state.ui.tab==='shape'&&!(state.ui.view==='framing'&&!state.ui.showCut)){setRay(ev);const u=pickCutter();if(u!=null&&u!==state.ui.sel){state.ui.sel=u;refreshTab();updateGhost();const op=state.ops.find(o=>o.uid===u);if(op)toast((op.name||typeName(op))+' picked');}}
   else if(moved<6&&state.ui.view==='framing'&&FR){setRay(ev);const p=pickPart();showPart(p&&p!==state.ui.part?p:null);}
 });

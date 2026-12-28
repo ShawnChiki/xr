@@ -27,7 +27,10 @@ function ribLines(m,B){
   if(!h){let x0=1e9,x1=-1e9,z0=1e9,z1=-1e9;eachVert(m.patch,(x,y,z)=>{if(x<x0)x0=x;if(x>x1)x1=x;if(z<z0)z0=z;if(z>z1)z1=z;});h=(x1-x0)<=(z1-z0)?[0,0,1]:[1,0,0];}
   const e=[h[2],0,-h[0]];let a=1e9,b=-1e9,ua=1e9,ub=-1e9;
   eachVert(m.patch,(x,y,z)=>{const s=x*h[0]+z*h[2],u=x*e[0]+z*e[2];if(s<a)a=s;if(s>b)b=s;if(u<ua)ua=u;if(u>ub)ub=u;});
-  const n=Math.max(1,Math.ceil((b-a)/B.spacing-1e-6)),pos=[];for(let i=1;i<n;i++)pos.push(a+(b-a)*i/n);if(n===1&&b-a>14)pos.push((a+b)/2);
+  // where a side is rolled over, the last rib stands right where the roll begins: joists land on it and the skin bends from there to the rim
+  let a1=a,b1=b;for(const f of RES.fillets||[]){if(!f.line||!m.patch||(RES.merge||{})[f.uid*16]!==m.patch.fid)continue;let s0=1e9,s1=-1e9;for(const q of f.line){const s=q[0]*h[0]+q[1]*h[2];if(s<s0)s0=s;if(s>s1)s1=s;}
+    if(s1-s0>1.5)continue;if(s1-a<16&&s1-a>3&&s1+.85<b-6)a1=Math.max(a1,s1+.85);else if(b-s0<16&&b-s0>3&&s0-.85>a+6)b1=Math.min(b1,s0-.85);}
+  const n=Math.max(1,Math.ceil((b1-a1)/B.spacing-1e-6)),pos=[];if(a1>a)pos.push(a1);for(let i=1;i<n;i++)pos.push(a1+(b1-a1)*i/n);if(b1<b&&b1-a1>5)pos.push(b1);if(!pos.length&&b-a>14)pos.push((a+b)/2);
   // a rib set right beside a rim that runs the same way would be two panels in one place: it moves over, clear of the rim
   for(let i=0;i<pos.length;i++)for(const p of m.rims){if(Math.abs(V.dot(p.e,h))>.12)continue;const c=V.dot(p.mInto,h),f=V.dot(p.Of,h)+c*p.T/2,d=pos[i]-f;if(Math.abs(d)>=3)continue;const sg=c>0?1:-1,q=f+3.2*sg;if(q>a+2&&q<b-2)pos[i]=q;}
   for(const s of pos)out.push({O:[h[0]*s,0,h[2]*s],e,m:h,half:false,where:s,umin:ua-3,umax:ub+3,jack:0});

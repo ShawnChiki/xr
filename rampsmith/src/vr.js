@@ -5,7 +5,7 @@ const VR={on:false,sim:false,mr:false,canMR:false,main:'right',tool:'shape',tab:
 const SCALES=[1,2,5,10,20,50],IN=.0254,VCOL={red:'#E5261F',blue:'#1F5FE0',yel:'#FFC914',grn:'#12A150',ink:'#111317',paper:'#FFFBF2',vio:'#7B3FE4',pink:'#FF3E8A',org:'#FF7A1A'};
 const V3=THREE.Vector3,vrRay=new THREE.Raycaster(),_m1=new THREE.Matrix4(),_m2=new THREE.Matrix4(),_m3=new THREE.Matrix4(),_m4=new THREE.Matrix4(),_v1=new V3(),_v2=new V3(),_q1=new THREE.Quaternion();
 const vrSel=()=>state.ops.find(o=>o.uid===state.ui.sel&&o.type!=='fillet')||null;
-const vrFil=()=>state.ops.find(o=>o.uid===state.ui.filSel&&o.type==='fillet')||[...state.ops].reverse().find(o=>o.type==='fillet')||null;
+const vrFil=filSelG;
 const vrTools=['shape','coping','fillet'],vrToolName={shape:'Shapes',coping:'Coping',fillet:'Fillet'};
 function vrCanvasTex(w,h){const c=document.createElement('canvas');c.width=w;c.height=h;const t=new THREE.CanvasTexture(c);t.encoding=THREE.sRGBEncoding;t.anisotropy=4;return{c,g:c.getContext('2d'),t};}
 function rrect(g,x,y,w,h,r){g.beginPath();g.moveTo(x+r,y);g.lineTo(x+w-r,y);g.quadraticCurveTo(x+w,y,x+w,y+r);g.lineTo(x+w,y+h-r);g.quadraticCurveTo(x+w,y+h,x+w-r,y+h);g.lineTo(x+r,y+h);g.quadraticCurveTo(x,y+h,x,y+h-r);g.lineTo(x,y+r);g.quadraticCurveTo(x,y,x+r,y);g.closePath();}
@@ -101,7 +101,7 @@ function vrOpChanged(soft){vrHook.dirty=true;VR.ghostAt=0;scheduleRebuild();push
 function vrNudge(op,key,d,lo,hi){op[key]=Math.max(lo,Math.min(hi,Math.round((op[key]+d)*4)/4));updateGhost();vrOpChanged();}
 function vrAdd(kind){const type=kind==='mound'?'bowl':kind,o=newOpDefaults(type);if(kind==='mound')Object.assign(o,{mode:'add',r:6,R:20,ang:30,roll:5,h:Math.max(6,Math.round(state.stock.H*.2)),y:state.stock.H});
   const op=mkOp(type,o);state.ops.push(op);state.ui.sel=op.uid;vrSetTool('shape');updateGhost();vrOpChanged();toast((kind==='mound'?'Mound':TYPE_NAMES[type])+' added · grip its ball to move it, an arrow to stretch it');}
-function vrSetTool(t){VR.tool=t;state.ui.tab=t==='shape'?'shape':'coping';state.ui.etool=t==='fillet'?'fillet':'coping';if(t!=='shape')VR.tab='edges';buildEdges();setHover(-1);VR.hovEdge=-1;refreshTab();vrHook.dirty=true;}
+function vrSetTool(t){VR.tool=t;state.ui.tab=t==='shape'?'shape':'coping';state.ui.etool=t==='fillet'?'fillet':'coping';if(t!=='shape')VR.tab='edges';buildEdges();updateGhost();setHover(-1);VR.hovEdge=-1;refreshTab();vrHook.dirty=true;}
 function vrDelete(){const op=vrSel();if(!op)return toast('Pick a shape first');state.ops.splice(state.ops.indexOf(op),1);state.ui.sel=null;updateGhost();vrOpChanged();toast('Shape deleted · B to undo');}
 function vrView(v){if(v==='framing'&&state.ui.view!=='framing'){toast('Cutting the framing…');vrDrawMenu();setTimeout(()=>{state.ui.view='framing';syncView();vrHook.dirty=true;},90);}else{state.ui.view=v;syncView();vrHook.dirty=true;}}
 function vrLoad(k){if(lastSnap)hist.push(lastSnap);loadPreset(k);lastSnap=snapshot();persist();VR.place=true;afterLoad(false);vrSetTool('shape');toast(PRESETS[k].label+' loaded');}
@@ -132,11 +132,11 @@ function vrDrawMenu(){
     }else{vrText('Point at a ball and pull the trigger to pick a shape.',X,y+14,20,'#444');vrText('Squeeze the grip on a ball to move and turn it.',X,y+44,20,'#444');vrText('Squeeze a yellow arrow and pull to stretch it.',X,y+74,20,'#444');vrText('Blue cubes resize the stock box.',X,y+104,20,'#444');}
   }else if(VR.tab==='edges'){
     H3('Edge tool');vrBtn(X,y,W/2-6,64,'Coping',()=>vrSetTool('coping'),{col:VR.tool==='coping'?VCOL.blue:'#fff'});vrBtn(X+W/2+6,y,W/2-6,64,'Fillet',()=>vrSetTool('fillet'),{col:VR.tool==='fillet'?VCOL.blue:'#fff'});y+=84;
-    if(VR.tool==='fillet'){const F=state.ops.filter(o=>o.type==='fillet'),f=vrFil();
-      vrText('Point at any edge and pull the trigger to round it.',X,y+12,20,'#444');vrText('Blue edges stick out. Green ones are inside corners.',X,y+40,20,'#444');y+=70;
-      H3(F.length+' fillet'+(F.length===1?'':'s'));
-      if(f){vrText('Radius',X,y+26,22);vrBtn(X+W-250,y,64,52,'−',()=>vrNudge(f,'r',-1,.5,120),{fs:34});g.fillStyle=VCOL.ink;g.font='bold 26px system-ui,sans-serif';g.textAlign='center';g.fillText(fin(f.r),X+W-125,y+27);vrBtn(X+W-64,y,64,52,'+',()=>vrNudge(f,'r',1,.5,120),{fs:34});y+=66;
-        vrBtn(X,y,W,56,'✕ Remove this fillet',()=>{state.ops.splice(state.ops.indexOf(f),1);state.ui.filSel=null;vrOpChanged();toast('Fillet removed · B to undo');},{col:VCOL.red});y+=70;}
+    if(VR.tool==='fillet'){const F=filGroups(),f=vrFil();
+      vrText('Point at an edge and pull the trigger to round it.',X,y+12,20,'#444');vrText('Pull it again on a rounded edge to take that off.',X,y+40,20,'#444');y+=70;
+      H3(F.length+' rounded edge'+(F.length===1?'':'s'));
+      if(f){vrText(f.name+' · '+filNote(f).replace(/<[^>]*>/g,''),X,y+12,20,VCOL.ink,true,W);y+=36;const step=d=>{setFilletR(f.id,Math.max(.5,Math.min(120,Math.round((f.r+d)*4)/4)));vrOpChanged();};vrText('Radius',X,y+26,22);vrBtn(X+W-250,y,64,52,'−',()=>step(-1),{fs:34});g.fillStyle=VCOL.ink;g.font='bold 26px system-ui,sans-serif';g.textAlign='center';g.fillText(fin(f.r),X+W-125,y+27);vrBtn(X+W-64,y,64,52,'+',()=>step(1),{fs:34});y+=66;
+        vrBtn(X,y,W,56,'✕ Remove this fillet',()=>removeFillet(f.id),{col:VCOL.red});y+=66;if(F.some(q=>q.r!==f.r))vrBtn(X,y,W,56,'Make them all '+fin(f.r),evenFillets,{col:VCOL.yel});}
     }else{vrText('Point at a blue edge and pull the trigger',X,y+12,20,'#444');vrText('to add or remove coping.',X,y+40,20,'#444');y+=70;
       const len=state.cop.runs.reduce((s,r)=>s+(CANDS[r.ci]?.len||0),0);H3(state.cop.runs.length+' run'+(state.cop.runs.length===1?'':'s')+(len?' · '+fft(len):''));
       vrBtn(X,y,W,60,'Pick the lips for me',()=>{const n=autoLips();copChanged();refreshTab();pushHist();vrHook.dirty=true;toast(n?`Added ${n} lip run${n>1?'s':''}`:'No new lips found');},{col:VCOL.yel});y+=74;
@@ -257,8 +257,8 @@ vrHook.result=()=>{if(VR.on){vrHook.dirty=true;if(VR.place)vrPlace(0);}};
 vrHook.edges=()=>{
   if(VR.edgeMesh){world.remove(VR.edgeMesh);VR.edgeMesh.geometry.dispose();VR.edgeMesh=null;}
   if(!VR.on)return;edgeGroup.visible=false;if(VR.tool==='shape')return;
-  const E=edgeSet(),r=.0022/world.scale.x,pos=[],col=[],cb=new THREE.Color(0x2b8cff),cg=new THREE.Color(0x21c05a),up=new V3(0,1,0),xx=new V3(1,0,0);
-  E.forEach(c=>{const n=c.pts.length/3,cc=VR.tool==='fillet'&&!c.convex?cg:cb;let a=new V3(c.pts[0],c.pts[1],c.pts[2]);
+  const E=edgeSet(),r=.0022/world.scale.x,pos=[],col=[],cb=new THREE.Color(0x2b8cff),cg=new THREE.Color(0x21c05a),co=new THREE.Color(0xFF2E88),up=new V3(0,1,0),xx=new V3(1,0,0);
+  E.forEach(c=>{const n=c.pts.length/3,cc=VR.tool==='fillet'?filOn(c)?co:c.convex?cb:cg:cb;let a=new V3(c.pts[0],c.pts[1],c.pts[2]);
     for(let i=1;i<n;i++){const b=new V3(c.pts[3*i],c.pts[3*i+1],c.pts[3*i+2]);if(a.distanceTo(b)<r*.6&&i<n-1)continue;
       const t=b.clone().sub(a).normalize(),u=new V3().crossVectors(t,Math.abs(t.y)>.9?xx:up).normalize().multiplyScalar(r),v=new V3().crossVectors(t,u);
       const P=[[1,0],[0,1],[-1,0],[0,-1]].map(([p,q])=>[a.clone().addScaledVector(u,p).addScaledVector(v,q),b.clone().addScaledVector(u,p).addScaledVector(v,q)]);
@@ -347,7 +347,7 @@ function vrStick(h,dt,now){
     if(x&&RES){const b=RES.bbox,c=new V3((b[0]+b[3])/2,0,(b[2]+b[5])/2).applyMatrix4(world.matrixWorld),a=-x*dt*1.2;world.position.sub(c).applyAxisAngle(new V3(0,1,0),a).add(c);world.rotation.y+=a;}
     world.updateMatrixWorld(true);if(Math.abs(world.scale.x/(VR.scaleBuilt||1)-1)>.25)vrRescaled();vrHook.dirty=true;return;}
   const rate=14*dt,cl=(v,lo,hi)=>Math.max(lo,Math.min(hi,v));
-  if(VR.tool==='fillet'&&!h.held){const f=vrFil();if(!f||!y)return;f.r=cl(f.r+y*rate,.5,120);VR.stickT=now;VR.stickOp=f;vrHook.dirty=true;return;}
+  if(VR.tool==='fillet'&&!h.held){const f=vrFil();if(!f||!y)return;setFilletR(f.id,cl(f.r+y*rate,.5,120));VR.stickT=now;VR.stickOp=f.op;vrHook.dirty=true;return;}
   const op=h.held&&h.held.kind==='op'?h.held.op:vrSel();if(!op)return;
   if(op.type==='cyl'){op.r=cl(op.r+y*rate,1,300);op.len=cl(op.len+x*rate*2,1,700);}
   else if(op.type==='cone'){op.r2=cl(op.r2+y*rate,0,300);op.r1=cl(op.r1+x*rate,0,300);}
@@ -361,7 +361,7 @@ function vrTrigger(h){
   if(!p){if(state.ui.view==='framing'&&FR){ray.ray.origin.copy(h.o);ray.ray.direction.copy(h.d);const q=pickPart();showPart(q&&q!==state.ui.part?q:null);vrPulse(h,.4,18);}return;}
   vrPulse(h,.5,22);
   if(p.kind==='menu'){const b=VR.btn[p.bi];if(b){b.act();vrHook.dirty=true;}}
-  else if(p.kind==='edge'){if(VR.tool==='fillet')addFillet(p.ci);else toggleRun(p.ci);vrHook.dirty=true;}
+  else if(p.kind==='edge'){if(VR.tool==='fillet')toggleFillet(p.ci);else toggleRun(p.ci);vrHook.dirty=true;}
   else if(p.kind==='op'){state.ui.sel=state.ui.sel===p.op.uid?null:p.op.uid;updateGhost();refreshTab();vrHook.dirty=true;}
   else if(p.kind==='cp'){state.ui.selPt[p.uid]=p.k;updateGhost();}
 }
@@ -379,7 +379,7 @@ function vrTickBody(){const now=performance.now(),dt=Math.min(.05,(now-(VR.t0||n
     vrStick(h,dt,now);}
   vrWorldGrab();
   // a size change made with the stick is cut into the model once the stick rests
-  if(VR.stickOp&&now-VR.stickT>260){const so=VR.stickOp;for(const k of['r','len','r1','r2','R','sx','sy','hi','lo'])if(typeof so[k]==='number')so[k]=Math.round(so[k]*4)/4;VR.stickOp=null;updateGhost();vrOpChanged();}
+  if(VR.stickOp&&now-VR.stickT>260){const so=VR.stickOp;for(const k of['r','len','r1','r2','R','sx','sy','hi','lo'])if(typeof so[k]==='number')so[k]=Math.round(so[k]*4)/4;if(isFil(so))setFilletR(filId(so),so.r);VR.stickOp=null;updateGhost();vrOpChanged();}
   // pointer, hover and the menu
   let len=1.2,hov=-1,hovE=-1,hovH=null;
   if(main&&main.source){const p=main.held&&main.held.kind!=='world'?null:vrPick(main,{menu:true,handles:true,edges:true});

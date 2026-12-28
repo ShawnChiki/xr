@@ -86,6 +86,7 @@ function restore(json,keepUi){
   const d=JSON.parse(json);if(!d||!d.stock||!Array.isArray(d.ops))throw new Error('Not a Rampsmith design');
   const ui=state?.ui;const s=defaults();
   state={...s,...d,build:{...s.build,...d.build},cop:{...s.cop,...d.cop},autoLip:false};
+  state.ops=state.ops.filter(o=>o.type!=='fillet'||o.on&&o.edge);
   uidSeq=d.uidSeq||(Math.max(0,...state.ops.map(o=>o.uid))+1);
   state.ui=keepUi&&ui?ui:{tab:'shape',sel:state.ops[0]?.uid??null,selPt:{}};
 }
