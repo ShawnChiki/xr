@@ -208,7 +208,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '679';
+const VERSION = '680';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -4957,7 +4957,7 @@ function placeCharRaw(c){
    ============================================================ */
 function showLength(){
   let L = 0;
-  for (const id in show.tracks){ const s = show.tracks[id].samples; if (s.length) L = Math.max(L, s[s.length-9]); }
+  for (const id in show.tracks){ const s = show.tracks[id].samples; if (s.length && id[0] !== 'b') L = Math.max(L, s[s.length-9]); }
   for (const a of show.audio) L = Math.max(L, (a.at||0) + (a.dur||0));
   return L;
 }
@@ -5025,7 +5025,7 @@ function applyShowPose(t){
   if (!st) applyMounts(ctl);
   if (!st) for (const c of show.chars){ followHead(c, ctl); followBody(c, ctl); }
 }
-function faceTracks(c, ctl, t){ for (const k of ['e','m']){ const key = k+c.id, o = k==='e' ? c.look : c.mouthO; if (!ctl.has(key)){ o.userData.auto = !show.tracks[key]; poseFromTrack(o, key, t, ZERO_POSE);
+function faceTracks(c, ctl, t){ for (const k of ['e','m']){ const key = k+c.id, o = k==='e' ? c.look : c.mouthO; if (!ctl.has(key)){ o.userData.auto = !show.tracks[key]; poseFromTrack(o, key, t, ZERO_POSE); if (k === 'e') o.position.z = blinkAt(c, t);
     if (k === 'm'){ const vm = voiceMouthAt(c, t); if (vm != null){ o.position.x = vm; o.userData.auto = false; c._lipT = vmBest.a ? clipLipAt(vmBest.a, vmBest.rel, vm) : 'X'; } else c._lipT = null; } } else o.userData.auto = false; } }   // a puppet with voice clips talks exactly when they do
 // legs always hang from wherever the body is (their swing is added just before drawing, never recorded)
 function followBody(c, ctl){
@@ -5516,6 +5516,28 @@ function wobbleApply(dt, wob = wobMain){
       wobUndo.push([L, L.group.position.clone(), L.group.quaternion.clone(), L.group.scale.clone()]);
       L.group.parent.updateMatrixWorld(true); L.group.parent.matrixWorld.clone().invert().multiply(Rw).multiply(L.group.matrixWorld).decompose(L.group.position, L.group.quaternion, L.group.scale); L.group.updateMatrixWorld(true);
     } } }
+// BLINKS: each puppet's blinks are marks on the scene's clock, so every playback and every export blinks at the same moments. They live in
+// show.tracks['b'+id] as nine-number samples like every other move, so saving, undo, scenes and partners carry them: first a header [0, mode] (0 = your own marks,
+// -1 = blinks by itself), then one [start, seconds shut] per blink. No 'b' track: joystick clicks recorded in the eyes ('e') count, else it blinks by itself
+const BLINK_D = 0.2, blinkSeen = new WeakMap(), blinkAutoOf = new Map(), blinkTail = [0,0,0,0,0,1,1];
+function blinkAuto(id){ let L = blinkAutoOf.get(id); if (L) return L; const R = rng(id*7919 + 17); L = []; let t = 0.8 + R()*2.4;
+  while (t < 1200){ L.push([+t.toFixed(3), BLINK_D]); if (R() < 0.15) L.push([+(t + 0.34).toFixed(3), BLINK_D]); t += 2.4 + R()*3.8; } blinkAutoOf.set(id, L); return L; }
+function blinkPulses(S){   // recorded eyes → the moments they were clicked shut
+  if (blinkSeen.has(S)) return blinkSeen.get(S); const out = []; let a = null, n = S.length;
+  for (let i=0; i<n; i+=9){ const on = S[i+3] > 0.5; if (on && a == null) a = S[i]; if (a != null && (!on || i + 9 >= n)){ out.push([+Math.max(0, a - 0.04).toFixed(3), +Math.max(BLINK_D, S[i] - a + 0.1).toFixed(3)]); a = null; } }
+  blinkSeen.set(S, out); return out; }
+function blinksOf(T, id){   // {mode: 'auto' | 'own', list: [[start, seconds]]} in these tracks
+  const b = T && T['b'+id], e = T && T['e'+id];
+  if (b && b.samples && b.samples.length){ if (b.samples[1] < 0) return {mode:'auto', list:blinkAuto(id)}; let L = blinkSeen.get(b.samples); if (!L){ L = []; for (let i=0; i<b.samples.length; i+=9) if (b.samples[i+1] > 0) L.push([b.samples[i], b.samples[i+1]]); blinkSeen.set(b.samples, L); } return {mode:'own', list:L}; }
+  const P = e && e.samples ? blinkPulses(e.samples) : []; return P.length ? {mode:'own', list:P} : {mode:'auto', list:blinkAuto(id)}; }
+function setBlinks(sid, id, list){ const S = [0, list ? 0 : -1, ...blinkTail]; for (const [t, d] of (list || []).slice().sort((a, b) => a[0] - b[0])) S.push(+Math.max(0, t).toFixed(3), +d.toFixed(3), ...blinkTail); trkSet(sid, 'b'+id, {samples:S}); }   // list null: by itself
+function blinkAmt(L, t){ for (const [t0, d] of L){ if (t0 > t) break; const x = t - t0; if (x > d) continue; const a = Math.min(0.07, d*0.35), r = Math.min(0.1, d*0.5); return x < a ? x/a : x > d - r ? (d - x)/r : 1; } return 0; }   // 0 open, 1 shut
+const blinkAt = (c, t) => blinkAmt(blinksOf(show.tracks, c.id).list, t);
+const clockRuns = () => !!(exporting || show.playing || show.rec || play || rec || state.phase === 'edit');   // the show's clock decides; otherwise puppets just idle
+function keepBlinks(r, was){   // a take just ended: clicks in it become marks, replacing the ones they overlap. No clicks: your marks stay
+  for (const [key, S] of r.keys){ if (key[0] !== 'e' || S.length < 18) continue; const id = +key.slice(1), old = was[id], P = blinkPulses(S.slice()), t0 = r.t0 || 0, t1 = S[S.length-9];
+    if (!P.length){ if (old && old.mode === 'own') setBlinks(curScene, id, old.list); continue; }
+    setBlinks(curScene, id, [...(old && old.mode === 'own' ? old.list.filter(q => q[0] < t0 || q[0] > t1) : []), ...P]); } }
 // puppets nobody is steering blink every few seconds on their own
 let drawHoldT = -9;   // drawing a stroke: the puppet holds its eyes open until you let go, then blinks a moment later
 function idleBlink(c){ const now = performance.now()/1000;
@@ -5557,7 +5579,7 @@ function applyFace(dt, tPlay){
       facePre(L); if (frozen){ L._face.post = null; continue; } const ctr = partCenter(L); if (!ctr){ L._face.post = null; continue; }
       const Lm = new THREE.Matrix4().compose(L.group.position, L.group.quaternion, L.group.scale), cP = ctr.clone().applyMatrix4(Lm);   // eye center, in the puppet's space
       let yaw = SL ? SL.x : c.look.position.x, pitch = SL ? SL.y : c.look.position.y, blink = clamp(SL ? SL.z : c.look.position.z, 0, 1);
-      if (c.look.userData.auto !== false && !SL && tPlay === undefined) blink = idleBlink(c);
+      if (!clockRuns() && tPlay === undefined && c.look.userData.auto !== false && blinksOf(show.tracks, c.id).mode === 'auto') blink = idleBlink(c);   // nothing is playing: it idles
       // this eye's straight-ahead, in the head's resting frame
       const fL = L.fwd ? new THREE.Vector3(...L.fwd) : new THREE.Vector3(0,0,1).applyQuaternion(new THREE.Quaternion(...(L.rest||ZERO_POSE).q).invert());
       const fR = fL.applyQuaternion(L.group.quaternion).applyQuaternion(Qfi).normalize();
@@ -6083,6 +6105,7 @@ function cutShowRec(cancel){
   if (r.cam && r.cam.samples.length/8 >= 3 && r.t - r.cam.t0 >= 0.4){ const b = snapShots(), m = takeFromSamples(r.cam.samples, r.cam.fovS, r.cam.t0, r.cam.scale); pushShotsUndo(b); pathDirty = true; setTimeout(() => toast('Your screen view is '+m.tk.name+' too (Camera tab)'), 1600); }
   let n = 0; show.takes ||= []; const tk = {id:(Math.max(0, ...show.takes.map(o => o.id)) + 1), t0:r.t0 || 0, t1:r.t, keys:[], rng:{}, before:{}, clips:[], who:[], at:Date.now()};
   const talked = (r._livePk ?? 0) >= 0.15, silentMouth = (key, S) => { if (key[0] !== 'm') return false; if (!talked) return true; for (let i=1; i<S.length; i+=9) if (S[i] > 0.1) return false; return true; };
+  const blinkWas = {}; for (const key of r.keys.keys()) if (key[0] === 'e') blinkWas[+key.slice(1)] = blinksOf(show.tracks, +key.slice(1));
   const quiet = new Set();   // mouths that didn't talk this time: they keep what they said before (moving a puppet again doesn't shut it up)
   if (!talked && r.inside != null) quiet.add(r.inside);
   for (const [key, samples] of r.keys){ if (samples.length >= 18){ const old = show.tracks[key];   // overwrite the overlap, keep what's before and after
@@ -6093,6 +6116,7 @@ function cutShowRec(cancel){
     tk.keys.push(key); tk.rng[key] = [s0, s1]; tk.before[key] = had ? old.samples.filter((v, i, A) => { const b0 = i - i % 9; return A[b0] >= s0 - 1e-4 && A[b0] <= s1 + 1e-4; }) : null;
     const cid = keyChar(key); if (cid != null && !tk.who.includes(cid)) tk.who.push(cid);
     show.tracks[key] = {samples: had ? punchSplice(old.samples, blendJoins(old.samples, samples, s0, s1, state.joinBlend ?? 0.25), s0, s1) : samples}; n++; } }
+  keepBlinks(r, blinkWas);
   let clip = null;
   if (r.mr){
     clip = {id: show.audioSeq++, b64:null, mime:r.mr.mimeType, dur:r.t - (r.t0||0), at:r.t0||0}; voiceFromChar(clip, r.who); if (r.env && r.env.length) clip.mouth = r.env;
@@ -7593,7 +7617,7 @@ const bodyLines = new THREE.Group(); scene.add(bodyLines); shotHidden.push(bodyL
 let bodyT = 1;
 function updateBodyLines(){
   const on = state.phase==='perform' && state.page==='tracks'; bodyLines.visible = on; if (!on) return;
-  const open = state.mvOpen || {}, ownerOf = k => { if (k[0]==='r') return +k.slice(1); if ('emft'.includes(k[0])) return undefined; const L = layerById(+k); return L ? (L.char ?? 'set') : undefined; };
+  const open = state.mvOpen || {}, ownerOf = k => { if (k[0]==='r') return +k.slice(1); if ('emftb'.includes(k[0])) return undefined; const L = layerById(+k); return L ? (L.char ?? 'set') : undefined; };
   const keys = Object.keys(show.tracks).filter(k => { if (k === state.motionSel) return false; const o = ownerOf(k); if (o === undefined) return false;
     if (k[0]==='r') return !!charById(o)?.placed; return o === 'set' ? !!open.set : !!open[o] && !!charById(o)?.placed; });
   while (bodyLines.children.length > keys.length){ const l = bodyLines.children.pop(); l.geometry.dispose(); l.material.dispose(); }
@@ -7610,7 +7634,7 @@ function updateMotionLine(dt){
   motionLine.visible = !!tr && state.phase==='perform' && state.page==='tracks';
   if (!motionLine.visible || (!motionDirty && motionT < 0.5)) return;
   motionDirty = false; motionT = 0;
-  if ('emf'.includes(key[0])){ motionLine.visible = false; return; }
+  if ('emfb'.includes(key[0])){ motionLine.visible = false; return; }
   const S9 = tr.samples, pts = [], v = V();
   let M = null;
   if (key[0]!=='r'){ const L = layerById(+key), c = L ? charById(L.char) : null; if (c){ c.root.updateMatrixWorld(true); M = c.root.matrixWorld; } }
@@ -7680,7 +7704,7 @@ function fixSeams(key, T0){   // each jump is shared out over ±T: the side befo
 }
 function fixSeamsUI(){
   if (NET.guest){ toast('Only the host can do that one for now'); return; }
-  const keys = state.motionSel && show.tracks[state.motionSel] ? [state.motionSel] : Object.keys(show.tracks).filter(k => !'emf'.includes(k[0]));
+  const keys = state.motionSel && show.tracks[state.motionSel] ? [state.motionSel] : Object.keys(show.tracks).filter(k => !'emfb'.includes(k[0]));
   const b = snapShow(); let n = 0; for (const k of keys) n += fixSeams(k, state.bendT ?? 0.6);
   if (!n){ toast('No seams to fix'+(keys.length === 1 ? ' in this move' : '')); return; }
   pushUndo({type:'show', snap:b}); motionDirty = true; sceneDirty = true; applyShowPose(show.t || 0);
@@ -7765,11 +7789,11 @@ function trkTouch(U, sid, key){ const id = sid+'|'+key; if (U.seen.has(id)) retu
 function trkPush(U){ if (!U || !U.list.length) return false; delete U.seen; pushUndo(U); return true; }
 function trkSet(sid, key, tr){ const T = trOf(sid); if (!T) return; T[key] = tr; motionDirty = true; sceneDirty = true; if (play) play.clipId = null; }
 function smoothFixLoaded(){ for (const T of [show.tracks, ...scenes.map(sc => sc.tracks || {})]) for (const k in T){ const tr = T[k]; if (tr && tr.raw) tr.smSig = trSig(tr.samples); } }
-const trackName = key => { if (key[0]==='r') return 'Whole body'; if (key[0]==='t') return 'Look target'; if (key[0]==='e') return 'Eyes'; if (key[0]==='m') return 'Mouth'; if (key[0]==='f') return 'Face pull';
+const trackName = key => { if (key[0]==='r') return 'Whole body'; if (key[0]==='t') return 'Look target'; if (key[0]==='e') return 'Eyes'; if (key[0]==='m') return 'Mouth'; if (key[0]==='f') return 'Face pull'; if (key[0]==='b') return 'Blinks';
   const L = layerById(+key); return L ? (PART_NAMES[L.part] || L.name || 'Part') : 'Part'; };
 // ACTION: the Smooth amount of one part, live while you slide it (one undo for the whole slide)
 let smSlide = null;
-function setPartSmooth(keys, sm){ for (const [sid, key] of keys){ const T = trOf(sid), tr = T && T[key]; if (!tr || !tr.samples || tr.samples.length < 27) continue;
+function setPartSmooth(keys, sm){ for (const [sid, key] of keys){ if (key[0] === 'b') continue; const T = trOf(sid), tr = T && T[key]; if (!tr || !tr.samples || tr.samples.length < 27) continue;
     if (smSlide) trkTouch(smSlide, sid, key); trkSet(sid, key, trackWith(tr, trRaw(tr), sm)); } if (sid0(keys) === curScene) applyShowPose(show.t || 0); requestUI(); }
 const sid0 = keys => keys.length ? keys[0][0] : null;
 function fixSkittersUI(keys){
@@ -7780,7 +7804,7 @@ function fixSkittersUI(keys){
   if (!trkPush(U)){ toast('No skitters found'+(keys.length === 1 ? ' in '+trackName(keys[0][1]) : '')); return; }
   applyShowPose(currentShowTime()); toast('Smoothed '+n+' skitter'+(n>1?'s':'')+' (undo puts them back)'); requestUI();
 }
-function kfOn(){ return state.phase === 'perform' && state.page === 'tracks' && !!state.motionSel && !!show.tracks[state.motionSel] && !'emf'.includes(state.motionSel[0]); }
+function kfOn(){ return state.phase === 'perform' && state.page === 'tracks' && !!state.motionSel && !!show.tracks[state.motionSel] && !'emfb'.includes(state.motionSel[0]); }
 function kfSpace(key){ if (key[0] === 'r') return null; const L = layerById(+key), c = L ? charById(L.char) : null; if (!c) return null; c.root.updateMatrixWorld(true); return c.root.matrixWorld; }
 const kfDots = [], _kp = V(), _kq = new THREE.Quaternion();
 let kfDrag = null;
@@ -10396,7 +10420,7 @@ function drawShowRows(X,W,aud){
   const rows = [];
   if (!aud){   // grouped by character: a header, then whole-body moves, parts, eyes, mouth
     const groups = new Map(), ORD = {r:0, body:1, head:2, lh:3, rh:4, eye:5, mouth:6, extra:7, e:8, m:9};
-    for (const key in show.tracks){
+    for (const key in show.tracks){ if (key[0] === 'b') continue;
       const s = show.tracks[key].samples; let name, cid = null, ord = 10;
       if (key[0]==='f'){ cid = parseInt(key.slice(1)); name = 'Face pull'; ord = 9.5; }
       else if ('rem'.includes(key[0])){ cid = +key.slice(1); name = {r:'Whole character', e:'Eyes look', m:'Mouth'}[key[0]]; ord = ORD[key[0]]; }
@@ -10418,7 +10442,7 @@ function drawShowRows(X,W,aud){
   const vs = aud ? show.audio.find(x=>x.id===state.voiceSel) : null, SK = aud ? 'audioScroll' : 'motionScroll';
   let top = 124;
   if (!aud){ const back = state.letGo === 'back', bt = state.bendT ?? 0.6, w1 = W*0.44, w3 = W*0.3;
-    { const one = state.motionSel && show.tracks[state.motionSel], ns = (one ? [state.motionSel] : Object.keys(show.tracks).filter(k => !'emf'.includes(k[0]))).reduce((a, k) => a + seamsOf(show.tracks[k].samples).length, 0);
+    { const one = state.motionSel && show.tracks[state.motionSel], ns = (one ? [state.motionSel] : Object.keys(show.tracks).filter(k => !'emfb'.includes(k[0]))).reduce((a, k) => a + seamsOf(show.tracks[k].samples).length, 0);
       button(X + W - w3, 114, w3, 40, ns ? '🩹 Fix '+ns+' seam'+(ns>1?'s':'') : '🩹 No seams', ns > 0, () => fixSeamsUI(), UI.red); }
     button(X, 114, w1, 40, back ? '↩ Let go: eases back' : '📌 Let go: stays put', back, () => { state.letGo = back ? 'stay' : 'back'; toast(state.letGo === 'back' ? 'Let go during a take and it eases back into what it did before' : 'Let go during a take and it stays where you left it, to the end of the take'); requestUI(); }, UI.violet);
     button(X + w1 + 8, 114, W - w1 - w3 - 16, 40, '±'+bt+' s', false, () => { state.bendT = bt === 0.6 ? 1.2 : bt === 1.2 ? 0.3 : 0.6; toast('Bending a dot and fixing seams reach '+state.bendT+' s either side'); requestUI(); }, UI.pink);
@@ -11498,7 +11522,7 @@ function xrUpdate(dt){
     if (Math.abs(pr.sy) > 0.15){ m.s = clamp(m.s*Math.exp(-pr.sy*dt*1.4), 0.3, 4); camAdjUsed = true; }
     if (camAdjUsed) applyCamMon(); }
   { const bc = show.embodied ? show.embodied.c : (show.grab && show.grab.c) || (show.grabL && show.grabL.c) || null;   // click a stick to blink: the puppet you're in, or the one you hold
-    if (bc){ const lk = bc.look.position, shut = !!((pl && pl.stick) || (pr && pr.stick)); if (shut && show.grab && show.grab.c === bc) show.grab.blinked = true;
+    if (bc){ const lk = bc.look.position, shut = !!((pl && pl.stick) || (pr && pr.stick)); if (shut) for (const gb of [show.grab, show.grabL]) if (gb && gb.c === bc) gb.blinked = true;   // held in either hand
       lk.z += ((shut ? 1 : 0) - lk.z)*Math.min(1, dt*(shut ? 28 : 16)); if (lk.z < 0.01) lk.z = 0; } }
   // the keyboard is up: the left hand gets its own laser and trigger, so you can type with both hands
   let kbL = false;
@@ -15264,7 +15288,7 @@ function drawEditor(X, Y, W, big){
     button(X+W-84, yy+2, 38, h-4, '−', false, () => { state[key] = clamp(v-1, 0, 2); requestUI(); }, UI.off); button(X+W-42, yy+2, 38, h-4, '+', false, () => { state[key] = clamp(v+1, 0, 2); requestUI(); }, UI.off); };
   if (secHdr('edFoldV', 'Video · '+nl+' lane'+(nl > 1 ? 's' : ''), sizeBtns('edRowV'))){
   // the video lanes get their own scroll (bar on the right, or the wheel over the lane names), like Premiere; the sound lanes below scroll on their own
-  const vY = y, vFull = nl*lh, avail = (wsTLH ?? (editorWin.ch - 70)) - vY, nAud = audioLanes().length, audNeed = audHdr + capNeed + (state.edFoldA ? 0 : (big ? 40 : 22) + Math.min(nAud, 3)*(big ? [34, 46, 70][state.edRowA ?? 1] : 24));
+  const vY = y, vFull = nl*lh, avail = (wsTLH ?? (editorWin.ch - 70)) - vY, nAud = audioLanes().length, audNeed = audHdr + capNeed + blinkNeed(big, secH) + (state.edFoldA ? 0 : (big ? 40 : 22) + Math.min(nAud, 3)*(big ? [34, 46, 70][state.edRowA ?? 1] : 24));
   const vh = vFull <= avail - audNeed ? vFull : Math.max(Math.min(vFull, 3*lh), Math.min(vFull, Math.floor(nAud ? Math.max(avail - audNeed, avail*0.5) : avail)));
   const vMaxOff = Math.max(0, vFull - vh), vOff = state.vScroll = clamp(state.vScroll || 0, 0, vMaxOff), hV0 = hits.length;
   const vTop = vOff > 0 ? vY - 1 : vY - 10; g.save(); g.beginPath(); g.rect(X - 4, vTop, W + 8, vh + vY - vTop + 2); g.clip(); g.translate(0, -vOff);
@@ -15370,6 +15394,7 @@ function drawEditor(X, Y, W, big){
     g.restore(); hit(TX, y, TW, sh-4, scrub, scrub); txt('what shows', X+8, y+(sh-4)/2, 11, UI.hint, 'left', 800); y += sh; }
   // audio lanes
   const allLanes = ALN;
+  blinkBox = null; if (big){ const cast = blinkCast(); if (secHdr('edFoldB', 'Blinks · '+cast.length+' puppet'+(cast.length === 1 ? '' : 's'), blinkHead(X, W, cast.length))) y = blinkLanes(X, y, W, TX, TW, tx, tOf, snapFilm, cast, span); }
   if (secHdr('edFoldA', 'Sound · '+allLanes.length+' lane'+(allLanes.length === 1 ? '' : 's'), sizeBtns('edRowA'))){
   const ah = big ? [34, 46, 70][state.edRowA ?? 1] : 24, cut = ensureCuts(); cut.mix = cut.mix || {};
   let lanesShown = allLanes, laneMore = null;
@@ -15484,6 +15509,49 @@ function drawEditor(X, Y, W, big){
   // playhead
   { const px = tx(shots.playhead); if (px >= TX && px <= TX+TW){ g.fillStyle = UI.yellow; g.fillRect(px-2, Y-2, 4, y-Y+2); } }
   return y;
+}
+// EDIT › Blinks: a lane per puppet with eyes, a mark per blink. Tap an empty spot: blink there. Tap a mark: gone. Drag it: moves. Drag its right edge: eyes stay shut longer
+let blinkBox = null, blinkDrag = null;
+const BLK_MAX = 4, blkH = () => PHONE || renderer.xr.isPresenting ? 40 : 28;
+function blinkCast(){ const sids = new Set(mvSegs().map(q => q.sid)); return show.chars.filter(c => c.type !== 'prop' && partsOf(c).some(L => L.part === 'eye') && [...sids].some(sid => { if (sid === curScene) return c.placed; const sc = sceneById(sid), p = sc && sc.places && sc.places[c.id]; return !!(p && p.placed); })); }
+const blinkNeed = (big, secH) => big ? secH + (state.edFoldB ? 0 : Math.max(1, Math.min(BLK_MAX, blinkCast().length))*blkH()) : 0;
+function blinkEdit(sid, c, fn, msg){ if (NET.guest){ toast('Only the host can do that one for now'); return; } const U = trkUndo(); trkTouch(U, sid, 'b'+c.id); setBlinks(sid, c.id, fn(blinkOwn(sid, c))); trkPush(U); if (msg) toast(msg); requestUI(); }
+const blinkOwn = (sid, c) => { const L = Math.max(sceneShowLen(sid) || 0, 1); return blinksOf(trOf(sid), c.id).list.filter(q => q[0] < L).map(q => q.slice()); };   // what it does now, as marks you can change
+const blinkHead = (X, W, n) => (yy, h) => { if (state.edFoldB) return; const more = n > BLK_MAX; txt(W > 900 ? 'tap: add or remove · drag: move · drag the right edge: stay shut' : 'tap: add / remove · drag: move', X + W - (more ? 94 : 8), yy + h/2, 11, UI.hint, 'right', 700);
+  if (more){ button(X+W-84, yy+2, 38, h-4, '▲', false, () => { state.blkScroll = Math.max(0, (state.blkScroll || 0) - 1); requestUI(); }, UI.off); button(X+W-42, yy+2, 38, h-4, '▼', false, () => { state.blkScroll = (state.blkScroll || 0) + 1; requestUI(); }, UI.off); } };
+function blinkLanes(X, y, W, TX, TW, tx, tOf, snapFilm, cast, span){
+  const RH = blkH(), segs = mvSegs();
+  if (!cast.length){ txt('Give a puppet eyes in PUPPETS and it gets a blink lane here', TX + 8, y + RH/2, 12, UI.hint, 'left', 700); return y + RH; }
+  const off = state.blkScroll = clamp(state.blkScroll || 0, 0, Math.max(0, cast.length - BLK_MAX)), rows = [];
+  for (const c of cast.slice(off, off + BLK_MAX)){ const col = PALETTE[show.chars.indexOf(c)%8], lab = TX - X, sid0 = segs.length ? (segs.find(q => { const f = q.acc <= shots.playhead && shots.playhead < q.acc + q.L; return f; }) || segs[0]).sid : curScene, now = blinksOf(trOf(sid0), c.id), auto = now.mode === 'auto', none = !auto && !now.list.length, bw = lab > 150 ? 42 : 30, yy = y;
+    rr(X, y, lab-6, RH-4, 7, UI.off); txt(fitStr(c.name, lab - 2*bw - 24), X + 7, y + (RH-4)/2, 12, col, 'left', 800);
+    const chip = (x, l, on, fn) => { rr(x, yy + 3, bw - 3, RH - 10, 6, on ? UI.yellow : UI.well); txt(l, x + (bw-3)/2, yy + (RH-4)/2, 10, on ? '#111' : UI.hint, 'center', 800); hit(x, yy, bw - 2, RH - 4, fn); };
+    chip(X + lab - 8 - 2*bw, bw > 40 ? 'Auto' : 'A', auto, () => { if (!auto) blinkEdit(sid0, c, () => null, c.name+' blinks by itself'); });
+    chip(X + lab - 8 - bw, bw > 40 ? 'None' : '–', none, () => { if (!none) blinkEdit(sid0, c, () => [], c.name+' never blinks, except where you add one'); });
+    rr(TX, y, TW, RH-4, 6, UI.well); g.save(); g.beginPath(); g.rect(TX, y, TW, RH-4); g.clip(); const marks = [];
+    for (const q of segs){ const B = blinksOf(trOf(q.sid), c.id); B.list.forEach(([t0, d], i) => { if (t0 + d < q.R.a || t0 >= q.R.b) return; const x0 = tx(q.acc + (t0 - q.R.a)/q.R.sp), w = Math.max(7, d/q.R.sp/span*TW); if (x0 + w < TX || x0 > TX + TW) return; marks.push({x0, w, i, sg:q, t0, d});
+        g.globalAlpha = B.mode === 'auto' ? 0.45 : 1; rr(x0, yy + 3, w, RH - 10, 3, col); if (w > 34){ g.fillStyle = '#111'; g.fillRect(x0 + 6, yy + (RH-4)/2 - 1, w - 12, 2); } g.globalAlpha = 1; }); }
+    g.restore();
+    const at = px => { const P = 5; let best = null; for (const m of marks) if (px >= m.x0 - P && px <= m.x0 + m.w + P && (!best || Math.abs(px - m.x0 - m.w/2) < Math.abs(px - best.x0 - best.w/2))) best = m; return best; };
+    const spot = px => { const f = snapFilm(tOf(px)), q = segs.find(q => f >= q.acc && f < q.acc + q.L); return q ? {sg:q, f, u:q.R.a + (f - q.acc)*q.R.sp} : null; };
+    rows.push({y, h:RH-4, c, at, spot});
+    hit(TX, y, TW, RH-4, px => { if (NET.guest){ toast('Only the host can do that one for now'); return; } if (play) stopPlay(); const m = at(px); blinkDrag = {c, m, x:px, moved:false, edge:!!m && px > m.x0 + m.w - (m.w > 20 ? 7 : 1), U:trkUndo(), dx:tx(1) - tx(0)}; },
+      px => { const D = blinkDrag; if (!D || !D.m || (!D.moved && Math.abs(px - D.x) < 4)) return; const sid = D.m.sg.sid; if (!D.moved){ D.moved = true; D.list = blinkOwn(sid, c); trkTouch(D.U, sid, 'b'+c.id); D.k = D.list.findIndex(q => Math.abs(q[0] - D.m.t0) < 1e-3); }
+        if (D.k < 0) return; const du = (px - D.x)/D.dx*D.m.sg.R.sp, L = D.list.map(q => q.slice()), q = L[D.k];
+        if (D.edge) q[1] = Math.max(0.12, D.m.d + du); else { const f = snapFilm(D.m.sg.acc + (D.m.t0 + du - D.m.sg.R.a)/D.m.sg.R.sp); q[0] = Math.max(0, D.m.sg.R.a + (f - D.m.sg.acc)*D.m.sg.R.sp); shots.playhead = clamp(D.m.sg.acc + (q[0] + Math.min(0.09, q[1]/2) - D.m.sg.R.a)/D.m.sg.R.sp, 0, filmLength() - 0.01); }
+        setBlinks(sid, c.id, L); requestUI(); },
+      () => { const D = blinkDrag; blinkDrag = null; if (!D) return; if (D.moved){ trkPush(D.U); return; }
+        if (D.m){ blinkEdit(D.m.sg.sid, c, L => L.filter(q => Math.abs(q[0] - D.m.t0) > 1e-3)); return; }
+        const p = spot(D.x); if (!p) return; blinkEdit(p.sg.sid, c, L => [...L.filter(q => p.u > q[0] + q[1] || p.u + BLINK_D < q[0]), [p.u, BLINK_D]]); shots.playhead = Math.min(p.f + 0.09/p.sg.R.sp, filmLength() - 0.01); beep(1200, 0.04); requestUI(); });
+    y += RH; }
+  blinkBox = {x:TX, w:TW, rows}; return y;
+}
+function blinkMenu(x, y){   // right click on a blink lane
+  const r = blinkBox && x >= blinkBox.x && x <= blinkBox.x + blinkBox.w && blinkBox.rows.find(q => y >= q.y && y <= q.y + q.h); if (!r) return null; const c = r.c, m = r.at(x), p = r.spot(x), M = [];
+  if (m){ const only = L => L.findIndex(q => Math.abs(q[0] - m.t0) < 1e-3), len = d => () => blinkEdit(m.sg.sid, c, L => { const k = only(L); if (k >= 0) L[k][1] = d; return L; });
+    M.push(['✕ Remove this blink', () => blinkEdit(m.sg.sid, c, L => L.filter((q, i) => i !== only(L)))], ['😑 Quick blink', len(BLINK_D)], ['😌 Shut for half a second', len(0.5)], ['😴 Shut for 2 seconds', len(2)]); }
+  else if (p) M.push(['👁 Blink here', () => blinkEdit(p.sg.sid, c, L => [...L, [p.u, BLINK_D]])], ['👁 Double blink here', () => blinkEdit(p.sg.sid, c, L => [...L, [p.u, BLINK_D], [p.u + 0.34, BLINK_D]])], ['😴 Shut for 2 seconds', () => blinkEdit(p.sg.sid, c, L => [...L.filter(q => q[0] + q[1] < p.u || q[0] > p.u + 2), [p.u, 2]])]);
+  return [M, c.name+"'s blinks"];
 }
 let capDrag = null;   // EDIT › Captions: a caption bit being slid or stretched
 // EDIT: drag a sound sideways. A voice line (or a piece of one) slides in time; the music slides where its song starts
@@ -16141,7 +16209,7 @@ function orbPickV18(p){   // p in orb space; returns 'DICE', a color, or undefin
 
 // ---- PERFORM: redo just part of a performance
 // ---- takes: every recording remembers what it replaced, so any one of them can be deleted later
-const keyChar = key => { if ('remtf'.includes(key[0])) return parseInt(key.slice(1)); const L = layerById(+key); return L && L.char != null ? L.char : null; };
+const keyChar = key => { if ('remtfb'.includes(key[0])) return parseInt(key.slice(1)); const L = layerById(+key); return L && L.char != null ? L.char : null; };
 function takeColor(tk){ const cid = (tk.who || [])[0]; return cid != null ? PALETTE[(cid*3 + 1) % 8] : '#8f97c7'; }
 function takeWho(tk){ const ns = (tk.who || []).map(id => charById(id)?.name).filter(Boolean); return ns.length ? ns.join(', ') : 'scenery'; }
 function deleteTake(tk){
@@ -16162,7 +16230,7 @@ function deleteTake(tk){
 }
 function clearCharMotion(c, everywhere){   // a character's moves (and voice) in this scene, or in every scene
   const ids = new Set([c.id]), pk = new Set(partsOf(c).map(L => String(L.id)));
-  const mine = key => ('remtf'.includes(key[0]) && ids.has(parseInt(key.slice(1)))) || pk.has(key);
+  const mine = key => ('remtfb'.includes(key[0]) && ids.has(parseInt(key.slice(1)))) || pk.has(key);
   const strip = (tracks, audio, takes) => { for (const k of Object.keys(tracks || {})) if (mine(k)) delete tracks[k];
     const a2 = (audio || []).filter(a => a.cid !== c.id); const t2 = (takes || []).map(t => ({...t, keys:(t.keys || []).filter(k => !mine(k)), who:(t.who || []).filter(id => id !== c.id)})).filter(t => t.keys.length || (t.clips || []).length); return [a2, t2]; };
   show.tracks = {...show.tracks}; const [a1, t1] = strip(show.tracks, show.audio, show.takes); show.audio = a1; show.takes = t1;
@@ -16205,7 +16273,7 @@ function punchSplice(old, nw, t0, t1){
 // the beats of a scene's song, in show time (the song's own speed included); snapping lands on the nearest one
 try { const tn = localStorage.getItem('cmm.turn'); if (tn != null && tn !== '') state.snapTurn = +tn; state.buildFlick = localStorage.getItem('cmm.bflick') || 'turn'; } catch(e){}
 try { if (localStorage.getItem('cmm.edloop') === '0') state.edLoop = false; if (localStorage.getItem('cmm.eat') === '1') state.eatProps = true; state.uiLook = localStorage.getItem('cmm.look') === 'chiki' ? '' : 'bubble';
-for (const k of ['edFoldV','edFoldA','edFoldC']) if (localStorage.getItem('cmm.'+k) === '1') state[k] = true; { const mk = localStorage.getItem('cmm.mirk'); if (mk === 'screen' || mk === 'off') state.mirrorKind = mk; } } catch(e){}
+for (const k of ['edFoldV','edFoldA','edFoldC']) if (localStorage.getItem('cmm.'+k) === '1') state[k] = true; state.edFoldB = localStorage.getItem('cmm.edFoldB') !== ''; { const mk = localStorage.getItem('cmm.mirk'); if (mk === 'screen' || mk === 'off') state.mirrorKind = mk; } } catch(e){}
 { const tv = document.getElementById('topver'); if (tv) tv.textContent = 'v'+VERSION; }   // the version beside the app's name
 function saveSnapPref(){ try { localStorage.setItem('cmm.snap', state.musicSnap ? '1' : ''); } catch(e){} }
 try { if (localStorage.getItem('cmm.snap')) state.musicSnap = true; } catch(e){}
@@ -16229,7 +16297,7 @@ function beatTicks(sid, t0, t1, toX, y, h){   // faint lines on each snap beat, 
 function drawPerformTimeline(X, y, W, viewOnly){
   const L = Math.max(showLength(), 1), tx = t => X + t/L*W, t0 = show.rec && show.rec.t0 ? show.rec.t0 : null;
   rr(X, y, W, 34, 10, UI.well);
-  for (const key in show.tracks){ const s = show.tracks[key].samples; if (!s.length) continue; const a = tx(s[0]), b = tx(s[s.length-9]); g.globalAlpha = 0.18; rr(a, y+6, Math.max(3,b-a), 22, 6, UI.pink); g.globalAlpha = 1; }
+  for (const key in show.tracks){ const s = show.tracks[key].samples; if (!s.length || key[0] === 'b') continue; const a = tx(s[0]), b = tx(s[s.length-9]); g.globalAlpha = 0.18; rr(a, y+6, Math.max(3,b-a), 22, 6, UI.pink); g.globalAlpha = 1; }
   for (const a of show.audio){ const a0 = tx(a.at||0), a1 = tx((a.at||0)+(a.dur||0)); g.globalAlpha = 0.5; rr(a0, y+26, Math.max(3,a1-a0), 6, 3, UI.yellow); g.globalAlpha = 1; }
   { const tks = (show.takes || []).slice(-8);   // each take: exactly the stretch it recorded, the newest brightest
     tks.forEach((tk, i) => { const a0 = clamp(tx(tk.t0), X, X+W), a1 = clamp(tx(tk.t1), X, X+W), nw = i === tks.length - 1; g.globalAlpha = nw ? 0.95 : 0.3 + 0.4*i/tks.length; rr(a0, y+5, Math.max(4, a1-a0), 18, 6, takeColor(tk)); g.globalAlpha = 1;
@@ -16738,6 +16806,7 @@ function clipMenu(){   // the short list for the clip under the pointer
 function wsContext(win, areaId, e, x, y){   // right click: pick what's under the pointer (a clip, a sound, a take), then the things you can do to it
   const n = wsFind(areaId); if (!n) return; const t = wsType(n), h = hitAt(win, x, y);
   if (h && h.tab != null){ wsTabMenu(n, h.tab, e.clientX, e.clientY); return; }
+  if (t === 'timeline'){ const bm = blinkMenu(x, y); if (bm){ if (bm[0].length) wsMenu(null, e.clientX, e.clientY, bm[0], bm[1]); return; } }
   if (t === 'timeline' && edRuler && x >= edRuler.x && x <= edRuler.x + edRuler.w && y >= edRuler.y && y <= edRuler.y + edRuler.h){ wsMenu(null, e.clientX, e.clientY, rulerMenu(edRuler.t(x)), 'Film time '+fmtTime(edRuler.t(x))); return; }
   if (h && h.fn && h.pick){ const ph = shots.playhead; uiPointer(win, 'down', x, y); uiPointer(win, 'up', x, y); if (t === 'timeline') shots.playhead = ph; drawUI(); }
   if (t === 'timeline' && h && h.pick){ const m = clipMenu(); if (m.length){ wsMenu(null, e.clientX, e.clientY, m); return; } }   // on a clip: only what you'd do to a clip
@@ -16967,7 +17036,7 @@ function meterTick(){   // every frame: read the output level; only the meter pa
 const MV_BRUSH = [['Light', 0.04, 0.45], ['Medium', 0.1, 0.7], ['Strong', 0.25, 0.92]];
 let mvBr = null;
 function mvSegs(){ const segs = []; let acc = 0; for (const c of shots.seq){ const R = clipRange(c); if (!R) continue; const L = (R.b-R.a)/R.sp; segs.push({acc, L, R, sid:clipScene(c) ?? curScene}); acc += L; } return segs; }
-const trHas = (sid, key) => { const T = trOf(sid), tr = T && T[key]; return !!(tr && tr.samples && tr.samples.length >= 27); };
+const trHas = (sid, key) => { if (key[0] === 'b') return false; const T = trOf(sid), tr = T && T[key]; return !!(tr && tr.samples && tr.samples.length >= 27); };
 function mvPairs(segs, keys){ const out = [], sids = [...new Set(segs.map(s => s.sid))]; for (const sid of sids) for (const k of keys) if (trHas(sid, k)) out.push([sid, k]); return out; }
 function mvRows(segs){   // a row per character (tap its name to open it), then a lane per part that moves somewhere in the film
   const sids = [...new Set(segs.map(s => s.sid))], has = k => sids.some(sid => trHas(sid, k)), rows = [], taken = new Set();

@@ -58,6 +58,13 @@ async def main():
             shots.playhead = a - 0.05; startPlay('film'); updatePlay(0.1); play.t = a + 0.01; updatePlay(0.001); out.push(play.t >= b - 0.02); stopPlay();
             undo(); undo(); out.push(!(ensureCuts().skips || []).length && !ensureCuts().musicFlow); if (!limitOn()) toggleLimit(); return out; })()""")
         check(all(r), f'cut-out parts {r}')
+        # blinks: the same on every playback and in exports, clicks in a take become marks, no clicks keep them, saved with the world (v680)
+        r = await app.ev("""(() => { const c = show.chars[0], id = c.id, T = () => blinksOf(show.tracks, id), keep = {...show.tracks}, out = []; delete show.tracks['b'+id]; delete show.tracks['e'+id];
+            const run = () => { let a = ''; for (let t=0; t<12; t+=0.04) a += blinkAt(c, t).toFixed(2); return a; }; out.push(T().mode === 'auto', run() === run() && /1\\.00/.test(run()));
+            const take = clicks => { const S = []; S.start = 1; for (let t=1; t<7; t+=1/45) S.push(+t.toFixed(4), 0, 0, clicks.some(q => t >= q && t < q + 0.12) ? 1 : 0, 0, 0, 0, 1, 1); show.rec = {phase:'rec', t:7, t0:1, keys:new Map([['e'+id, S]]), before:snapShow(), chunks:[]}; cutShowRec(); };
+            take([2, 4]); out.push(T().mode === 'own' && T().list.length === 2); take([]); out.push(T().list.length === 2); const n = serialize().scenes.find(s => s.id === curScene).tracks['b'+id]; out.push(!!n && n.samples.length === 27);
+            blinkEdit(curScene, c, () => []); out.push(T().mode === 'own' && !T().list.length && blinkAt(c, 2.05) === 0); undo(); out.push(T().list.length === 2); show.tracks = keep; stashScene(); return out; })()""")
+        check(all(r), f'blinks {r}')
         # GitHub: a zipped save comes back whole through the loading bar, an old unzipped one still opens, and each scene is saved once (v676)
         r = await app.ev("""(async () => { const F = {}, gone = [], bars = new Set(), sl = setLoad; let up = 0;
             Object.assign(GHS, {ok:true, token:'x', login:'t'}); GHS.list = async () => F.index || [];
