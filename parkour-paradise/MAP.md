@@ -213,3 +213,9 @@ Rules worth knowing
 - Sections fold: the wrapper at the end of pages.js replaces `L.section` on the pages in `FOLD_OPEN` (which lists what starts open; the person's own choice is kept in localStorage `pp.folds`). A shut section still runs, clipped to nothing, and its hits are dropped. `setsBySection` draws each section of a page once.
 - One place each: picture shape = the frame buttons over the view (menu only in VR), gradient = Colour, build order = Grow, gaps to jump = Railings, video size and shading = Export, headset settings show only in the headset.
 - Concrete walls (v3.3): the wall block (`parapet`) is always `PARA` thick and each wall is stretched from it to its own thickness. Never build shared shapes from a setting: opening a design or undoing sets `S` without running `onSet`.
+
+## Quick codes (v3.4)
+- `src/code.js`: a QR picture of a whole setup. `codeData(false)` = the recipe (settings that differ from `CODE1`, the growth frame, changed parts and joints, hand-placed pieces, a hash of the park); `codeData(true)` also holds every piece. `codeMake` grows the recipe out of sight (`codeSame`) and falls back to every piece if the park isn't identical.
+- **`CODE1` is frozen for good**: old codes are differences from it and squeezed with it. New settings need nothing. If the format must change, add a `CODE2` with a new first byte.
+- Anything that changes how parks grow makes older recipes grow differently: the hash catches it and offers the version the code was made in (`old.html?v=…#c…`).
+- `jsqr.js` (the reader) loads only when a picture is opened; `src/qrmake.js` draws codes. While `CODE.busy`, drawing and saving are paused, because `D` and `S` are borrowed.

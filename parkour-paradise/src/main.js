@@ -1,6 +1,6 @@
 import * as THREE from 'three';
 import { toCreasedNormals } from 'three/addons/utils/BufferGeometryUtils.js';
-import { zipSync, strToU8 } from 'fflate';
+import { zipSync, strToU8, strFromU8, deflateSync, inflateSync } from 'fflate';
 let GLTFLoader = null; try { ({ GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js')); } catch (e) { /* stand-in controllers only */ }
 // =====================================================================================================
 // BASICS (same names as Chiki Kit, so the shared menu code runs as it is)
@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v3.3', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v3.4', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -357,6 +357,7 @@ onSet.capN = () => syncStage();
 // @include mix.js
 // @include files.js
 // @include export.js
+// @include code.js
 // @include pages.js
 
 // =====================================================================================================
@@ -369,7 +370,7 @@ function growFrame() {   // grows a few pieces a frame so you can watch it
   if (G.on && G.fi !== stepOn) { if (stepOn < 0) shownAt = t0; stepOn = G.fi; dirtyAll(); if (!HOLD.on && workPhase() === 'picture' && t0 - shownAt > 1500) { shownAt = performance.now(); D.park = D.park.slice(); picDirty('model'); } }   // (a big park fills in step by step in the picture too)
 }
 renderer.setAnimationLoop((t) => {
-  const dt = clamp((t - last) / 1000, 0.001, 0.1); last = t; if (!started) return;
+  const dt = clamp((t - last) / 1000, 0.001, 0.1); last = t; if (!started || CODE.busy) return;
   growFrame(); if (inXR) xrTick(dt); const busy = !inXR && G.on; const still = busy && !HOLD.on; if (renderer.shadowMap.autoUpdate === still) { renderer.shadowMap.autoUpdate = !still; renderer.shadowMap.needsUpdate = true; }   // (on a screen, growing goes first: drawn ten times a second, and the shadows come when it's done)
   if (ui.toast && performance.now() > ui.toastUntil) { ui.toast = ''; menuWin.dirty = true; }
   for (const w of wins) if (w.dirty && (inXR ? w.kind !== 'panel' : w.kind === 'panel')) drawWin(w);
@@ -380,5 +381,5 @@ renderer.setAnimationLoop((t) => {
 });
 addEventListener('resize', () => { platform = screenKind(); layoutDOM(); });
 await filesStart();
-started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); splashStart();
-window.PP = { orderSet, FOLD, foldIs, foldSet, PAGES, OPENS, openWhen, MARKS, markDraw, markSvg, get ARCHN() { return ARCHN; }, reworks, warpBake, parkSoup, parkGLB, framePick, frameIs, markBox, MARK, markSee, markInk, warpOver, RKIND, gk, picRect, FILMS, filmPick, filmIs, FL, flashStep, spotAt, picDirty, PS, ck, RMX, visBoard, visG, visTick, VIS, visRead, visPaint, visKey, openGaps, SND, filmGrid, filmLen, filmSound, filmHits, songTry, soundPlay, soundStop, soundPos, songsLoad, songBeat, shp, buildPlan, JOIN, hops, retrack, doorsClear, rollGroups, joinAll, HOLD, regrowQuiet, linked, artRect, cageBar, eye, picCam, slant, GLOOK, ORD, dirtyAll, paintShapes, swingBar, stepMore, INK, rollStep, rollsNow, sizeTo, groundBase, syncStage, SK, SKL, SKB, skSets, skStart, skTo, skEnd, skNear, skOn, skClear, unck, growSketch, camRig, camBody, camBall, picBoard, isoShown, camRigSync, skM, shapeGeos, pathColour, starterDesign, rollDice, genBack, genOn, GEN, gradStops, setStops, GRAD, GRADS, wallThick, tabOf, get phase() { return curPhase; }, get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };
+started = true; applyFonts(); onSet.look(); setPhase(curPhase, true); if (!codeHere()) splashStart();
+window.PP = { growStart, CODE, codeMake, codeCard, codeRead, codeOpen, codeFromImage, codeData, codeSame, codeHash, codeQR, get GEN() { return GEN; }, orderSet, FOLD, foldIs, foldSet, PAGES, OPENS, openWhen, MARKS, markDraw, markSvg, get ARCHN() { return ARCHN; }, reworks, warpBake, parkSoup, parkGLB, framePick, frameIs, markBox, MARK, markSee, markInk, warpOver, RKIND, gk, picRect, FILMS, filmPick, filmIs, FL, flashStep, spotAt, picDirty, PS, ck, RMX, visBoard, visG, visTick, VIS, visRead, visPaint, visKey, openGaps, SND, filmGrid, filmLen, filmSound, filmHits, songTry, soundPlay, soundStop, soundPos, songsLoad, songBeat, shp, buildPlan, JOIN, hops, retrack, doorsClear, rollGroups, joinAll, HOLD, regrowQuiet, linked, artRect, cageBar, eye, picCam, slant, GLOOK, ORD, dirtyAll, paintShapes, swingBar, stepMore, INK, rollStep, rollsNow, sizeTo, groundBase, syncStage, SK, SKL, SKB, skSets, skStart, skTo, skEnd, skNear, skOn, skClear, unck, growSketch, camRig, camBody, camBall, picBoard, isoShown, camRigSync, skM, shapeGeos, pathColour, starterDesign, rollDice, genBack, genOn, GEN, gradStops, setStops, GRAD, GRADS, wallThick, tabOf, get phase() { return curPhase; }, get D() { return D; }, get sel() { return sel; }, S, G, THREE, set, setPhase, learn, antiInfo, touching, growNow, growStep, infoOf, pieceBox, turned, symOf, fits, occupancy, views, world, scene, camera, renderer, hands, models, xs, xrFrame, menuWin, wins, uiPointer, PIC, picShoot, MIX, mixAddLayers, mixCompose, mixAll, hist, undo, redo, pickPart, exportZip, viewRect, orb, PHASES, drawWin, partThumb, starterParts, setDebugXR(v) { inXR = v; xs.menuOpen = true; menuWin.page = phaseNow(); dirtyAll(); }, TIP_LOCAL, turnHeld, flipHeld, erasePiece, placePiece, movePiece, groundAt, saveNow, dressing, canJoin, facesAway, doorsClear, families, rainbowFor, pathColour, network, doorsMet, slotColour, RAILS, CU, ANIM, diagram, animAt, playToggle, filmSave, buildPlan, STEEL, massing, massOf, massAtOf, addRamps, addSlides, addMoves, STEPS, orderNow, groundAt, vectorize, saveVector, routeOne, fitting, ports, loose, understructure, risers, slideParts, wallRuns, climbs, eye, rampParts, openWide, PIC, growOut, wider, picSample, partById, wallAt, filled, wallThick, inFrame, capCopy, ROTS, MUL, designData, loadData, picFrame, lifeSize, WP, warpBuild, warpXZ, unwarpXZ, warpPick, warpFlat, warpGrab, warpPull, warpDrop, wBalls, bendy, hitBoard, rc };

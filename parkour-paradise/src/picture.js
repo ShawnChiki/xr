@@ -190,7 +190,7 @@ function savePicture(cv, tag) {
   const png = S.pFormat === 'png', name = [APP.short, tag, stamp()].filter(Boolean).join('-') + (png ? '.png' : '.jpg'); if (!png) { const c = document.createElement('canvas'); c.width = cv.width; c.height = cv.height; const g = c.getContext('2d'); g.fillStyle = '#fff'; g.fillRect(0, 0, c.width, c.height); g.drawImage(cv, 0, 0); cv = c; } if (S.xMark) markSee(cv, { x: 0, y: 0, w: cv.width, h: cv.height }); markDraw(cv.getContext('2d'), cv.width, cv.height);
   cv.toBlob((b) => { if (!b) return toast('Couldn’t save that picture'); if (coarse && !isQuest && navigator.canShare) { const f = new File([b], name, { type: b.type }); if (navigator.canShare({ files: [f] })) { offerShare(f); return; } } saveFile(name, b); toast('Picture saved: ' + cv.width + ' × ' + cv.height); }, png ? 'image/png' : 'image/jpeg', 0.95);
 }
-function offerShare(f) { const b = $('share'); b.hidden = false; toast('Ready. Tap the yellow button'); b.onclick = () => { b.hidden = true; navigator.share({ files: [f] }).catch(() => {}); }; }
+function offerShare(f) { const b = $('share'); b.textContent = 'Save to Photos'; b.hidden = false; toast('Ready. Tap the yellow button'); b.onclick = () => { b.hidden = true; navigator.share({ files: [f] }).catch(() => {}); }; }
 function saveFile(name, blob) { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; document.body.appendChild(a); a.click(); a.remove(); setTimeout(() => URL.revokeObjectURL(a.href), 20000); }
 // ---- into Mix: in one piece, or taken apart
 async function mixAddNow() { if (!D.park.length) return toast('Grow something first'); const r = await picShoot({ W: bigSize() }); if (r) await mixAdd(r[0], 'Picture ' + (mixAll().length + 1)); }
