@@ -77,6 +77,13 @@ async def main():
             const q = new THREE.Quaternion(); trackAt({samples:[0,0,0,0, 0,0,0,1.00001,1, 1,0,0,0, 0,0.004,0,1.00001,1]}, 0.5, V(), q); out.push(q.y > 0.001);
             deleteChar(A); deleteChar(B); state.selChar = pos.selChar; return out; })()""")
         check(all(r), f'swap puppets {r}')
+        # hair brushes, spotlights, and puppets drawn inside the scene (v685)
+        r = await app.ev("""(async () => { setPhase('build'); const L = activeLayer(), out = HAIR.map(type => { const s = {type, v:2, pts:[0,1,0, 0,0.8,0.1, 0,0.5,0.1, 0,0.2,0], ups:[0,0,1, 0,0,1, 0,0,1, 0,0,1], r:0.03, col:'#6b3a1e', seed:3}; L.strokes.push(s); rebuildStroke(L, s); const g = s._mesh.geometry; const ok = g.index.count > 900 && !/NaN|null/.test(JSON.stringify([...g.attributes.position.array.slice(0, 900)])); L.strokes.pop(); L.group.remove(s._mesh); return ok; });
+            const n0 = lights.length, l = makeLight({p:[0,4,0], aim:[0,0,0], spot:true}); const d = lightData(l); out.push(l.obj.isSpotLight && d.spot && d.aim.length === 3); removeLight(l); out.push(lights.length === n0);
+            const f = () => new Promise(r => setTimeout(r, 200)), was = state.pupScene, C = newCharacter('puppet'); C.place = {p:[3,1,-2], q:[0,0.38268,0,0.92388], s:2}; C.placed = true; setPhase('perform'); state.selChar = C.id; await f(); const v0 = camera.position.clone();
+            state.pupScene = true; setPhase('characters'); await f(); out.push(!!pupM && world.visible && camera.position.clone().applyMatrix4(pupM).distanceTo(v0) < 1e-3); setPhase('perform'); await f(); out.push(!pupM && camera.position.distanceTo(v0) < 1e-3 && world.matrixAutoUpdate);
+            state.pupScene = was; deleteChar(C); return out; })()""")
+        check(all(r), f'hair, spotlights, puppets in the scene {r}')
         # GitHub: a zipped save comes back whole through the loading bar, an old unzipped one still opens, and each scene is saved once (v676)
         r = await app.ev("""(async () => { const F = {}, gone = [], bars = new Set(), sl = setLoad; let up = 0;
             Object.assign(GHS, {ok:true, token:'x', login:'t'}); GHS.list = async () => F.index || [];
