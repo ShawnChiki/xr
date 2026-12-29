@@ -69,6 +69,14 @@ async def main():
         r = await app.ev("""(async () => { setPhase('edit'); const c = show.chars[0], L = partsOf(c)[0], out = []; exporting = {i:0, frames:1}; applyShowPose(0.5); L.group.position.x += 0.37; const x = L.group.position.x; await new Promise(r => setTimeout(r, 500)); out.push(L.group.position.x === x);
             const go = () => { c._gzWho = null; c._gzK = null; let a = ''; for (let t=0; t<9; t+=0.1){ const G = autoGaze(c, V(), t); a += G.wy.toFixed(4)+','; } return a; }; const A = go(); out.push(A === go(), new Set(A.split(',')).size > 4); exporting = null; return out; })()""")
         check(all(r), f'export owns the puppets {r}')
+        # swapping puppets: the part changes hands, undo is exact, a slow turn blends instead of hopping (v684)
+        r = await app.ev("""(() => { const pos = {...state}; const A = newCharacter('puppet'), B = newCharacter('puppet'), HA = partLayer(A,'head'), HB = partLayer(B,'head'); B.guide.head = [0,3,0]; A.placed = true; B.placed = false; A.place = {p:[1,0,2], q:[0,0,0,1], s:1};
+            show.tracks[String(HA.id)] = {samples:[0, 0,0,0, 0,0,0,1, 1, 1, 0.2,0.1,0, 0,0.38268,0,0.92388, 1]}; show.tracks['m'+A.id] = {samples:[0, 0.5,0,0, 0,0,0,1, 1]};
+            const at = c => { applyShowPose(0.5); c.root.updateMatrixWorld(true); return gPt(c,'head').applyMatrix4(partLayer(c,'head').group.matrixWorld); }, sig = () => { stashScene(); return JSON.stringify([show.tracks, show.chars.map(c => [c.place, c.placed])]); };
+            const s0 = sig(), p0 = at(A); swapChars(A, B); const out = [at(B).distanceTo(p0) < 0.02, B.placed && !A.placed, !!show.tracks['m'+B.id] && !show.tracks['m'+A.id]]; undo(); out.push(sig() === s0);
+            const q = new THREE.Quaternion(); trackAt({samples:[0,0,0,0, 0,0,0,1.00001,1, 1,0,0,0, 0,0.004,0,1.00001,1]}, 0.5, V(), q); out.push(q.y > 0.001);
+            deleteChar(A); deleteChar(B); state.selChar = pos.selChar; return out; })()""")
+        check(all(r), f'swap puppets {r}')
         # GitHub: a zipped save comes back whole through the loading bar, an old unzipped one still opens, and each scene is saved once (v676)
         r = await app.ev("""(async () => { const F = {}, gone = [], bars = new Set(), sl = setLoad; let up = 0;
             Object.assign(GHS, {ok:true, token:'x', login:'t'}); GHS.list = async () => F.index || [];
