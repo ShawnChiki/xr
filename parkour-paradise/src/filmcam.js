@@ -1,0 +1,36 @@
+// =====================================================================================================
+// THE VIDEO'S OWN CAMERA (aCam 'keys'): Start, End and any stops between them, each a view you set by hand, with straight, even movement from one to the next.
+// With the playhead on a stop, moving the picture sets that stop. The Picture tab's camera is never touched: camHand lends it to the hand and puts it back.
+// aKeys: 'time,turn,tilt,zoom,x,y,z;…' with time from 0 to 1. Empty: Start and End are both the picture's own view.
+// THE PACE of each phase (aPace: 'grow:2.5,…'): how many times faster than it would be. The video keeps its length, so what one phase gives up the others get.
+// =====================================================================================================
+const CK = ['pAz', 'pEl', 'pZoom', 'pX', 'pY', 'pZ'], KC = { cam: null, at: -1, src: null, keys: [] }, camOfS = () => Object.fromEntries(CK.map((k) => [k, S[k]]));
+function keysNow() {
+  if (!S.aKeys) return [{ t: 0, c: camOfS() }, { t: 1, c: camOfS() }]; if (KC.src === S.aKeys) return KC.keys; const L = S.aKeys.split(';').map((q) => q.split(',').map(Number)).filter((q) => q.length === 7 && q.every(isFinite) && q[3] > 0).map((q) => ({ t: clamp(q[0], 0, 1), c: Object.fromEntries(CK.map((k, i) => [k, q[i + 1]])) })).sort((a, b) => a.t - b.t);
+  if (L.length < 2) { S.aKeys = ''; return keysNow(); } L[0].t = 0; L[L.length - 1].t = 1; KC.src = S.aKeys; return (KC.keys = L);
+}
+function keysPut(L) { S.aKeys = L.map((q) => [+q.t.toFixed(4), ...CK.map((k) => +q.c[k].toFixed(2))].join()).join(';'); KC.src = null; KC.cam = null; ANIM.redo = true; saveSoon(); dirtyAll(); }
+function keyAt(t) { const L = keysNow(); let i = 0; while (i < L.length - 2 && t >= L[i + 1].t) i++; const a = L[i], b = L[i + 1], u = clamp((t - a.t) / Math.max(1e-6, b.t - a.t), 0, 1), o = {}; for (const k of CK) o[k] = a.c[k] + (b.c[k] - a.c[k]) * u; o.pAz = (((a.c.pAz + (((b.c.pAz - a.c.pAz + 540) % 360 + 360) % 360 - 180) * u) % 360) + 360) % 360; return o; }   // (turning goes the short way round)
+const keysLive = () => S.aCam === 'keys' && curPhase === 'play' && ANIM.on && !ANIM.busy, keyHere = () => (keysLive() && !ANIM.play ? keysNow().findIndex((q) => Math.abs(q.t - S.aPos / 100) < 0.0026) : -1), keyName = (i, n) => (i === 0 ? 'Start' : i === n - 1 ? 'End' : 'Stop ' + i), offKey = () => (KC.cam && !ANIM.play && !ANIM.busy && Math.abs(KC.at - S.aPos / 100) < 1e-6 ? KC.cam : null);
+const filmCam = (t) => offKey() || keyAt(t);
+function settle(c) { if (S.pProj !== 'iso') return c; const d = dirOf(c.pAz, c.pEl), k = (ANIM.plan ? ANIM.plan.c0 : PIC.c).reduce((s, v, i) => s + (v - [c.pX, c.pY, c.pZ][i]) * [d.x, d.y, d.z][i], 0); return { ...c, pX: c.pX + d.x * k, pY: c.pY + d.y * k, pZ: c.pZ + d.z * k }; }   // (seen flat-on, how far the aim sits along the view shows nowhere, but turning between two stops would swing round it: it goes level with the park's middle)
+function camHand(fn) {   // every way of moving the picture by hand goes through here
+  if (!keysLive()) return fn(); ANIM.play = false; const was = camOfS(), i = keyHere(); Object.assign(S, filmCam(S.aPos / 100)); let c = null; try { fn(); } finally { c = camOfS(); Object.assign(S, was); } if (i >= 0) { const L = keysNow().map((q) => ({ ...q })); L[i].c = settle(c); keysPut(L); } else { KC.cam = c; KC.at = S.aPos / 100; ANIM.redo = true; dirtyAll(); }
+}
+function keyGo(t) { ANIM.play = false; KC.cam = null; S.aPos = t * 100; ANIM.redo = true; dirtyAll(); }
+function keyAdd() { const t = S.aPos / 100, c = settle(filmCam(t)); keysPut([...keysNow(), { t, c }].sort((a, b) => a.t - b.t)); }
+const pastEdge = (c) => { if (!S.gBleed || !S.gFr) return false; const [r, u] = viewAxes(dirOf(c.pAz, c.pEl), (c.pAz * Math.PI) / 180), hw = (c.pZoom / 2) * filmK(), hh = hw / shp(); return [[1, 1], [1, -1], [-1, 1], [-1, -1]].some(([i, j]) => !inFrame(c.pX + r.x * hw * i + u.x * hh * j, c.pY + r.y * hw * i + u.y * hh * j, c.pZ + r.z * hw * i + u.z * hh * j, 3)); };
+function keyPage(L) {
+  const K = keysNow(), i = keyHere(), n = K.length, len = ANIM.plan ? ANIM.plan.len : S.aLen, secs = (t) => (t * len).toFixed(1) + ' s'; L.buttons(K.map((q, j) => ({ label: keyName(j, n), active: () => keyHere() === j, on: () => keyGo(q.t) })), 58, 10, 110);
+  L.text(i >= 0 ? 'Now drag, turn or zoom the picture. That sets ' + keyName(i, n) + ', at ' + secs(K[i].t) + '.' : 'Pick Start or End, then move the picture to set it. The camera goes straight from one to the next.', { size: 22 });
+  if (i < 0) small(L, [{ label: 'Add a stop here, at ' + secs(S.aPos / 100), icon: 'place', on: keyAdd }]); else { if (i > 0 && i < n - 1) { S.kAt = K[i].t * 100; L.setting(SET.kAt); } small(L, [{ label: 'Use the picture’s view', on: () => { const q = K.map((k) => ({ ...k })); q[i].c = settle(camOfS()); keysPut(q); } }, ...(i > 0 && i < n - 1 ? [{ label: 'Remove this stop', icon: 'x', on: () => keysPut(K.filter((_, j) => j !== i)) }] : [])]); }
+  const out = K.map((q, j) => (pastEdge(q.c) ? keyName(j, n) : '')).filter(Boolean); if (out.length) L.text(out.join(' and ') + (out.length > 1 ? ' look' : ' looks') + ' past the edge of the park. Zoom in, or make the park bigger with Grow › How big.', { size: 22 });
+}
+onSet.kAt = (v) => { const K = keysNow().map((q) => ({ ...q })), i = keyHere(); if (i < 1 || i >= K.length - 1) return; K[i].t = clamp(v / 100, K[i - 1].t + 0.01, K[i + 1].t - 0.01); S.aPos = K[i].t * 100; keysPut(K); };
+function keyTag(g, W, H, k) {   // on the preview only: which stop you're setting
+  if (!keysLive() || ANIM.play) return; const i = keyHere(), s = i >= 0 ? 'Setting ' + keyName(i, keysNow().length) : offKey() ? 'Just looking' : ''; if (!s) return; g.save(); g.font = `${17 * k}px Chiki, system-ui, sans-serif`; const w = g.measureText(s).width + 24 * k, h = 32 * k; g.fillStyle = i >= 0 ? '#1E5BFF' : '#111'; g.beginPath(); g.roundRect(W - w - 10 * k, 10 * k, w, h, 8 * k); g.fill(); g.fillStyle = '#fff'; g.textBaseline = 'middle'; g.fillText(s, W - w + 2 * k, 10 * k + h / 2); g.restore();
+}
+const PACE = { rules: 'Rules', ground: 'Ground', grow: 'Slides, stairs and paths', mass: 'Solid concrete', rails: 'Railings', pipes: 'Pipes and ducts', bricks: 'Bricks', warp: 'Warp', colour: 'Colour', end: 'Finished park' }, paceNow = () => Object.fromEntries(String(S.aPace).split(',').map((q) => q.split(':')).filter((q) => PACE[q[0]] && +q[1] > 0).map((q) => [q[0], clamp(+q[1], 0.25, 8)])), paceOf = (id) => paceNow()[id] || 1;
+for (const id in PACE) onSet['sp_' + id] = (v) => { const o = { ...paceNow(), [id]: v }; S.aPace = Object.keys(o).filter((k) => o[k] !== 1).map((k) => k + ':' + o[k]).join() || 'end:1'; if (ANIM.on) ANIM.plan = null; saveSoon(); };
+function pacePage(L) { const P = ANIM.plan; L.text('The video stays the same length, so a faster phase leaves more time for the others.', { size: 22 }); for (const c of chapList()) if (PACE[c.id] && chapOn(c.id) && (!c.when || c.when())) { S['sp_' + c.id] = paceOf(c.id); L.setting(SET['sp_' + c.id]); } }
+const paceSay = (id) => (v) => { const q = ANIM.plan && ANIM.plan.C[id]; return '×' + v + (q ? ' · ' + ((q.b - q.a) * ANIM.plan.len).toFixed(1) + ' s' : ''); };

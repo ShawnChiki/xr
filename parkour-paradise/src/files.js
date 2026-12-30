@@ -34,7 +34,7 @@ const KITV = 20; function freshen(o) {
 }
 // MY DEFAULTS: the settings a new park starts with and the Reset buttons go back to, once you've saved some (App › My defaults, or under any page). Kept on this device.
 // What belongs to one park stays out: its seed and rolls, where the camera slid to, and its warp
-const MINE_NOT = ['gSeed', 'gRolls', 'gFr', 'gOld', 'gExt', 'gFace', 'wOff', 'wKind', 'wSeed', 'pX', 'pY', 'pZ'], MINE = { key: APP.key + '.mine', v: null }; try { const o = JSON.parse(localStorage.getItem(MINE.key) || 'null'); if (o && typeof o.set === 'object' && o.set) MINE.v = o; } catch (_) { /* none saved */ }
+const MINE_NOT = ['gSeed', 'gRolls', 'gFr', 'gOld', 'gExt', 'gFace', 'wOff', 'wKind', 'wSeed', 'pX', 'pY', 'pZ', 'aKeys'], MINE = { key: APP.key + '.mine', v: null }; try { const o = JSON.parse(localStorage.getItem(MINE.key) || 'null'); if (o && typeof o.set === 'object' && o.set) MINE.v = o; } catch (_) { /* none saved */ }
 const freshSet = () => ({ ...starterSet(), ...(MINE.v ? MINE.v.set : {}) });
 function minePut(v) { MINE.v = v; try { if (v) localStorage.setItem(MINE.key, JSON.stringify(v)); else localStorage.removeItem(MINE.key); } catch (_) { toast('This device couldn’t save (it may be full)'); } dirtyAll(); }
 function mineUndo(was) { const b = $('share'); b.textContent = 'Undo that'; b.hidden = false; const t = setTimeout(() => { if (b.textContent === 'Undo that') b.hidden = true; }, 12000); b.onclick = () => { clearTimeout(t); b.hidden = true; minePut(was); toast('Your defaults are as they were'); }; }
