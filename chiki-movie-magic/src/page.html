@@ -234,7 +234,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '689';
+const VERSION = '690';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -707,8 +707,8 @@ function remoteTap(m, from){
     if (m.w === 'menu'){ drawUI(); win = menuWin; } else if (m.w === 'layers'){ drawLayersWin(); win = layersWin; } else if (m.w === 'chars'){ drawCharsWin(); win = charsWin; }
     else if (m.w === 'trans'){ drawTransWin(); win = transWin; } else if (m.w === 'editor'){ if (window.__edReady){ drawEditorWin(); win = WINS.find(w => w.id === 'editor'); } }
     else if (m.w && m.w.startsWith('page:')){ win = scratchWin(m.w.slice(5)); drawPageWin(win); }
-    if (win){ if (m.ty === 'down'){ const hs = win.hits; for (let i=hs.length-1;i>=0;i--){ const h = hs[i]; if (m.x>=h.x && m.x<=h.x+h.w && m.y>=h.y && m.y<=h.y+h.h){ remoteTaps.set(from, {h, st:ctx}); h.fn && h.fn(m.x, m.y); break; } } }
-      else { const r = remoteTaps.get(from); if (r && r.h){ if (m.ty === 'move' && r.h.drag) r.h.drag(m.x, m.y); if (m.ty === 'up'){ r.h.up && r.h.up(m.x, m.y); remoteTaps.delete(from); } } } }
+    if (win){ if (m.ty === 'down'){ const hs = win.hits; for (let i=hs.length-1;i>=0;i--){ const h = hs[i]; if (m.x>=h.x && m.x<=h.x+h.w && m.y>=h.y && m.y<=h.y+h.h){ remoteTaps.set(from, {h, st:ctx, w:edBegin(h)}); h.fn && h.fn(m.x, m.y); break; } } }
+      else { const r = remoteTaps.get(from); if (r && r.h){ if (m.ty === 'move' && r.h.drag) r.h.drag(m.x, m.y); if (m.ty === 'up'){ r.h.up && r.h.up(m.x, m.y); edEnd(r.w); remoteTaps.delete(from); } } } }
   } catch(e){ console.error(e); }
   finally {
     for (const k in state){ if (SKIP_CTX.has(k)) continue; let s; try { s = JSON.stringify(state[k]); } catch(e){ continue; } if (s === undefined || s.length > 20000) continue; if (JSON.stringify(ctx[k]) !== s) out[k] = JSON.parse(s); }
@@ -4689,7 +4689,8 @@ function eraseInside(L, p, r){
 let stroke = null; let sceneDirty = false;
 const undoStack = [], redoStack = [];
 function prepUndo(r){ if (r.type==='multi') r.parts.forEach(prepUndo); else if (r.type==='vox') voxDiff(r); else if (r.type==='strokes' && r.snap && !r.after){ const L = layerById(r.L); if (L) r.after = snapStrokes(L); } }
-function pushUndo(r){ prepUndo(r); undoStack.push(r); if (undoStack.length>50) undoStack.shift(); redoStack.length=0; }
+// @include editundo.js
+function pushUndo(r){ undoN++; prepUndo(r); undoStack.push(r); if (undoStack.length>50) undoStack.shift(); redoStack.length=0; }
 function canEdit(){
   if (!SCULPT_PHASES.includes(state.phase)) return false;
   const L = activeLayer();
@@ -5066,7 +5067,8 @@ function swapChunks(L, map){
 }
 function applyRec(r){
   if (r.type==='multi'){ for (const p of r.parts) applyRec(p); return true; }
-  if (r.type==='shots'){ const cur = snapShots(); restoreShots(r.snap); r.snap = cur; return true; }
+  if (r.type==='edit') return edApply(r);
+  if (r.type==='shots'){ const cur = snapShots(r.snap.cutId); restoreShots(r.snap); r.snap = cur; return true; }
   if (r.type==='show'){ const cur = snapShow(); restoreShow(r.snap); r.snap = cur; return true; }
   if (r.type==='shoulders'){ const c = charById(r.c); if (!c) return false; const cur = c.shoulders; c.shoulders = r.v; r.v = cur; sceneDirty = true; return true; }
   if (r.type==='swap'){ const cur = swapSnap(); swapRestore(r.snap); r.snap = cur; return true; }
@@ -5088,13 +5090,15 @@ function applyRec(r){
 function undo(){
   if (stroke || rec || show.rec) return;
   const r = undoStack.pop(); if (!r){ toast('Nothing to undo'); return; }
-  if (!applyRec(r)) return undo();
+  undoN++; if (!applyRec(r)) return undo();
+  edRepick(); if (r.lab) toast('Undid: '+r.lab);
   redoStack.push(r); sceneDirty=true; pulse('left', 0.3, 25); requestUI();
 }
 function redo(){
   if (stroke || rec || show.rec) return;
   const r = redoStack.pop(); if (!r){ toast('Nothing to redo'); return; }
-  if (!applyRec(r)) return redo();
+  undoN++; if (!applyRec(r)) return redo();
+  edRepick(); if (r.lab) toast('Redid: '+r.lab);
   undoStack.push(r); sceneDirty=true; pulse('left', 0.3, 25); requestUI();
 }
 function setTool(t){
@@ -5378,7 +5382,7 @@ function lookRestOf(c){
   return {p:p.toArray(), q:[0,0,0,1], s:0.12*s};
 }
 let musicUndoT = 0;
-function musicUndo(){ const now = performance.now(); if (now - musicUndoT > 800) pushUndo({type:'show', snap:snapShow()}); musicUndoT = now; }   // changing the music is one undo (a slider drag counts once)
+function musicUndo(){ if (edW) return; const now = performance.now(); if (now - musicUndoT > 800) pushUndo({type:'show', snap:snapShow()}); musicUndoT = now; }   // changing the music is one undo (a slider drag counts once). In EDIT the press itself is watched (editundo.js)
 function snapShow(){
   return {chains:JSON.parse(JSON.stringify(chains)), music:show.music ? JSON.parse(JSON.stringify(show.music)) : null, musicSpk:show.music && show.music.spk ? JSON.parse(JSON.stringify(show.music.spk)) : null, musicAt:show.music ? show.music.at || 0 : 0, musicSegs:show.music && show.music.segs ? JSON.parse(JSON.stringify(show.music.segs)) : null, tracks:{...show.tracks}, audio:show.audio.slice(), fcap:show.fcap ? JSON.parse(JSON.stringify(show.fcap)) : null, fset:JSON.stringify(shots.fcap || null), takes:(show.takes || []).slice(), chars:show.chars.map(c=>({id:c.id, name:c.name, place:JSON.parse(JSON.stringify(c.place)), placed:c.placed, mount:c.mount ? {...c.mount} : null}))};
 }
@@ -6808,8 +6812,9 @@ function newCut(){ const cur = ensureCuts(), id = Math.max(...shots.cuts.map(c=>
 function deleteCut(){ const cur = ensureCuts(); if (sceneCuts().length < 2) return; shots.cuts = shots.cuts.filter(c=>c!==cur); const nx = sceneCuts()[0];
   shots.cut = nx.id; shots.sceneCut[curScene] = nx.id; shots.seq = nx.seq; shots._seqCut = nx.id; shots.seqSel = null; shots.playhead = 0; stopPlay(); sceneDirty = true; toast('Deleted '+cur.name); requestUI(); }
 function copyTake(t){ return {...t, keys:t.keys.map(k=>({t:k.t, p:k.p.slice(), q:k.q.slice()})), fovTrack: t.fovTrack ? t.fovTrack.slice() : null, face: t.face ? JSON.parse(JSON.stringify(t.face)) : undefined}; }
-function snapShots(){ const cc = ensureCuts(); return {cutId:cc.id, skips:JSON.parse(JSON.stringify(cc.skips || [])), musicFlow:!!cc.musicFlow, takes: shots.takes.map(copyTake), seq:JSON.parse(JSON.stringify(shots.seq)), sel:shots.sel}; }
-function restoreShots(s){ shots.takes = s.takes.map(copyTake); shots.seq = migrateSeq(JSON.parse(JSON.stringify(s.seq))); { const cc = ensureCuts(); if (s.skips && s.cutId === cc.id){ cc.skips = JSON.parse(JSON.stringify(s.skips)); cc.musicFlow = s.musicFlow; } } shots.sel = s.sel; pathDirty = true; requestUI(); }
+function snapShots(cutId){ const c0 = ensureCuts(), cc = cutId != null && shots.cuts.find(c => c.id === cutId) || c0; return {cutId:cc.id, skips:JSON.parse(JSON.stringify(cc.skips || [])), musicFlow:!!cc.musicFlow, takes: shots.takes.map(copyTake), seq:JSON.parse(JSON.stringify(cc.seq)), sel:shots.sel}; }
+function restoreShots(s){ shots.takes = s.takes.map(copyTake); const c0 = ensureCuts(), cc = s.cutId == null ? c0 : shots.cuts.find(c => c.id === s.cutId);   // back into the timeline it came from, even if you're in another scene now
+  if (cc){ cc.seq = migrateSeq(JSON.parse(JSON.stringify(s.seq))); if (cc === c0) shots.seq = cc.seq; if (s.skips){ cc.skips = JSON.parse(JSON.stringify(s.skips)); cc.musicFlow = s.musicFlow; } } if (cc === c0 || !takeById(shots.sel)) shots.sel = s.sel; pathDirty = true; requestUI(); }
 function pushShotsUndo(before){ pushUndo({type:'shots', snap:before}); }
 
 let rec = null;
@@ -9078,7 +9083,7 @@ function toggle(x,y,w,h,label,on,fn,col=UI.green){
   uiNest++; txt(on?'ON':'OFF', x+6+(h-12+18)/2, y+h/2, 13, on?'#111':UI.label,'center'); uiNest--;
   const L = fitLines(label, w-(h+30)-10, h-4, 17, 700); bubText(() => drawLines(L, x+h+30, y+h/2, 'left', '#fff', 700));
   uiLog('tog', x, y, w, h, label, {fs:L.fs, fit:L.fit});
-  hit(x,y,w,h,fn);
+  hit(x,y,w,h,fn); hits[hits.length-1].lab = label;
 }
 function slider(x,y,w,label,val,min,max,set,col=UI.yellow,right=''){
   let rw = 0; uiNest++;
@@ -9095,7 +9100,7 @@ function slider(x,y,w,label,val,min,max,set,col=UI.yellow,right=''){
     rr(x,ty,Math.max(26,w*f),26,13,col);
     g.beginPath(); g.arc(x+Math.max(13,w*f-13), ty+13, 15, 0, Math.PI*2); g.fillStyle='#fff'; g.fill(); }
   const setter = (px)=>{ set(min + clamp((px-x)/w,0,1)*(max-min)); requestUI(); };
-  hit(x-10,ty-12,w+20,50,(px)=>setter(px),(px)=>setter(px));
+  hit(x-10,ty-12,w+20,50,(px)=>setter(px),(px)=>setter(px)); hits[hits.length-1].lab = label;
 }
 function icon(name,cx,cy,col){
   g.save(); g.translate(cx,cy); g.strokeStyle=col; g.fillStyle=col; g.lineWidth=4; g.lineCap='round'; g.lineJoin='round';
@@ -9450,7 +9455,7 @@ function openRename(kind, id){
   state.rename = {kind, id, text:obj.name, caps:false, back:state.page}; state.page = 'rename'; state.panelOpen = true; kbWin._place = true; requestUI();
 }
 // naming on a computer or phone: a box with the old name picked (just type over it), ✕ Clear, Enter = Done, Esc = Cancel
-function askName(old, done, title, o = {}){
+function askName(old, done0, title, o = {}){ const done = (...a) => edDo(() => done0(...a), 'the name');
   const box = document.getElementById('namebox'), inp = document.getElementById('nbIn'), mx = o.max || 28, close = ok => { box.style.display = 'none'; const v = inp.value.trim().slice(0,mx); if (ok && (v || o.empty)) done(v); };
   inp.maxLength = mx;
   document.getElementById('nbTitle').textContent = title || 'Name';
@@ -11225,9 +11230,9 @@ function uiPointer(win, type, x, y){
     const hs = win.hits;
     for (let i=hs.length-1;i>=0;i--){ const h=hs[i];
       if (!h.fn && (h.wheel || h.list)) continue;   // wheel and scroll areas never swallow a tap
-      if (x>=h.x && x<=h.x+h.w && y>=h.y && y<=h.y+h.h){ drag=h; h.fn && h.fn(x,y); pulse('right',0.25,15); break; } }
+      if (x>=h.x && x<=h.x+h.w && y>=h.y && y<=h.y+h.h){ if (edW){ edEnd(edW); edW = null; } edW = edBegin(h); drag=h; h.fn && h.fn(x,y); pulse('right',0.25,15); break; } }
   } else if (type==='move'){ if (drag && drag.drag) drag.drag(x,y); }
-  else { if (drag && drag.up) drag.up(x,y); drag=null; }
+  else { if (drag && drag.up) drag.up(x,y); drag=null; const w = edW; edW = null; edEnd(w); }
   requestUI();
 }
 /* ---------------- phone layout: the 3D view on top, every panel stacked below in one scrolling column ---------------- */
@@ -12528,7 +12533,7 @@ function drawFxRack(X, y, W, f, pitchGet, pitchSet, onChange){
   FX_LIST.forEach(([id,l,col],i)=>{ const x = X+i*(fw+8), on = f[id].on;
     rr(x,y+56,fw,36,10,on?col:UI.off); if (sel===id) rr(x-2,y+54,fw+4,40,12,null,UI.yellow);
     txt(l, x+fw/2, y+74, 13, on?'#111':UI.label,'center',800);
-    hit(x,y+56,fw,36,()=>{ if (state.fxSel===id || !f[id].on){ f[id].on = !f[id].on || state.fxSel!==id; } state.fxSel = id; onChange(); requestUI(); }); });
+    hit(x,y+56,fw,36,()=>{ if (state.fxSel===id || !f[id].on){ f[id].on = !f[id].on || state.fxSel!==id; } state.fxSel = id; onChange(); requestUI(); }); hits[hits.length-1].lab = l; });
   const knobs = FX_KNOBS[sel] || [];
   if (!f[sel].on) para(['Tap '+FX_LIST.find(x=>x[0]===sel)[1]+' again to turn it on.'], X, y+116, 13, UI.hint);
   else knobs.forEach(([k,l,mn,mx,fmt],i)=> slider(X,y+112+i*50,W,l,f[sel][k],mn,mx,v=>{ f[sel][k] = +v.toFixed(3); onChange(); }, FX_LIST.find(x=>x[0]===sel)[2], fmt(f[sel][k])));
@@ -16219,8 +16224,8 @@ function drawEditor(X, Y, W, big){
     const mx = X+lab-6-(big ? 34 : 26), mh = big ? Math.min(24, ah-10) : ah-10; rr(mx, y+3, big ? 30 : 22, mh, 6, m.mute ? UI.red : UI.well); txt('M', mx+(big?15:11), y+3+mh/2, 11, m.mute ? '#fff' : UI.hint,'center',800);
     if (big){ const vx = X+6, vw = lab-18-36, vy = y+ah-15; rr(vx, vy, vw, 8, 4, UI.well); rr(vx, vy, Math.max(6, vw*Math.min(1, m.vol/2)), 8, 4, laneSel ? '#111' : ln.col);   // the lane's volume, in its name box
       txt(Math.round(m.vol*100)+'%', mx+15, vy+4, 10, laneSel ? '#111' : UI.hint,'center',800);
-      const setV = px => { m.vol = +clamp((px-vx)/vw*2, 0, 2).toFixed(2); sceneDirty = true; if (play) play.clipId = null; requestUI(); }; hit(vx-4, vy-8, vw+8, 20, setV, setV); }
-    hit(mx, y, big ? 30 : 22, mh+6, ()=>{ m.mute = !m.mute; sceneDirty = true; if (play) play.clipId = null; requestUI(); });
+      const setV = px => { m.vol = +clamp((px-vx)/vw*2, 0, 2).toFixed(2); sceneDirty = true; if (play) play.clipId = null; requestUI(); }; hit(vx-4, vy-8, vw+8, 20, setV, setV); hits[hits.length-1].lab = ln.name+' volume'; }
+    hit(mx, y, big ? 30 : 22, mh+6, ()=>{ m.mute = !m.mute; sceneDirty = true; if (play) play.clipId = null; requestUI(); }); hits[hits.length-1].lab = ln.name+' mute';
     rr(TX, y, TW, ah-4, 6, UI.well); if (ln.key === 'music') musRow = {y, h:ah-4, mute:m.mute, blocks:ln.blocks};
     g.save(); g.beginPath(); g.rect(TX, y, TW, ah); g.clip(); g.globalAlpha = m.mute ? 0.25 : 0.4 + 0.3*Math.min(1, m.vol);
     for (const [t0,t1,a,sid,cs0,csp,,wp,offB] of ln.blocks){ const a0 = tx(t0), a1 = tx(t1); if (a1 < TX || a0 > TX+TW) continue; const off = a && ln.key !== 'music' && (offB || (a.vol ?? 1) === 0);
@@ -16515,7 +16520,7 @@ function drawFxWide(X, y, W, f, onChange){
   FX_LIST.forEach(([id,l,col],i)=>{ const x = X+i*(fw+6), on = f[id].on;
     rr(x,y+8,fw,40,10,on?col:UI.off); if (sel===id) rr(x-2,y+6,fw+4,44,12,null,UI.yellow);
     txt(l, x+fw/2, y+28, 14, on?'#111':UI.label,'center',800);
-    hit(x,y+8,fw,40,()=>{ if (state.fxSel===id || !f[id].on){ f[id].on = !f[id].on || state.fxSel!==id; } state.fxSel = id; onChange(); requestUI(); }); });
+    hit(x,y+8,fw,40,()=>{ if (state.fxSel===id || !f[id].on){ f[id].on = !f[id].on || state.fxSel!==id; } state.fxSel = id; onChange(); requestUI(); }); hits[hits.length-1].lab = l; });
   const kx = X + 5*(fw+6) + 14, knobs = FX_KNOBS[sel] || [], kw = (X+W-kx - 3*12)/4, col = FX_LIST.find(x=>x[0]===sel)[2];
   if (!f[sel].on) txt('Tap '+FX_LIST.find(x=>x[0]===sel)[1]+' again to turn it on', kx, y+28, 15, UI.hint,'left',700);
   else knobs.forEach(([k,l,mn,mx,fmt],i)=> slider(kx+i*(kw+12), y, kw, l, f[sel][k], mn, mx, v=>{ f[sel][k] = +v.toFixed(3); onChange(); }, col, fmt(f[sel][k])));
@@ -16603,7 +16608,7 @@ function drawFxNarrow(X, y, W, f, onChange){
   FX_LIST.forEach(([id,l,col],i)=>{ const x = X+i*(fw+6), on = f[id].on;
     rr(x,y,fw,38,10,on?col:UI.off); if (sel===id) rr(x-2,y-2,fw+4,42,12,null,UI.yellow);
     txt(l, x+fw/2, y+19, 13, on?'#111':UI.label,'center',800);
-    hit(x,y,fw,38,()=>{ if (state.fxSel===id || !f[id].on){ f[id].on = !f[id].on || state.fxSel!==id; } state.fxSel = id; onChange(); requestUI(); }); });
+    hit(x,y,fw,38,()=>{ if (state.fxSel===id || !f[id].on){ f[id].on = !f[id].on || state.fxSel!==id; } state.fxSel = id; onChange(); requestUI(); }); hits[hits.length-1].lab = l; });
   const knobs = FX_KNOBS[sel] || [], kw = (W-8)/2, col = FX_LIST.find(x=>x[0]===sel)[2];
   if (!f[sel].on) txt('Tap '+FX_LIST.find(x=>x[0]===sel)[1]+' again to turn it on', X, y+62, 14, UI.hint,'left',700);
   else knobs.forEach(([k,l,mn,mx,fmt],i)=> slider(X+(i%2)*(kw+8), y+48+Math.floor(i/2)*58, kw, l, f[sel][k], mn, mx, v=>{ f[sel][k] = +v.toFixed(3); onChange(); }, col, fmt(f[sel][k])));
@@ -17582,7 +17587,7 @@ function wsPlaceDiv(n){
 let wsMenuEl = null;
 function wsMenu(n, cx, cy, extra, title){
   wsMenuClose(); const m = document.createElement('div'); m.className = 'wsmenu'; wsMenuEl = m;
-  const add = (label, fn, cls) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = () => { wsMenuClose(); fn(); wsLayout(); requestUI(); }; m.appendChild(b); };
+  const add = (label, fn, cls) => { const b = document.createElement('button'); b.textContent = label; if (cls) b.className = cls; b.onclick = () => { wsMenuClose(); edDo(fn, label); wsLayout(); requestUI(); }; m.appendChild(b); };
   const hd = t => { const h = document.createElement('div'); h.className = 'h'; h.textContent = t; m.appendChild(h); };
   const cur = n && wsType(n);
   if (extra && extra.length){ hd(title || (n ? 'Here' : 'This clip')); for (const [l, fn] of extra) add(l, fn, 'ctx'); }

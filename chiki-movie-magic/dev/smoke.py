@@ -69,6 +69,16 @@ async def main():
         r = await app.ev("""(async () => { setPhase('edit'); const c = show.chars[0], L = partsOf(c)[0], out = []; exporting = {i:0, frames:1}; applyShowPose(0.5); L.group.position.x += 0.37; const x = L.group.position.x; await new Promise(r => setTimeout(r, 500)); out.push(L.group.position.x === x);
             const go = () => { c._gzWho = null; c._gzK = null; let a = ''; for (let t=0; t<9; t+=0.1){ const G = autoGaze(c, V(), t); a += G.wy.toFixed(4)+','; } return a; }; const A = go(); out.push(A === go(), new Set(A.split(',')).size > 4); exporting = null; return out; })()""")
         check(all(r), f'export owns the puppets {r}')
+        # EDIT: whatever a press changes can be undone, a harmless press leaves no undo step, and a cut undone from another scene goes back where it was made (v690)
+        r = await app.ev("""(() => { const ph = state.phase, keepA = show.audio, c = show.chars[0], a = {id:905, cid:c.id, b64:'AAAA', mime:'audio/webm', dur:4, at:0, vol:1}; show.audio = [a]; stashScene(); setPhase('edit'); const n = undoStack.length, out = [], m0 = show.music ? show.music.vol : null;
+            const step = (fn, get) => { const v0 = JSON.stringify(get()); edDo(fn, 't'); const v1 = JSON.stringify(get()); undo(); const back = JSON.stringify(get()) === v0; redo(); const again = JSON.stringify(get()) === v1; undo(); return v0 !== v1 && back && again && undoStack.length === n; };
+            out.push(step(() => { a.vol = 0.3; a.pitch = 4; }, () => [a.vol, a.pitch || 0])); out.push(step(() => { const f = fxOf(a); f.echo.on = true; f.echo.mix = 0.9; }, () => a.fxp && a.fxp.echo.on ? a.fxp.echo.mix : 0));
+            out.push(step(() => { shots.spatial = 0.2; shots.xfade = 1.1; setVhs({on:true, wear:1.4}); }, () => [shots.spatial ?? 1, shots.xfade ?? 0.3, vhsOf()])); out.push(step(() => { (ensureCuts().mix ||= {}).music = {vol:0.4, mute:true}; }, () => (ensureCuts().mix.music || {vol:1}).vol));
+            out.push(step(() => { shots.takes[0].speed = 2; c.voicePitch = 3; }, () => [shots.takes[0].speed ?? 1, c.voicePitch || 0]));
+            edDo(() => { fxOf(a); shots.playhead = 1; }, 't'); out.push(undoStack.length === n);
+            const w = {cw:100, ch:100, hits:[{x:0, y:0, w:100, h:20, lab:'v', fn:x => a.vol = x/100, drag:x => a.vol = x/100}], canvas:menuWin.canvas}; uiPointer(w, 'down', 20, 5); for (let x=30;x<80;x+=10) uiPointer(w, 'move', x, 5); uiPointer(w, 'up', 80, 5); out.push(undoStack.length === n + 1 && a.vol === 0.7); undo(); out.push(a.vol === 1);
+            show.audio = keepA; stashScene(); setPhase(ph); return out; })()""")
+        check(r == [True]*8, f'undo in EDIT {r}')
         # swapping puppets: the part changes hands, undo is exact, a slow turn blends instead of hopping (v684)
         r = await app.ev("""(() => { const pos = {...state}; const A = newCharacter('puppet'), B = newCharacter('puppet'), HA = partLayer(A,'head'), HB = partLayer(B,'head'); B.guide.head = [0,3,0]; A.placed = true; B.placed = false; A.place = {p:[1,0,2], q:[0,0,0,1], s:1};
             show.tracks[String(HA.id)] = {samples:[0, 0,0,0, 0,0,0,1, 1, 1, 0.2,0.1,0, 0,0.38268,0,0.92388, 1]}; show.tracks['m'+A.id] = {samples:[0, 0.5,0,0, 0,0,0,1, 1]};
