@@ -14,7 +14,7 @@ let FONT = HAND, BODY = PLAIN;
 function applyFonts() { const m = S.fonts; FONT = m === 'plain' ? PLAIN : HAND; BODY = m === 'all' ? HAND : PLAIN; document.body.classList.toggle('plainfonts', m === 'plain'); dirtyAll(); refreshButtons(); }
 const labelFont = (t) => (String(t).length > 16 || String(t).trim().split(/\s+/).length > 3 ? BODY : FONT);
 if (document.fonts) Promise.all(['400', '800', '900'].map((w) => document.fonts.load(w + ' 20px Chiki'))).then(() => setTimeout(() => { try { dirtyAll(); drawRail(); for (const m of Object.values(models)) m.userData.lookKey = ''; refreshButtons(); } catch (e) { /* not ready yet */ } }, 0)).catch(() => {});
-const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v3.11', key: 'paradise' };
+const APP = { name: 'Parkour Paradise', short: 'parkour-paradise', version: 'v3.12', key: 'paradise' };
 const isQuest = /OculusBrowser|Quest/i.test(navigator.userAgent), coarse = matchMedia('(pointer: coarse)').matches;
 const screenKind = () => { if (isQuest) return 'quest'; return coarse ? (Math.min(innerWidth, innerHeight) < 600 ? 'phone' : 'tablet') : 'desktop'; };
 let platform = screenKind(), inXR = false, xrMode = null, started = false;
@@ -204,13 +204,18 @@ const SETTINGS = [
   { id: 'pLineW', d: 1, page: 'pic2', sec: 'Ink lines and mist', label: 'Thickness', type: 'slider', min: 0.5, max: 6, step: 0.25, def: 1.25, show: () => S.pLines !== 'none', fmt: (v) => String(v) },
   { id: 'pMist', d: 1, page: 'pic2', sec: 'Ink lines and mist', label: 'Mist', type: 'choice', def: 'none', opts: [['none', 'None'], ['low', 'Near the ground'], ['far', 'Far away']] },
   { id: 'pMistA', d: 1, page: 'pic2', sec: 'Ink lines and mist', label: 'How thick', type: 'slider', min: 5, max: 100, step: 5, def: 50, fmt: pct, show: () => S.pMist !== 'none' },
-  { id: 'pCols', d: 1, page: 'pic3', sec: 'Colours', label: 'Parts are coloured', type: 'choice', def: 'model', opts: [['model', 'As modelled'], ['part', 'By part'], ['one', 'One colour']] },
-  { id: 'pGround', d: 1, page: 'pic3', sec: 'Colours', label: 'Ground', type: 'choice', def: 'slab', opts: [['slab', 'Slab'], ['endless', 'Endless'], ['none', 'None']] },
-  { id: 'pWalls', d: 1, page: 'pic3', sec: 'Colours', label: 'Walls', type: 'choice', def: 'brick', opts: [['brick', 'Brick in a concrete frame'], ['plain', 'All concrete']], show: () => tiered() },
-  { id: 'pTies', d: 1, page: 'pic3', sec: 'Colours', label: 'Round tie holes in the concrete', type: 'toggle', def: false },
-  { id: 'pBg', d: 1, page: 'pic3', sec: 'Colours', label: 'Background', type: 'choice', def: 'flat', opts: [['flat', 'One colour'], ['fade', 'Fade'], ['clear', 'See-through']] },
-  { id: 'pWhat', page: 'pic3', sec: 'Colours', label: 'Pick the colour of', type: 'choice', def: 'pcBg', opts: () => [['pcBg', 'Background'], ...(S.pBg === 'fade' ? [['pcBg2', 'Fade to']] : []), ['pcGround', 'Ground'], ['pcSun', 'Sun'], ['pcSky', 'Sky light'], ['pcLine', 'Lines'], ...(S.pMist !== 'none' ? [['pcMist', 'Mist']] : []), ...(S.pCols === 'one' ? [['pcOne', 'Parts']] : [])] },
-  { id: 'pcol', page: 'pic3', sec: 'Colours', label: 'Colour', type: 'color', def: '' },
+  { id: 'pCols', d: 1, page: 'pic3', sec: 'Background and colours', label: 'Parts are coloured', type: 'choice', def: 'model', opts: [['model', 'As modelled'], ['part', 'By part'], ['one', 'One colour']] },
+  { id: 'pGround', d: 1, page: 'pic3', sec: 'Background and colours', label: 'Ground', type: 'choice', def: 'slab', opts: [['slab', 'Slab'], ['endless', 'Endless'], ['none', 'None']] },
+  { id: 'cCon', d: 1, page: 'mat', label: 'Concrete is coloured', type: 'choice', def: 'plain', opts: [['plain', 'Plain'], ['facing', 'By direction'], ['rainbow', 'Like floors'], ['layers', 'In layers'], ['panels', 'Patchwork'], ['stripes', 'Stripes'], ['clouds', 'Clouds'], ['chips', 'Terrazzo']], help: () => 'All of them use the gradient at the top. By direction gives every way a surface faces a colour of its own.' },
+  { id: 'cConOn', d: 1, page: 'mat', label: 'Where', type: 'choice', def: 'all', opts: [['all', 'Everywhere'], ['walls', 'Walls only'], ['floors', 'Floors only']], show: () => S.cCon !== 'plain' },
+  { id: 'cConK', d: 1, page: 'mat', label: 'How strong', type: 'slider', min: 10, max: 100, step: 5, def: 100, fmt: pct, show: () => S.cCon !== 'plain' },
+  { id: 'cBrk', d: 1, page: 'mat', label: 'Bricks are painted', type: 'choice', def: 'plain', opts: [['plain', 'Brick red'], ['confetti', 'Confetti'], ['rainbow', 'Like floors'], ['rows', 'Stripes'], ['zigzag', 'Zigzag'], ['diamonds', 'Diamonds'], ['patches', 'Patches']] },
+  { id: 'cBrkK', d: 1, page: 'mat', label: 'How many are painted', type: 'slider', min: 5, max: 100, step: 5, def: 100, fmt: pct, show: () => S.cBrk !== 'plain' },
+  { id: 'pWalls', d: 1, page: 'mat', sec: 'Colours', label: 'Walls', type: 'choice', def: 'brick', opts: [['brick', 'Brick in a concrete frame'], ['plain', 'All concrete']], show: () => tiered() },
+  { id: 'pTies', d: 1, page: 'mat', sec: 'Colours', label: 'Round tie holes in the concrete', type: 'toggle', def: false },
+  { id: 'pBg', d: 1, page: 'pic3', sec: 'Background and colours', label: 'Background', type: 'choice', def: 'flat', opts: [['flat', 'One colour'], ['fade', 'Fade'], ['clear', 'See-through']] },
+  { id: 'pWhat', page: 'pic3', sec: 'Background and colours', label: 'Pick the colour of', type: 'choice', def: 'pcBg', opts: () => [['pcBg', 'Background'], ...(S.pBg === 'fade' ? [['pcBg2', 'Fade to']] : []), ['pcGround', 'Concrete'], ['pcSun', 'Sun'], ['pcSky', 'Sky light'], ['pcLine', 'Lines'], ...(S.pMist !== 'none' ? [['pcMist', 'Mist']] : []), ...(S.pCols === 'one' ? [['pcOne', 'Parts']] : [])] },
+  { id: 'pcol', page: 'pic3', sec: 'Background and colours', label: 'Colour', type: 'color', def: '' },
   { id: 'p3On', page: 'pic3d', sec: '3D glasses', label: '3D for red and blue glasses', type: 'toggle', def: false },
   { id: 'p3Lens', page: 'pic3d', sec: '3D glasses', label: 'My glasses are', type: 'choice', def: 'cyan', opts: [['cyan', 'Red + light blue'], ['blue', 'Red + dark blue']], show: () => S.p3On },
   { id: 'p3Deep', page: 'pic3d', sec: '3D glasses', label: 'How 3D', type: 'slider', min: 0, max: 100, step: 5, def: 40, fmt: pct, show: () => S.p3On },
@@ -237,6 +242,7 @@ const SETTINGS = [
   { id: 'worldTurn', show: () => inXR, page: 'view', sec: 'Moving in the headset', label: 'Grabbing the world turns it', type: 'choice', def: 'level', opts: [['level', 'Stay level'], ['free', 'Any way'], ['none', 'No turning']], on: 'vr' },
   { id: 'stickMove', show: () => inXR, page: 'view', sec: 'Moving in the headset', label: 'Left stick moves you', type: 'toggle', def: true, on: 'vr' },
   { id: 'lockDesign', d: 1, page: 'none', label: 'Lock design', type: 'toggle', def: false, help: () => 'On: nothing in this design can be changed by accident.' },
+  { id: 'xLab', page: 'app', sec: 'General', label: 'Experimental features', type: 'toggle', def: false, help: () => 'Adds four more tabs: Warp, Sketch and Modules in Grow, and Mix in Picture.' },
   { id: 'fonts', page: 'app', sec: 'General', label: 'Fonts', type: 'choice', def: 'mixed', opts: [['mixed', 'Mixed'], ['plain', 'Plain'], ['all', 'Hand-made']] },
   { id: 'look', page: 'app', sec: 'General', label: 'Look', type: 'choice', def: 'classic', opts: [['classic', 'Classic'], ['bubble', 'Bubbly']] },
   { id: 'ctrlCol', page: 'app', sec: 'Headset', label: 'Controller colour', type: 'choice', def: 'gold', opts: [['gold', 'Shiny gold'], ['#FFD400', 'Yellow'], ['#ffffff', 'White'], ['#FF0A8C', 'Pink'], ['#0047FF', 'Blue'], ['#1a1a1a', 'Black']] },
@@ -258,20 +264,26 @@ try { const o = JSON.parse(localStorage.getItem(APP.key + '.settings') || '{}');
 function applyHeadsetDefaults() { for (const d of SETTINGS) if (d.heavy && !touched.has(d.id)) set(d.id, d.heavy.vrDef, true); }
 
 // =====================================================================================================
-// PHASES: the tabs down the left. ('design' is the Parts tab: the shared menu code falls back to a page of that name)
+// TABS and PHASES: the menus. ('design' is the Parts tab: the shared menu code falls back to a page of that name)
 // =====================================================================================================
-const PHASES = [
-  { id: 'picture', name: 'Picture', icon: 'shot', col: C.yellow }, { id: 'colour', name: 'Colour', icon: 'paint', col: C.teal }, { id: 'sketch', name: 'Sketch', icon: 'pen', col: C.orange }, { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'warp', name: 'Warp', icon: 'warp', col: C.pink }, { id: 'play', name: 'Play', icon: 'play', col: C.green }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple }, { id: 'export', name: 'Export', icon: 'save', col: C.red },
-  { id: 'design', name: 'Modules', icon: 'cube', col: C.orange },
+const TABS = [
+  { id: 'grow', name: 'Grow', icon: 'grow', col: C.green }, { id: 'warp', name: 'Warp', icon: 'warp', col: C.pink, lab: true }, { id: 'sketch', name: 'Sketch', icon: 'pen', col: C.orange, lab: true }, { id: 'design', name: 'Modules', icon: 'cube', col: C.orange, lab: true },
+  { id: 'picture', name: 'Camera', icon: 'shot', col: C.yellow }, { id: 'light', name: 'Light', icon: 'sun', col: C.orange }, { id: 'colour', name: 'Colour', icon: 'paint', col: C.teal }, { id: 'mix', name: 'Mix', icon: 'mix', col: C.purple, lab: true },
+  { id: 'play', name: 'Video', icon: 'play', col: C.green }, { id: 'export', name: 'Save', icon: 'save', col: C.red },
   { id: 'files', name: 'Files', icon: 'save', col: C.blue, set: true }, { id: 'view', name: 'View', icon: 'eye', col: C.teal, set: true }, { id: 'app', name: 'App', icon: 'gear', col: '#3A3A3A', set: true }, { id: 'about', name: 'About', icon: 'info', col: C.blue, set: true },
 ];
 // Modules is one tab with three pages: the parts, how they connect, and what they must never do
 const MODS = [['design', 'Parts', 'cube'], ['connect', 'Connect', 'connect'], ['dont', 'Don’t', 'dont']], tabOf = (id) => (MODS.some((m) => m[0] === id) ? 'design' : id);
-const PH = { ...Object.fromEntries(PHASES.map((p) => [p.id, p])), connect: { id: 'connect', name: 'Modules', icon: 'cube', col: C.blue }, dont: { id: 'dont', name: 'Modules', icon: 'cube', col: C.red } }, PAGEINFO = {};
-let curPhase = 'design', lastWork = 'design';
+const PH = { ...Object.fromEntries(TABS.map((p) => [p.id, p])), connect: { id: 'connect', name: 'Modules', icon: 'cube', col: C.blue }, dont: { id: 'dont', name: 'Modules', icon: 'cube', col: C.red } }, PAGEINFO = {};
+let curPhase = 'grow', lastWork = 'grow';
 function phaseNow() { return curPhase; }
+// THREE PHASES hold the tabs, and a phase opens on the tab you last used in it. Sketch, Modules, Warp and Mix (lab) only show with App › Experimental features on.
+// A phase's id is that tab's id, which is all the shared menu code needs to know
+const tabShown = (id) => S.xLab || !(PH[tabOf(id)] || {}).lab, GROUPS = [{ key: 'grow', name: 'Grow', icon: 'grow', col: C.green, has: ['grow', 'warp', 'sketch', 'design'] }, { key: 'picture', name: 'Picture', icon: 'shot', col: C.yellow, has: ['picture', 'light', 'colour', 'mix'] }, { key: 'export', name: 'Export', icon: 'save', col: C.red, has: ['play', 'export'] }];
+for (const g of GROUPS) { g.last = g.has[0]; Object.defineProperty(g, 'id', { enumerable: true, get: () => (tabShown(g.last) ? g.last : g.has[0]) }); }
+const PHASES = [...GROUPS, ...TABS.filter((p) => p.set)], groupOf = (id) => GROUPS.find((g) => g.has.includes(tabOf(id))) || null;
 // The board you see while a settings tab (Files, View…) is open stays the one you were working on.
-const workPhase = () => { const w = PH[curPhase] && !PH[curPhase].set ? curPhase : lastWork; return w === 'colour' || w === 'play' || w === 'export' ? 'picture' : w; };   // (Colour is worked on the live picture)
+const workPhase = () => { const w = PH[curPhase] && !PH[curPhase].set ? curPhase : lastWork; return w === 'colour' || w === 'light' || w === 'play' || w === 'export' ? 'picture' : w; };   // (Colour is worked on the live picture)
 const boardName = () => ({ connect: 'connect', dont: 'dont', grow: 'park', sketch: 'park', warp: 'park', picture: 'park', mix: 'park' })[workPhase()] || null;
 
 // ---------- the design ----------
@@ -297,10 +309,10 @@ onSet.gSym = () => { rulesChanged(); syncStage(); };
 
 // what the shared menu code asks about
 const paintMode = () => true;   // (colours are always "to paint with")
-const paintColor = () => (phaseNow() === 'colour' ? (GRAD.pick >= 0 && ownGrad() ? gradStops()[Math.min(GRAD.pick, gradStops().length - 1)][0] : S.pcPipe) : phaseNow() === 'picture' ? S[S.pWhat] || '#ffffff' : S.color);
+const paintColor = () => (phaseNow() === 'colour' ? (GRAD.pick >= 0 && ownGrad() ? gradStops()[Math.min(GRAD.pick, gradStops().length - 1)][0] : S.pcPipe) : phaseNow() === 'light' ? S[S.pWhat] || '#ffffff' : S.color);
 function setPaint(hex, dragging) {
   if (phaseNow() === 'colour') { if (GRAD.pick >= 0 && ownGrad()) { const a = gradStops(); a[Math.min(GRAD.pick, a.length - 1)][0] = hex; setStops(a); } else { S.pcPipe = hex; recolour(); saveSoon(); } }
-  else if (phaseNow() === 'picture') { S[S.pWhat] = hex; picDirty(S.pWhat === 'pcGround' || S.pWhat === 'pcOne' ? 'pCols' : 'pcol'); if (S.pWhat === 'pcGround' && !dragging) applyLook(); saveSoon(); }
+  else if (phaseNow() === 'light') { S[S.pWhat] = hex; picDirty(S.pWhat === 'pcGround' || S.pWhat === 'pcOne' ? 'pCols' : 'pcol'); if (S.pWhat === 'pcGround' && !dragging) applyLook(); saveSoon(); }
   else { S.color = hex; if (sel && sel.shape != null && S.tool !== 'place' && !dragging) { beginEdit(); editShape(sel.shape, (s) => { s.c = hex; }); changed(); } saveSettings(); refreshButtons(); }
   if (!dragging) recent = [hex, ...recent.filter((h) => h !== hex)].slice(0, 8); dirtyAll();
 }
@@ -353,6 +365,7 @@ onSet.pWalls = () => { applyLook(); };
 onSet.gTier = (v) => { regrow.was = true; if (v !== 'flat') { if (S.gH > 6) set('gH', 5); if (S.gStarts < 12) set('gStarts', 16); frontLight(); } regrow(); };
 onSet.fps = (v) => { const s = renderer.xr.getSession(); if (s && s.updateTargetFrameRate) s.updateTargetFrameRate(+v).catch(() => {}); };
 onSet.fonts = applyFonts; onSet.look = () => { document.body.classList.toggle('bubbly', S.look === 'bubble'); dirtyAll(); };
+onSet.xLab = () => { $('rail').textContent = $('sets').textContent = ''; if (!tabShown(lastWork)) lastWork = groupOf(lastWork).key; if (S.tool === 'paint') S.tool = 'place'; if (tabShown(curPhase)) layoutDOM(); else setPhase(groupOf(curPhase).key); };
 onSet.showJoints = () => syncStage(); onSet.tool = () => { refreshButtons(); syncStage(); };
 onSet.capN = () => syncStage();
 
