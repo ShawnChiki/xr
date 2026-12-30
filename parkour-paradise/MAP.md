@@ -230,3 +230,4 @@ Rules worth knowing
 ## Saving in a hidden tab (v3.6)
 - Long jobs (pictures, videos, codes, 3D files) wait with `breathe()` instead of `setTimeout`: Chrome slows timers in hidden tabs but not messages. `stayUp(job)` holds a lock so the page is not frozen. Use both for any new long job.
 - Progress window (v3.8): `prog(title, 0–1 or null, what, block)` / `progEnd()` in src/prog.js. Pictures, videos, codes and the 3D model use it. Video defaults: no sound, no failed tries, opens on the finished park for 0.5 s.
+- Loading bar in the video (v3.10): `loadBar` in anim.js, drawn on every film frame and on the Play preview; settings aLoad, aLoadF, aLoadS, aLoadAt, aLoadX, aLoadY, aLoadR. Videos have no sound or music: `hasSound` is always false and Play no longer shows the music controls.
