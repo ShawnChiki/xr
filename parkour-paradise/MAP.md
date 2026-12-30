@@ -223,9 +223,10 @@ Rules worth knowing
 ## Railing shares, border codes, reset (v3.5)
 - `railPick` (dress.js): a share of the mix is a share of all the railing in metres. `wallOdds` puts concrete on solid concrete floors first and gives the light steel ones what's left. Cages (`cage`) and bridges (`truss`, no longer baked into the part: `railTruss`) keep their own rails unless they draw concrete or the mix has one kind.
 - **Every setting that changes how the park grows must regrow on change** (the two lists by `stepT` in main.js), or the seeds stop matching the park and quick codes fall back to storing every piece.
-- `src/border.js`: the same digits as a quick code round the edge of a saved picture (`S.xCode`, on by default on phones). `BPAL`, the scramble, the header and the existing `BLEVELS` rows are frozen.
-- Codes over `CODE.plain` digits are three QRs in one, in red, green and blue (`codeQR3`). If even that is too small, `codeFresh` offers the automatic park.
+- `src/border.js`: the same digits as a quick code round the edge of a saved picture (`S.xBorder`, on by default). `BPAL`, the scramble, the header and the existing `BLEVELS` rows are frozen.
+- Codes over `CODE.plain` digits are three QRs in one, in red, green and blue (`codeQR3`). If even that is too small, the recipe goes in anyway (`CODE.approx`): it opens as what the seeds grow, and says so.
 - `resetSet(page or '')` in pages.js; which settings belong to a page: `RESETS`.
 
 ## Saving in a hidden tab (v3.6)
 - Long jobs (pictures, videos, codes, 3D files) wait with `breathe()` instead of `setTimeout`: Chrome slows timers in hidden tabs but not messages. `stayUp(job)` holds a lock so the page is not frozen. Use both for any new long job.
+- Progress window (v3.8): `prog(title, 0–1 or null, what, block)` / `progEnd()` in src/prog.js. Pictures, videos, codes and the 3D model use it. Video defaults: no sound, no failed tries, opens on the finished park for 0.5 s.
