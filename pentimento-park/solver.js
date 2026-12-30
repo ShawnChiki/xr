@@ -438,7 +438,8 @@ function vertexNormals(M){
   for (let t = 0; t < M.tdead.length; t++){ if (M.tdead[t]) continue; const n = M.triN(t); for (let i = 0; i < 3; i++){ const v = M.T[3 * t + i]; N[v][0] += n[0]; N[v][1] += n[1]; N[v][2] += n[2]; } }
   return N.map(norm);
 }
-let WB = new Float64Array(64), GU = new Float64Array(64), GW = new Float64Array(64), RW = new Float64Array(64);
+let WB = new Float64Array(1024), GU = new Float64Array(1024), GW = new Float64Array(1024), RW = new Float64Array(1024), GE = new Float64Array(1024), GN = new Float64Array(1024), GT = new Float64Array(1024), GK = new Int32Array(1024);
+function growFit(n){ n *= 2; WB = new Float64Array(n); GU = new Float64Array(n); GW = new Float64Array(n); RW = new Float64Array(n); GE = new Float64Array(n); const a = GN, b = GT, c = GK; GN = new Float64Array(n); GT = new Float64Array(n); GK = new Int32Array(n); GN.set(a); GT.set(b); GK.set(c); }
 // smooth paint: how strongly a spot was painted (0..1)
 function makePaint(dabs){
   if (!dabs || !dabs.length) return null;
@@ -607,7 +608,7 @@ function creaseSides(curves, samples, h, L){
   return { near, sideOf, rho };
 }
 const C_closed = C => !!(C && C.closed);
-const FA6 = new Float64Array(36), FY6 = new Float64Array(6), FC6 = new Float64Array(6), PH6 = new Float64Array(6), X6 = new Float64Array(6), SA6 = new Float64Array(36);
+const FA6 = new Float64Array(36), FY6 = new Float64Array(6), FC6 = new Float64Array(6), X6 = new Float64Array(6), SA6 = new Float64Array(36);
 // solve the n×n system A x = y (n ≤ 6) by elimination with pivoting; false when it's singular
 function solve6(A, y, n, x){
   const M = SA6; for (let i = 0; i < 36; i++) M[i] = A[i]; for (let i = 0; i < n; i++) x[i] = y[i];
@@ -634,6 +635,10 @@ function fitStep(M, samples, curves, o){
     const look = v => { const dd = sq(M.x[v] - p[0]) + sq(M.y[v] - p[1]) + sq(M.z[v] - p[2]); if (dd < bd){ bd = dd; best = v; } };
     VG.each(p[0], p[1], p[2], r1, look); if (best < 0 || bd > r1 * r1){ best = -1; bd = sq(o.reach2); VG.each(p[0], p[1], p[2], o.reach2, look); }
     if (best >= 0){ if (sharpV(best) && !samples[k].curve){ let b2 = -1, bd2 = Infinity; for (const w of nb[best]) if (!sharpV(w)){ const dd = sq(M.x[w] - p[0]) + sq(M.y[w] - p[1]) + sq(M.z[w] - p[2]); if (dd < bd2){ bd2 = dd; b2 = w; } } if (b2 >= 0) best = b2; } own[best].push(k); } }
+  // the samples as flat arrays: the loops below read them millions of times
+  const nsm = samples.length, SX = new Float64Array(nsm), SY = new Float64Array(nsm), SZ = new Float64Array(nsm), SWt = new Float64Array(nsm), SI = new Int32Array(nsm), SG = new Uint8Array(nsm), SD = new Int8Array(nsm), SC = new Int32Array(nsm);
+  let sid0 = 0, sid1 = 0; for (let k = 0; k < nsm; k++){ const s = samples[k]; SX[k] = s.p[0]; SY[k] = s.p[1]; SZ[k] = s.p[2]; SWt[k] = s.w; SG[k] = s.guide ? 1 : 0; SD[k] = s.side === undefined ? -2 : s.side; SC[k] = s.scid === undefined ? -9 : s.scid; if (!s.guide){ SI[k] = s.sid; if (s.sid < sid0) sid0 = s.sid; if (s.sid > sid1) sid1 = s.sid; } }
+  const nsid = sid1 - sid0 + 1, tSt = new Int32Array(nsid).fill(-1), tMin = new Float64Array(nsid), tList = [], pvp = o.patch ? o.patch.vp : null, psp = o.patch ? o.patch.sp : null;
   const stamp = new Int32Array(nv).fill(-1), R = o.h * o.grow, R2 = R * R, ihn2 = 1 / (o.hn * o.hn), h2 = o.h * o.h;
   // which side of a sharp crease each vertex is on (vertices right on a crease listen to both)
   const vsd = new Int8Array(nv).fill(-1), vsc = new Int32Array(nv).fill(-1);
@@ -642,7 +647,7 @@ function fitStep(M, samples, curves, o){
   // umbrella vectors, for the thin-plate smoothing that fills gaps between lines
   const U = new Float64Array(nv * 3);
   for (let v = 0; v < nv; v++){ const r = nb[v]; if (!r.length) continue; let lx = 0, ly = 0, lz = 0; for (const w of r){ lx += M.x[w]; ly += M.y[w]; lz += M.z[w]; } U[3 * v] = lx / r.length - M.x[v]; U[3 * v + 1] = ly / r.length - M.y[v]; U[3 * v + 2] = lz / r.length - M.z[v]; }
-  const gk = [], gn = [], gt = [], minT = new Map();
+  const st = [];
   for (let v = 0; v < nv; v++){
     if (M.dead[v] || !M.vt[v].length) continue;
     const p = M.P(v), n = N[v];
@@ -656,35 +661,36 @@ function fitStep(M, samples, curves, o){
       continue;
     }
     // gather line samples from the mesh neighbourhood without walking across a sharp crease
-    gk.length = gn.length = gt.length = 0; minT.clear();
-    const st = [v]; stamp[v] = v;
+    let m = 0; tList.length = 0; st.length = 0; st.push(v); stamp[v] = v;
+    const p0 = p[0], p1 = p[1], p2 = p[2], n0 = n[0], n1 = n[1], n2 = n[2], vs = vsd[v], vc = vsc[v], vpp = pvp ? pvp[v] : -1;
     while (st.length){
-      const x = st.pop();
-      for (const k of own[x]){ const s = samples[k], dx = s.p[0] - p[0], dy = s.p[1] - p[1], dz = s.p[2] - p[2];
-        if (s.side !== undefined && vsc[v] === s.scid && vsd[v] !== s.side) continue;      // the other side of a crease
-        if (o.patch && o.patch.vp[v] >= 0 && o.patch.sp[k] >= 0 && o.patch.sp[k] !== o.patch.vp[v]) continue;   // another patch
-        const dn = dx * n[0] + dy * n[1] + dz * n[2], dt2 = Math.max(0, dx * dx + dy * dy + dz * dz - dn * dn);
+      const x = st.pop(), ox = own[x];
+      if (WB.length < m + ox.length) growFit(m + ox.length);
+      for (let q = 0; q < ox.length; q++){ const k = ox[q];
+        if (SD[k] !== -2 && vc === SC[k] && vs !== SD[k]) continue;      // the other side of a crease
+        if (vpp >= 0 && psp[k] >= 0 && psp[k] !== vpp) continue;   // another patch
+        const dx = SX[k] - p0, dy = SY[k] - p1, dz = SZ[k] - p2, dn = dx * n0 + dy * n1 + dz * n2, dt2 = Math.max(0, dx * dx + dy * dy + dz * dz - dn * dn);
         if (dn * dn * ihn2 > 6) continue;
-        gk.push(k); gn.push(dn); gt.push(dt2);
-        if (s.guide) continue;
-        const m = minT.get(s.sid); if (m === undefined || dt2 < m) minT.set(s.sid, dt2); }
+        GK[m] = k; GN[m] = dn; GT[m] = dt2; m++;
+        if (SG[k]) continue;
+        const si = SI[k] - sid0; if (tSt[si] !== v){ tSt[si] = v; tMin[si] = dt2; tList.push(si); } else if (dt2 < tMin[si]) tMin[si] = dt2; }
       if (x !== v && sharpV(x)) continue;
-      for (const y of nb[x]){ if (stamp[y] === v) continue; if (sq(M.x[y] - p[0]) + sq(M.y[y] - p[1]) + sq(M.z[y] - p[2]) > R2) continue; stamp[y] = v; st.push(y); }
+      for (const y of nb[x]){ if (stamp[y] === v) continue; if (sq(M.x[y] - p0) + sq(M.y[y] - p1) + sq(M.z[y] - p2) > R2) continue; stamp[y] = v; st.push(y); }
     }
     // widen the averaging until it spans at least `lines` different strokes, so one wobbly
     // stroke on its own can't put a bump in the surface
     const pm = o.paint ? o.paint(p[0], p[1], p[2]) : 0;
     let r2 = h2;
-    if (minT.size){ const ms = [...minT.values()].sort((a, b) => a - b); r2 = Math.max(h2, ms[Math.min(o.lines, ms.length) - 1] * 1.3); r2 = Math.min(r2, R2 * 0.5); }
+    if (tList.length){ const ms = tList.map(i => tMin[i]).sort((a, b) => a - b); r2 = Math.max(h2, ms[Math.min(o.lines, ms.length) - 1] * 1.3); r2 = Math.min(r2, R2 * 0.5); }
     if (pm) r2 = Math.min(r2 * (1 + 4 * pm), R2 * 0.6);   // painted smooth: average over a wider area
     const ir2 = 1 / r2;
     // fit a small plane to the nearby line samples (in the vertex's tangent frame) and take where it
     // crosses the normal. A plain average is biased wherever all the lines sit to one side (the edges).
     const t1 = norm(Math.abs(n[1]) < 0.9 ? [n[2], 0, -n[0]] : [0, -n[2], n[1]]), t2 = [n[1] * t1[2] - n[2] * t1[1], n[2] * t1[0] - n[0] * t1[2], n[0] * t1[1] - n[1] * t1[0]];
     // base weights, and each sample's position in the tangent frame
-    const m = gk.length; if (WB.length < m){ WB = new Float64Array(m * 2); GU = new Float64Array(m * 2); GW = new Float64Array(m * 2); RW = new Float64Array(m * 2); }
-    for (let i = 0; i < m; i++){ const q = samples[gk[i]].p, dx = q[0] - p[0], dy = q[1] - p[1], dz = q[2] - p[2];
-      WB[i] = samples[gk[i]].w * Math.exp(-gt[i] * ir2 - gn[i] * gn[i] * ihn2); GU[i] = dx * t1[0] + dy * t1[1] + dz * t1[2]; GW[i] = dx * t2[0] + dy * t2[1] + dz * t2[2]; RW[i] = 1; }
+    const t10 = t1[0], t11 = t1[1], t12 = t1[2], t20 = t2[0], t21 = t2[1], t22 = t2[2];
+    for (let i = 0; i < m; i++){ const k = GK[i], dx = SX[k] - p0, dy = SY[k] - p1, dz = SZ[k] - p2, gn = GN[i];
+      WB[i] = SWt[k] * Math.exp(-GT[i] * ir2 - gn * gn * ihn2); GU[i] = dx * t10 + dy * t11 + dz * t12; GW[i] = dx * t20 + dy * t21 + dz * t22; RW[i] = 1; }
     // plane fit: offset a0 plus slopes; then refit twice, trusting less the samples far off the plane
     // (a line that floated up, an overshoot into the air), so the bulk of your lines decides
     // with o.quad the fit is a small bowl (plane plus curvature) instead of a flat plane: a plane laid across a
@@ -692,22 +698,32 @@ function fitStep(M, samples, curves, o){
     let W = 0, dataN = 0;
     let edgeV = bnd[v]; if (!edgeV) for (const w of nb[v]) if (bnd[w]){ edgeV = 1; break; }   // at the border the lines are all on one side: curvature from them would overshoot
     const nb6 = o.quad && !edgeV ? 6 : 3, A6 = FA6, y6 = FY6, cf = FC6; cf.fill(0);
-    const basis = (u, ww, out) => { out[0] = 1; out[1] = u; out[2] = ww; out[3] = u * u; out[4] = u * ww; out[5] = ww * ww; };
     for (let pass = 0; pass < (o.robust ? 3 : 1); pass++){
-      W = 0; A6.fill(0); y6.fill(0); let Sn = 0;
-      for (let i = 0; i < m; i++){ const w = WB[i] * RW[i]; if (w <= 0) continue; basis(GU[i], GW[i], PH6); W += w; Sn += w * gn[i];
-        for (let a = 0; a < nb6; a++){ const wa = w * PH6[a]; y6[a] += wa * gn[i]; for (let b = a; b < nb6; b++) A6[a * 6 + b] += wa * PH6[b]; } }
-      if (W <= 1e-9) break;
+      // (the sums written out term by term: this is where most of a build's time goes)
+      W = 0; let Sn = 0, y0 = 0, y1 = 0, y2 = 0, a00 = 0, a01 = 0, a02 = 0, a11 = 0, a12 = 0, a22 = 0;
+      if (nb6 === 3){ for (let i = 0; i < m; i++){ const w = WB[i] * RW[i]; if (w <= 0) continue; const u = GU[i], q = GW[i], g = GN[i], wu = w * u, wq = w * q; W += w; Sn += w * g;
+          y0 += w * g; y1 += wu * g; y2 += wq * g; a00 += w; a01 += w * u; a02 += w * q; a11 += wu * u; a12 += wu * q; a22 += wq * q; }
+        if (W <= 1e-9) break;
+        A6[0] = a00; A6[1] = A6[6] = a01; A6[2] = A6[12] = a02; A6[7] = a11; A6[8] = A6[13] = a12; A6[14] = a22; y6[0] = y0; y6[1] = y1; y6[2] = y2;
+      } else { let y3 = 0, y4 = 0, y5 = 0, a03 = 0, a04 = 0, a05 = 0, a13 = 0, a14 = 0, a15 = 0, a23 = 0, a24 = 0, a25 = 0, a33 = 0, a34 = 0, a35 = 0, a44 = 0, a45 = 0, a55 = 0;
+        for (let i = 0; i < m; i++){ const w = WB[i] * RW[i]; if (w <= 0) continue; const u = GU[i], q = GW[i], g = GN[i], uu = u * u, uq = u * q, qq = q * q, wu = w * u, wq = w * q, w3 = w * uu, w4 = w * uq, w5 = w * qq; W += w; Sn += w * g;
+          y0 += w * g; y1 += wu * g; y2 += wq * g; y3 += w3 * g; y4 += w4 * g; y5 += w5 * g;
+          a00 += w; a01 += w * u; a02 += w * q; a03 += w * uu; a04 += w * uq; a05 += w * qq; a11 += wu * u; a12 += wu * q; a13 += wu * uu; a14 += wu * uq; a15 += wu * qq;
+          a22 += wq * q; a23 += wq * uu; a24 += wq * uq; a25 += wq * qq; a33 += w3 * uu; a34 += w3 * uq; a35 += w3 * qq; a44 += w4 * uq; a45 += w4 * qq; a55 += w5 * qq; }
+        if (W <= 1e-9) break;
+        A6[0] = a00; A6[1] = A6[6] = a01; A6[2] = A6[12] = a02; A6[3] = A6[18] = a03; A6[4] = A6[24] = a04; A6[5] = A6[30] = a05; A6[7] = a11; A6[8] = A6[13] = a12; A6[9] = A6[19] = a13; A6[10] = A6[25] = a14; A6[11] = A6[31] = a15;
+        A6[14] = a22; A6[15] = A6[20] = a23; A6[16] = A6[26] = a24; A6[17] = A6[32] = a25; A6[21] = a33; A6[22] = A6[27] = a34; A6[23] = A6[33] = a35; A6[28] = a44; A6[29] = A6[34] = a45; A6[35] = a55;
+        y6[0] = y0; y6[1] = y1; y6[2] = y2; y6[3] = y3; y6[4] = y4; y6[5] = y5; }
       dataN = Sn / W; cf.fill(0); cf[0] = dataN;
-      for (let a = 0; a < nb6; a++) for (let b = 0; b < a; b++) A6[a * 6 + b] = A6[b * 6 + a];
       // keep the slopes and (more so) the curvature small where the lines can't pin them down
       const lam = 0.03 * W * r2; A6[7] += lam; A6[14] += lam; if (nb6 === 6){ const lq = (o.lq ?? 0.02) * W * r2 * r2; A6[21] += lq; A6[28] += lq * 0.5; A6[35] += lq; }
       if (solve6(A6, y6, nb6, X6) && isFinite(X6[0]) && Math.abs(X6[0]) < Math.sqrt(r2) * 2){ for (let a = 0; a < nb6; a++) cf[a] = X6[a]; dataN = cf[0]; }
-      if (!o.robust) break;
-      let rr = 0; const res = i => { basis(GU[i], GW[i], PH6); let f = 0; for (let a = 0; a < nb6; a++) f += cf[a] * PH6[a]; return gn[i] - f; };
-      for (let i = 0; i < m; i++){ const e = res(i); rr += WB[i] * RW[i] * e * e; }
+      if (!o.robust || pass === 2) break;      // (the last pass's trust weights would go unused)
+      let rr = 0; const c0 = cf[0], c1 = cf[1], c2f = cf[2], c3 = cf[3], c4 = cf[4], c5 = cf[5];
+      if (nb6 === 3) for (let i = 0; i < m; i++){ const e = GN[i] - (c0 + c1 * GU[i] + c2f * GW[i]); GE[i] = e; rr += WB[i] * RW[i] * e * e; }
+      else for (let i = 0; i < m; i++){ const u = GU[i], q = GW[i], e = GN[i] - (c0 + c1 * u + c2f * q + c3 * (u * u) + c4 * (u * q) + c5 * (q * q)); GE[i] = e; rr += WB[i] * RW[i] * e * e; }
       const sig = Math.max(Math.sqrt(rr / W), o.L * 0.15), c2 = 1 / (sig * sig * 1.5);
-      for (let i = 0; i < m; i++){ const e = res(i); RW[i] = 1 / (1 + e * e * c2); }
+      for (let i = 0; i < m; i++){ const e = GE[i]; RW[i] = 1 / (1 + e * e * c2); }
     }
     const c = W / (W + 0.4);
     const ring = nb[v];
