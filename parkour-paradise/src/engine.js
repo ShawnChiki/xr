@@ -108,6 +108,7 @@ const _m4 = new THREE.Matrix4();
 const rotM4 = (r) => { const R = ROTS[r]; return new THREE.Matrix4().set(R[0], R[1], R[2], 0, R[3], R[4], R[5], 0, R[6], R[7], R[8], 0, 0, 0, 0, 1); };
 const KLAMP = new THREE.Color('#aeb8c2');
 function klampSync() { const c = new THREE.Color(S.cKlamp || '#aeb8c2'); if (c.equals(KLAMP)) return false; KLAMP.copy(c); INFO2.clear(); D.parts = D.parts.map((p) => (p.shapes.some((s) => s.k === 'pole') ? { ...p, shapes: p.shapes.slice() } : p)); RAILS.cage.geo = cageRail(); rulesChanged(); return true; }   // (the klamps' colour is part of each cage's geometry, so the cages are made again)
+const railTruss = (s, shapes) => { if (s.k !== 'truss') return false; const d = dimsOf(s); return Math.max(d[0], d[2]) === 10 && d[1] === 1.5 && shapes.some((q) => q.k === 'deck'); };   // (a bridge's trusses stand where railings would, so the railing mix can swap them: dress.js draws them)
 const LIFT = 0.0015;   // each shape in a part is a hair bigger than the one before it, so where two share a surface the later one shows cleanly
 function addShape(out, s, off, lift = 0, live = false, slot = 0) {
   const D3 = dimsOf(s), L = rotSize(INV[s.r || 0], D3), col = s.c === TINT ? (live ? { r: 2, g: 2, b: 2 } : new THREE.Color(PIPES.includes(s.k) ? '#1FA8FF' : '#FFD400')) : new THREE.Color(s.c), R = rotM4(s.r || 0);
@@ -118,7 +119,7 @@ function addShape(out, s, off, lift = 0, live = false, slot = 0) {
   }
 }
 function geoOf(shapes, off = [0, 0, 0], live = false) {   // live: for grown pieces, where handrails and legs are added afterwards (dress.js)
-  const pipe = shapes.length > 0 && shapes.every((s) => PIPES.includes(s.k)), o = { p: [], n: [], c: [], t: [], s: [] }; shapes.forEach((s, i) => { if (s.k !== 'clear' && !(live && FITTED.includes(s.k))) addShape(o, s, off, Math.min(i, ['deck', 'ramp', 'disc'].includes(s.k) ? 2 : 12) * LIFT, live, live ? slotOf(s, pipe, pipe && shapes.some((q) => DUCTS.includes(q.k))) : 0); });
+  const pipe = shapes.length > 0 && shapes.every((s) => PIPES.includes(s.k)), o = { p: [], n: [], c: [], t: [], s: [] }; shapes.forEach((s, i) => { if (s.k !== 'clear' && !(live && (FITTED.includes(s.k) || railTruss(s, shapes)))) addShape(o, s, off, Math.min(i, ['deck', 'ramp', 'disc'].includes(s.k) ? 2 : 12) * LIFT, live, live ? slotOf(s, pipe, pipe && shapes.some((q) => DUCTS.includes(q.k))) : 0); });
   const g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.Float32BufferAttribute(o.p, 3)); g.setAttribute('normal', new THREE.Float32BufferAttribute(o.n, 3)); g.setAttribute('color', new THREE.Float32BufferAttribute(o.c, 3)); g.setAttribute('thinA', new THREE.Float32BufferAttribute(o.t, 1)); if (live) g.setAttribute('slot', new THREE.Float32BufferAttribute(o.s, 1)); return g;
 }
 // ---------- what a part takes up ----------
