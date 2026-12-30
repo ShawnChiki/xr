@@ -226,3 +226,6 @@ Rules worth knowing
 - `src/border.js`: the same digits as a quick code round the edge of a saved picture (`S.xCode`, on by default on phones). `BPAL`, the scramble, the header and the existing `BLEVELS` rows are frozen.
 - Codes over `CODE.plain` digits are three QRs in one, in red, green and blue (`codeQR3`). If even that is too small, `codeFresh` offers the automatic park.
 - `resetSet(page or '')` in pages.js; which settings belong to a page: `RESETS`.
+
+## Saving in a hidden tab (v3.6)
+- Long jobs (pictures, videos, codes, 3D files) wait with `breathe()` instead of `setTimeout`: Chrome slows timers in hidden tabs but not messages. `stayUp(job)` holds a lock so the page is not frozen. Use both for any new long job.
