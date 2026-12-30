@@ -221,7 +221,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '687';
+const VERSION = '688';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -248,7 +248,7 @@ const RAILS = {
   characters: [['chars','Puppet'],['charlist','All'],['clook','Look'],['cvoice','Voice'],['cface','Face'],['layers','Parts'],['cpanel','Tools']],
   perform:    [['perform','Puppets'],['cast','On stage'],['tracks','Motion'],['audio','Voices'],['captions','Captions'],['music','Music'],['takes','Camera'],['lens','Lens']],
   shoot:      [['perform','Puppets'],['cast','On stage'],['tracks','Motion'],['audio','Voices'],['music','Music'],['takes','Camera'],['lens','Lens']],
-  edit:       [['timeline','Timeline'],['captions','Captions'],['facecam','Face cam'],['music','Music'],['export','Export']],
+  edit:       [['timeline','Timeline'],['captions','Captions'],['facecam','Face cam'],['look','Look'],['music','Music'],['export','Export']],
   app:        [['files','Files'],['together','Together'],['settings','Settings'],['fonts','Fonts'],['updates','Updates']],
 };
 const FIRST_PAGE = {build:'tools', light:'lights', characters:'chars', perform:'perform', shoot:'takes', edit:'timeline', app:'files'};
@@ -7232,8 +7232,96 @@ function resolveFocus(f, cam, snap){
   if (snap || now - s2.t > 90){ s2.t = now; const d = focusDistance(cam); if (d){ s2.d = snap ? d : s2.d + (d - s2.d)*0.35; } }
   focusLive.set(cam, s2); return s2.d;
 }
+// ---- 📼 VHS: the finished picture played back off a worn tape. Colour smears sideways and lands late, edges ring, streaks of wrong colour and fuzz crawl,
+// the bottom tears where the tape head switches, and with Tracking up, bands of snow roll through. Tuned against a real before / after pair.
+// Same shader for the EDIT preview (a three pass) and the film export (makeVhs, last of all, so the face cam goes through the tape too). Time is film time, so both match.
+const VHS_GLSL = `float vH(vec2 p){ vec3 q = fract(vec3(p.xyx)*0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }
+float vN(vec2 p){ vec2 i = floor(p), f = fract(p); f = f*f*(3.0 - 2.0*f); return mix(mix(vH(i), vH(i + vec2(1,0)), f.x), mix(vH(i + vec2(0,1)), vH(i + vec2(1,1)), f.x), f.y); }
+vec3 toYuv(vec3 c){ return vec3(dot(c, vec3(0.299,0.587,0.114)), dot(c, vec3(-0.147,-0.289,0.436)), dot(c, vec3(0.615,-0.515,-0.1))); }
+vec3 toRgb(vec3 y){ return vec3(y.x + 1.14*y.z, y.x - 0.395*y.y - 0.581*y.z, y.x + 2.032*y.y); }
+vec3 vhs(vec2 v, vec2 res, float time, float wear, float glitch){   // v: 0..1 from the bottom left; everything happens in the picture's own (sRGB) values, like a real tape
+  float U = min(res.x, res.y*1.34), u = U/res.x, fr = floor(time*30.0), fs = mod(fr, 977.0), up = 1.0 - v.y, ln = floor(up*480.0);   // u: a TV picture's width, as part of this one
+  // the picture wobbles a little, line by line, and leans at the very top
+  float dx = (vN(vec2(up*9.0, fr*0.21)) - 0.5)*0.007 + (vN(vec2(up*70.0, fs*1.7)) - 0.5)*0.0022 + (vH(vec2(ln, fs)) - 0.5)*0.0009;
+  dx += pow(max(0.0, 1.0 - up/0.05), 2.0)*0.014*(0.6 + 0.4*sin(fr*0.4));
+  float tear = 0.0, snow = 0.0;
+  // the torn strip at the bottom, where the tape head switches
+  float hs = smoothstep(0.988, 0.992, up + (vN(vec2(fs*0.9, 3.0)) - 0.5)*0.003); dx += hs*(0.05 + 0.05*vN(vec2(ln*0.4, fs))); tear = hs;
+  // bad tracking: every few seconds a band rolls through
+  float slot = floor(time/3.2), ph = fract(time/3.2), on = step(vH(vec2(slot, 7.0)), glitch*0.9)*smoothstep(0.0, 0.06, ph)*(1.0 - smoothstep(0.30, 0.42, ph));
+  float c0 = mix(1.1, -0.1, fract(ph*2.3 + vH(vec2(slot, 2.0)))), bd = on*exp(-pow((up - c0)/0.045, 2.0));
+  dx += bd*(vN(vec2(ln*0.22, fs*3.1)) - 0.35)*0.11; snow = max(bd, tear*(0.12 + 0.6*glitch));
+  vec2 p = v + vec2(-dx*u*wear, 0.0);
+  // brightness: soft, then over-sharpened by the player, so every edge gets a dark and a light halo
+  float lodY = max(0.0, log2(U/590.0)), px = u/1179.0, py = 1.0/480.0, l0 = 0.0, l1 = 0.0, w0 = 0.0, w1 = 0.0;
+  for (int i=-3;i<=3;i++){ float x = float(i), a = exp(-x*x/3.4), l = toYuv(SRC(p + vec2(x*2.0*px*wear, 0.0), 0.0)).x; l0 += l*a; w0 += a; }
+  for (int i=-3;i<=3;i++){ float x = float(i), a = exp(-x*x/6.0); l1 += toYuv(SRC(p + vec2((x*4.6 - 4.0)*px, 0.0), lodY)).x*a; w1 += a; }
+  l0 /= w0; l1 /= w1; float lv = (toYuv(SRC(p + vec2(0.0, py*2.0), lodY)).x + toYuv(SRC(p - vec2(0.0, py*2.0), lodY)).x)*0.5;
+  float Y = l0 + wear*(clamp((l0 - l1)*0.5, -0.17, 0.12) + clamp((l0 - lv)*0.3, -0.1, 0.07));
+  // colour: smeared far sideways, and it lands late, off to the right of its shape
+  vec2 C = vec2(0.0); float wc = 0.0, lodC = max(0.0, log2(0.0075*U));   // read from a picture just small enough for the gaps between samples
+#ifdef LITE
+  for (int j=0;j<1;j++) for (int i=-6;i<=6;i+=2){
+#else
+  for (int j=-1;j<=1;j++) for (int i=-6;i<=6;i++){
+#endif
+    float x = float(i), y = float(j), a = exp(-x*x/11.0 - y*y*0.7); vec2 q = p + vec2((x*0.0075 - 0.0125)*u*wear, y*0.0052*wear);
+    C += toYuv(SRC(q, lodC)).yz*a; wc += a; }
+  C /= wc; C.y += 0.012*wear;
+  // drifting blotches of wrong colour, in long flat streaks
+  vec2 bn = vec2(v.x/u, up); vec2 bl = vec2(vN(vec2(bn.x*5.0 + fr*0.37, bn.y*34.0 + fs*5.3)), vN(vec2(bn.x*5.0 - fr*0.31, bn.y*34.0 + fs*7.1 + 90.0))) - 0.5;
+  vec2 bs = vec2(vN(vec2(bn.x*9.0 + 40.0, bn.y*120.0 + fs*3.7)), vN(vec2(bn.x*9.0 + 80.0, bn.y*120.0 + fs*4.9))) - 0.5;
+  C += (bl*0.075 + bs*0.04)*wear*(0.35 + 0.65*smoothstep(0.03, 0.3, Y));
+  // fuzz: short sideways dashes
+  float g = vN(vec2(bn.x*170.0 + fs*13.0, up*400.0 + fs*17.0)) + vN(vec2(bn.x*95.0 + fs*3.0, up*300.0 + fs*29.0)) - 1.0; Y += g*0.032*wear*(1.15 - 0.5*Y);
+  Y = mix(Y, 0.06 + 0.91*Y, wear);
+  // snow in the torn parts, and now and then a white fleck where the tape lost a bit
+  float sn = vN(vec2(bn.x*60.0 + fs*31.0, ln*0.9 + fs*11.0)); Y += snow*wear*smoothstep(0.55, 0.9, sn)*0.75; C *= 1.0 - 0.7*snow*wear;
+  float dl = floor(up*240.0), dr = step(1.0 - 0.0035*glitch, vH(vec2(dl, fs*1.3))), da = vH(vec2(dl*1.7, fs)), dn = (bn.x*u - da)*14.0; Y += dr*step(0.0, dn)*exp(-dn*2.2)*0.8*wear;
+  float ex = min(v.x, 1.0 - v.x)/u; Y = mix(Y, Y*0.55, wear*(1.0 - smoothstep(0.0, 0.006, ex + (vH(vec2(ln, fs)) - 0.5)*0.002)));   // the picture's ragged dark sides
+  return clamp(toRgb(vec3(Y, C)), 0.0, 1.0);
+}
+`;
+const VHS_DEF = {on:false, wear:1, track:0.3};
+const vhsOf = () => ({...VHS_DEF, ...(shots.vhs || {})});
+const vhsMat = lite => new THREE.ShaderMaterial({defines: lite ? {LITE:1} : {}, uniforms:{t:{value:null}, res:{value:new THREE.Vector2()}, time:{value:0}, wear:{value:1}, glitch:{value:0}}, depthTest:false, depthWrite:false,
+  vertexShader:'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader:`uniform sampler2D t; uniform vec2 res; uniform float time; uniform float wear; uniform float glitch; varying vec2 vUv;
+    vec3 enc(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(vec3(0.0031308), c)); }
+    vec3 dec(vec3 c){ return mix(c/12.92, pow((c + 0.055)/1.055, vec3(2.4)), step(vec3(0.04045), c)); }
+    #define SRC(p, l) enc(textureLod(t, clamp(p, 0.0, 1.0), l).rgb)
+    ${VHS_GLSL}
+    void main(){ gl_FragColor = vec4(dec(vhs(vUv, res, time, wear, glitch)), 1.0);
+      #include <colorspace_fragment>
+    }`});
+let vhsFull = null, vhsLite = null, vhsBusy = false; const vhsRTs = new Map(), vhsScene = new THREE.Scene(); let vhsQuad = null;
+const vhsLive = () => !vhsBusy && !exporting && state.phase === 'edit' && !!(shots.vhs && shots.vhs.on);
+function vhsTarget(k, w, h){ let t = vhsRTs.get(k); if (!t || t.width !== w || t.height !== h){ if (t) t.dispose(); t = new THREE.WebGLRenderTarget(w, h, {samples:perfP().samples, stencilBuffer:true, type:THREE.HalfFloatType, generateMipmaps:true, minFilter:THREE.LinearMipmapLinearFilter}); vhsRTs.set(k, t); } return t; }
+function vhsDraw(r, src, w, h){ const xr = renderer.xr.isPresenting, m = xr ? (vhsLite ??= vhsMat(true)) : (vhsFull ??= vhsMat(false)), V2 = vhsOf(), u = m.uniforms;
+  if (!vhsQuad){ vhsQuad = new THREE.Mesh(new THREE.PlaneGeometry(2,2), m); vhsQuad.frustumCulled = false; vhsScene.add(vhsQuad); }
+  vhsQuad.material = m; u.t.value = src.texture; u.res.value.set(w, h); u.time.value = play ? play.t : shots.playhead; u.wear.value = V2.wear; u.glitch.value = V2.track; r.render(vhsScene, dofCam); }
+function makeVhs(W, H){   // the export's own pass, over the finished frame
+  const cv = document.createElement('canvas'); cv.width = W; cv.height = H; const gl = cv.getContext('webgl2', {preserveDrawingBuffer:true, antialias:false, alpha:false}); if (!gl) return null;
+  const sh = (t, src) => { const o = gl.createShader(t); gl.shaderSource(o, '#version 300 es\nprecision highp float;\n'+src); gl.compileShader(o); if (!gl.getShaderParameter(o, gl.COMPILE_STATUS)) throw new Error(gl.getShaderInfoLog(o)); return o; };
+  const pr = gl.createProgram(); gl.attachShader(pr, sh(gl.VERTEX_SHADER, 'in vec2 p; out vec2 v; void main(){ v = p*0.5 + 0.5; gl_Position = vec4(p, 0.0, 1.0); }'));
+  gl.attachShader(pr, sh(gl.FRAGMENT_SHADER, 'uniform sampler2D t; uniform vec2 res; uniform float time, wear, glitch; in vec2 v; out vec4 o;\n#define SRC(p, l) textureLod(t, clamp(p, 0.0, 1.0), l).rgb\n'+VHS_GLSL+'\nvoid main(){ o = vec4(vhs(v, res, time, wear, glitch), 1.0); }'));
+  gl.linkProgram(pr); gl.useProgram(pr);
+  const bu = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, bu); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array([-1,-1, 1,-1, -1,1, 1,1]), gl.STATIC_DRAW); const ap = gl.getAttribLocation(pr, 'p'); gl.enableVertexAttribArray(ap); gl.vertexAttribPointer(ap, 2, gl.FLOAT, false, 0, 0);
+  const tx = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, tx); for (const [k, q] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR_MIPMAP_LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, q);
+  const U = n => gl.getUniformLocation(pr, n), V2 = vhsOf(), uT = U('time'); gl.uniform2f(U('res'), W, H); gl.uniform1i(U('t'), 0); gl.uniform1f(U('wear'), V2.wear); gl.uniform1f(U('glitch'), V2.track); gl.pixelStorei(gl.UNPACK_FLIP_Y_WEBGL, true); gl.viewport(0, 0, W, H);
+  return {canvas:cv, draw(src, time){ gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src); gl.generateMipmap(gl.TEXTURE_2D); gl.uniform1f(uT, time); gl.drawArrays(gl.TRIANGLE_STRIP, 0, 4); return cv; },
+    dispose(){ gl.deleteTexture(tx); gl.deleteBuffer(bu); gl.deleteProgram(pr); gl.getExtension('WEBGL_lose_context')?.loseContext(); }}; }
+function setVhs(p){ shots.vhs = {...vhsOf(), ...p}; sceneDirty = true; requestUI(); }
+function drawFilmLook(X, W){   // EDIT › Look: what the whole film looks like
+  const v = vhsOf(), hw = (W - 8)/2; txt('Film look', X, 100, 26);
+  button(X, 126, hw, 56, 'Clean', !v.on, () => setVhs({on:false}), UI.teal); button(X + hw + 8, 126, hw, 56, 'VHS tape', v.on, () => setVhs({on:true}), UI.orange);
+  if (!v.on){ para(['Shows here in the picture and goes into','the exported film.'], X, 212, 15); return; }
+  slider(X, 216, W, 'Tape wear', v.wear, 0.2, 1.6, q => { setVhs({wear:+q.toFixed(2)}); }, UI.orange, v.wear < 0.6 ? 'fresh' : v.wear < 1.15 ? 'worn' : 'thrashed');
+  slider(X, 286, W, 'Bad tracking', v.track, 0, 1, q => { setVhs({track:+q.toFixed(2)}); }, UI.pink, v.track < 0.02 ? 'off' : v.track < 0.5 ? 'now and then' : 'lots');
+  para(['Play to see it move. The export looks the same.'], X, 362, 15); }
 // draw the scene through cam into target (null = the canvas), with focus blur when it's on
 function renderFocused(r, cam, target, f, snap){
+  if (target && vhsLive()){ const w = target.width, h = target.height, t = vhsTarget('rt', w, h); vhsBusy = true; try { renderFocused(r, cam, t, f, snap); } finally { vhsBusy = false; } r.setRenderTarget(target); vhsDraw(r, t, w, h); return; }
   if (!f || !(f.amt > 0.001)){ r.setRenderTarget(target); r.render(scene, cam); return; }
   const sz = target ? [target.width, target.height] : [r.domElement.width, r.domElement.height];
   const t = dofTarget(r, sz[0], sz[1]);
@@ -7246,6 +7334,8 @@ function renderFocused(r, cam, target, f, snap){
 // on a computer screen: blur straight into a box of the window (vx, vy from the bottom, CSS px), at the screen's own sharpness
 function renderFocusedBox(cam, f, vx, vy, vw, vh){
   const r = renderer;
+  if (vhsLive()){ const pr = r.getPixelRatio(), w = Math.max(16, Math.round(vw*pr)), h = Math.max(16, Math.round(vh*pr)), t = vhsTarget('box', w, h); vhsBusy = true; try { r.setScissorTest(false); renderFocused(r, cam, t, perfP().dof ? f : null, false); } finally { vhsBusy = false; }
+    r.setRenderTarget(null); r.setScissorTest(true); r.setScissor(vx,vy,vw,vh); r.setViewport(vx,vy,vw,vh); vhsDraw(r, t, w, h); return; }
   if (!f || !(f.amt > 0.001) || !perfP().dof){ r.setScissorTest(true); r.setScissor(vx,vy,vw,vh); r.setViewport(vx,vy,vw,vh); r.render(scene, cam); return; }
   const pr = r.getPixelRatio(), w = Math.max(16, Math.round(vw*pr)), h = Math.max(16, Math.round(vh*pr)), t = dofTarget(DESK_DOF, w, h);
   r.setRenderTarget(t); r.render(scene, cam);
@@ -7456,7 +7546,7 @@ async function exportMP4(fresh){
   const [W,H] = exportSize(), fps = shots.fps, K = keptParts(), outLen = keptLen(K);
   const frames = Math.max(1, Math.round(outLen*fps));
   exporting = {i:0, frames, cancel:false}; exportKeepAwake(); workView(); requestUI();
-  let er = null, punch = null;
+  let er = null, punch = null, tape = null;
   const fmt = exportFmt(), Q = exportQ(), mkv = fmt === 'mkv', webm = fmt === 'webm';
   try {
     const M = await import(fmt === 'mp4' ? MUXER_URL : WEBM_MUXER_URL), {Muxer, ArrayBufferTarget} = M;
@@ -7497,6 +7587,7 @@ async function exportMP4(fresh){
     } else { er = new THREE.WebGLRenderer({antialias:true, preserveDrawingBuffer:true, stencil:true}); er.setPixelRatio(1); er.setSize(W, H, false); er.outputColorSpace = THREE.SRGBColorSpace; }
     const cam = new THREE.PerspectiveCamera(50, W/H, 0.01, 5000), gN = [4,9,16].includes(shots.exportGrid) ? shots.exportGrid : 0;
     if (shots.punch){ try { punch = makePunch(W, H); } catch(e){ console.warn('punch pass failed', e); punch = null; } }
+    if (shots.vhs && shots.vhs.on) tape = makeVhs(W, H);
     await lipsFlushAll();
     for (let i=0;i<frames;i++){
       if (encErr) throw encErr;
@@ -7509,7 +7600,7 @@ async function exportMP4(fresh){
       if (gN) renderGridFrame(er, cam, f, gN, W, H);   // the grid of takes: each cell is another take's camera at this same moment
       else withShotView(() => renderFocused(er, cam, null, focusOf(f.tk), i===0 || f.tk !== exporting._ftk));
       exporting._ftk = f.tk; wobbleRestore();
-      const vf = new VideoFrame(fcCompose(punch ? punch.draw(er.domElement) : er.domElement, W, H, f.u), {timestamp: Math.round(i*1e6/fps), duration: Math.round(1e6/fps)});
+      const vf = new VideoFrame(tape ? tape.draw(fcCompose(punch ? punch.draw(er.domElement) : er.domElement, W, H, f.u), filmOfOut(i/fps, K)) : fcCompose(punch ? punch.draw(er.domElement) : er.domElement, W, H, f.u), {timestamp: Math.round(i*1e6/fps), duration: Math.round(1e6/fps)});
       enc.encode(vf, {keyFrame: i % (fps*2) === 0}); vf.close();
       while (enc.encodeQueueSize > 4) await new Promise(r => { enc.addEventListener('dequeue', r, {once:true}); setTimeout(r, 20); });
       exporting.i = i+1;
@@ -7527,7 +7618,7 @@ async function exportMP4(fresh){
   } catch(e){ console.error(e); toast(String(e.message||e)==='cancelled' ? 'Export cancelled' : 'Export failed: '+(e.message||e)); window.__lastExport = {error:String(e)}; }
   finally { if (exporting && exporting._unlock) exporting._unlock(); if (shots._whole){ shots._whole = null; shots.seq = keepSeq; } activateScene(startScene); ensureCuts();
     if (exporting && exporting.shared){ const S = exporting.shared; renderer.setPixelRatio(S.pr); renderer.setSize(S.size.x, S.size.y, false); renderer.setRenderTarget(null); if (typeof phoneLayout === 'function') phoneLayout(); }
-    else if (er){ er.dispose(); er.forceContextLoss?.(); } if (punch) punch.dispose(); exporting = null; capCamRef = null; workView(); requestUI(); }
+    else if (er){ er.dispose(); er.forceContextLoss?.(); } if (punch) punch.dispose(); if (tape) tape.dispose(); exporting = null; capCamRef = null; workView(); requestUI(); }
 }
 
 /* ============================================================
@@ -8292,7 +8383,7 @@ function serialize(){
     lights: lights.map(lightData),
     chains,
     views,
-    shots: {takes: shots.takes.map(copyTake), seq:shots.seq, sel:shots.sel, aspect:shots.aspect, res:shots.res, fps:shots.fps, small:!!shots.small, q:shots.q, fmt:shots.fmt, punch:!!shots.punch, blackRoom:shots.blackRoom, takeSeq:shots.takeSeq, spatial:shots.spatial ?? 1, lookHear:shots.lookHear ?? 1, subs:shots.subs !== false, subSize:shots.subSize ?? 1, cap:shots.cap||null, fcap:shots.fcap||null, capOffC:shots.capOffC||[], cuts:(ensureCuts(), shots.cuts.map(c=>({id:c.id, name:c.name, sceneId:c.sceneId ?? null, seq:c.seq.slice(), mix:c.mix||{}, fin:c.fin||0, fout:c.fout ?? null, skips:(c.skips||[]).map(q => ({a:q.a, b:q.b})), musicFlow:!!c.musicFlow}))), sceneCut:shots.sceneCut||{}, xfade:shots.xfade ?? 0.3, cut:shots.cut, clipSeq:shots.clipSeq||1},
+    shots: {takes: shots.takes.map(copyTake), seq:shots.seq, sel:shots.sel, aspect:shots.aspect, res:shots.res, fps:shots.fps, small:!!shots.small, q:shots.q, fmt:shots.fmt, punch:!!shots.punch, vhs:shots.vhs || null, blackRoom:shots.blackRoom, takeSeq:shots.takeSeq, spatial:shots.spatial ?? 1, lookHear:shots.lookHear ?? 1, subs:shots.subs !== false, subSize:shots.subSize ?? 1, cap:shots.cap||null, fcap:shots.fcap||null, capOffC:shots.capOffC||[], cuts:(ensureCuts(), shots.cuts.map(c=>({id:c.id, name:c.name, sceneId:c.sceneId ?? null, seq:c.seq.slice(), mix:c.mix||{}, fin:c.fin||0, fout:c.fout ?? null, skips:(c.skips||[]).map(q => ({a:q.a, b:q.b})), musicFlow:!!c.musicFlow}))), sceneCut:shots.sceneCut||{}, xfade:shots.xfade ?? 0.3, cut:shots.cut, clipSeq:shots.clipSeq||1},
     scenes: (stashScene(), scenes.map(sc=>({id:sc.id, name:sc.name, places:sc.places||{}, music:sc.music||null, fcap:sc.fcap||undefined, audio:(sc.audio||[]).filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, _vol:a.vol === 0 && a._vol ? a._vol : undefined, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep, capPlace:a.capPlace||undefined, capCam:a.capCam||undefined, cuts:a.cuts||undefined, cutsFor:a.cutsFor||undefined, mouth:a.mouth||undefined, wts:a.wtsFor === a.sub && a.wts ? a.wts : undefined, wtsFor:a.wtsFor === a.sub && a.wts ? a.wtsFor : undefined, lips:a.lipsEd && a.lips ? a.lips : undefined, lipsEd:a.lipsEd && a.lips ? true : undefined})), tracks:Object.fromEntries(Object.entries(sc.tracks||{}).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), takes:(sc.takes||[]).map(t=>({...t, before:Object.fromEntries(Object.entries(t.before||{}).map(([k,v])=>[k, v ? r5(v) : null]))}))}))), curScene, sceneSeq,
     show: {music:show.music, tracks:inScenes ? {} : Object.fromEntries(Object.entries(show.tracks).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), audio:inScenes ? [] : show.audio.filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, _vol:a.vol === 0 && a._vol ? a._vol : undefined, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep, capPlace:a.capPlace||undefined, capCam:a.capCam||undefined, cuts:a.cuts||undefined, cutsFor:a.cutsFor||undefined, mouth:a.mouth||undefined, wts:a.wtsFor === a.sub && a.wts ? a.wts : undefined, wtsFor:a.wtsFor === a.sub && a.wts ? a.wtsFor : undefined, lips:a.lipsEd && a.lips ? a.lips : undefined, lipsEd:a.lipsEd && a.lips ? true : undefined})),
            chars:show.chars.map(c=>({id:c.id, name:c.name, type:c.type, place:c.place, placed:c.placed, guide:c.guide||null, locked:!!c.locked, voiceFx:c.voiceFx||'none', voicePitch:c.voicePitch||0, voiceFxp:c.voiceFxp||null, arms:c.arms||null, shoulders:c.shoulders||null, lookOn:!!c.lookOn, lookRest:c.lookRest||null, sock:c.sock||null, outline:c.outline||null, light:c.light||null, bendArms:c.bendArms, bend:c.bend||null, pulls:c.pulls||null, pullSeq:c.pullSeq||0, mount:c.mount||null, lipOff:c.lipOff||undefined})), charSeq:show.charSeq, audioSeq:show.audioSeq},
@@ -8346,7 +8437,7 @@ function deserialize(o){
   if (!state.world.custom) state.world.custom = {top:[220,0.5], hor:[195,0.8], low:[140,0.45]};
   if (o.views){ views.world = o.views.world || {xr:null,desk:null}; views.studio = o.views.studio || {xr:null,desk:null}; }
   else if (o.xrRig) views.world.xr = o.xrRig;
-  if (o.shots){ Object.assign(shots, o.shots); shots.takes = (shots.takes || []).map(copyTake); fixClipSeq(); shots.seq = migrateSeq(shots.seq);
+  if (o.shots){ Object.assign(shots, {vhs:null}, o.shots); shots.takes = (shots.takes || []).map(copyTake); fixClipSeq(); shots.seq = migrateSeq(shots.seq);
     if (!o.shots.cuts){ shots.cuts = null; shots.cut = null; shots._seqCut = null; } else { for (const c of shots.cuts) c.seq = migrateSeq(c.seq); const cc = shots.cuts.find(c=>c.id===shots.cut) || shots.cuts[0]; shots.cut = cc.id; shots.seq = cc.seq; shots._seqCut = cc.id; } }   // (the timeline in hand belongs to its own cut: a leftover from the last world used to overwrite another scene's)
   else { shots.takes=[]; shots.seq=[]; shots.sel=null; }
   show.tracks = sh.tracks||{}; show.audio = sh.audio||[]; show.music = sh.music || {song:-1, speed:1, vol:0.5}; show.charSeq = Math.max(show.charSeq, sh.charSeq||1); show.audioSeq = sh.audioSeq||1;
@@ -8551,7 +8642,7 @@ function loadFile(){
 }
 function newScene(kind){
   clearScene(); clearLights(); Object.assign(state.world, {sun:1, amb:1, sunH:55, sunA:35, sunCol:'#ffffff', pat:'rainbow', patAmt:0.75, patSpeed:1, upq:null, flare:false, mirror:false, waterH:0});   // a new world starts clean: last world's sky pattern and tweaks don't carry over (the rainbow is the starting pattern)
-  shots.takes=[]; shots.seq=[]; shots.cuts=null; shots.cut=null; shots.sel=null; shots.seqSel=null; shots.clipSel=null; shots.playhead=0; shots.takeSeq=1; pathDirty=true;
+  shots.vhs=null; shots.takes=[]; shots.seq=[]; shots.cuts=null; shots.cut=null; shots.sel=null; shots.seqSel=null; shots.clipSel=null; shots.playhead=0; shots.takeSeq=1; pathDirty=true;
   if (kind==='island'){
     const L = makeLayer('Ground', 0.1); state.activeWorld = L.id; genIsland(L);
     Object.assign(state.world, {sky:'day', water:true, fog:true});
@@ -9012,6 +9103,7 @@ function icon(name,cx,cy,col){
   else if (name==='perform'){ g.beginPath(); g.arc(0,0,13,0,7); g.stroke(); g.beginPath(); g.arc(0,0,7,0,7); g.fillStyle=UI.red; g.fill(); }
   else if (name==='mouths'){ g.lineWidth = 3; g.beginPath(); g.moveTo(-15,0); g.quadraticCurveTo(-7,-11,0,-5); g.quadraticCurveTo(7,-11,15,0); g.quadraticCurveTo(0,15,-15,0); g.closePath(); g.stroke(); g.beginPath(); g.moveTo(-13,0); g.lineTo(13,0); g.stroke(); }
   else if (name==='captions'){ g.lineWidth = 3; g.beginPath(); g.roundRect(-15,-11,30,20,6); g.stroke(); g.beginPath(); g.moveTo(-6,9); g.lineTo(-10,15); g.lineTo(2,9); g.fill(); g.fillRect(-9,-4,10,3); g.fillRect(3,-4,6,3); g.fillRect(-9,2,16,3); }
+  else if (name==='look'){ g.beginPath(); g.roundRect(-16,-10,32,21,3); g.fill(); const cc = g.globalCompositeOperation; g.globalCompositeOperation = 'destination-out'; g.beginPath(); g.arc(-7,1,4.2,0,7); g.arc(7,1,4.2,0,7); g.fill(); g.fillRect(-11,-7.5,22,2); g.globalCompositeOperation = cc; g.beginPath(); g.arc(-7,1,1.5,0,7); g.fill(); g.beginPath(); g.arc(7,1,1.5,0,7); g.fill(); }
   else if (name==='facecam'){ g.lineWidth = 3; g.beginPath(); g.arc(-4,3,10,0,7); g.stroke(); g.beginPath(); g.arc(-8,1,1.8,0,7); g.arc(0,1,1.8,0,7); g.fill(); g.fillRect(5,-15,11,8); g.beginPath(); g.moveTo(16,-11); g.lineTo(20,-14); g.lineTo(20,-8); g.closePath(); g.fill(); }
   else if (name==='cface'){ g.lineWidth = 3; g.beginPath(); g.arc(0,3,12,0,7); g.stroke(); g.beginPath(); g.moveTo(-10,-7); g.quadraticCurveTo(-6,-14,-1,-8); g.moveTo(1,-8); g.quadraticCurveTo(6,-14,10,-7); g.stroke();
     g.beginPath(); g.arc(-5,1,2.3,0,7); g.fill(); g.beginPath(); g.arc(5,1,2.3,0,7); g.fill(); g.beginPath(); g.arc(0,7,4.5,0.25,Math.PI-0.25); g.stroke(); }
@@ -9041,7 +9133,7 @@ const KEYS_DESK = {
 };
 const PAGE_DRAW = {fonts:drawFontsPage, together:drawTogether, soon:drawSoon, tools:drawTools, color:drawColorTab, doodle:drawDoodle, blocks:drawBlocks, world:drawWorld, sky:drawSky, water:drawWater, terrain:drawTerrain,
   scene:drawSettings, dmotion:drawDMotion, cast:drawCast, files:drawFiles, allworlds:drawAllWorlds, settings:drawSettings, updates:drawUpdates, lights:drawLightsTab, charlist:drawCharList, materials:drawMaterials, sun:drawSun, fromlayer:drawFromLayer, takes:drawTakes, music:drawMusicPage, path:drawPath, keys:drawKeysPage, lens:drawLens, timeline:drawTimeline, filmsound:drawFilmSound, export:drawExport,
-  chars:drawChars, clook:drawCLook, mouths:drawMouthsPage, facecam:drawFaceCam, btex:drawBlockTex, mount:drawMount, swap:drawSwap, captions:drawCaptions, capfont:drawCapFont, perform:drawPerform, tracks:drawTracks, audio:drawAudio, cvoice:drawCVoice, cface:drawCFace, charimport:drawCharImport, ghworlds:drawGHWorlds, dedit:drawDEdit, rename:drawRename};
+  chars:drawChars, clook:drawCLook, mouths:drawMouthsPage, facecam:drawFaceCam, look:drawFilmLook, btex:drawBlockTex, mount:drawMount, swap:drawSwap, captions:drawCaptions, capfont:drawCapFont, perform:drawPerform, tracks:drawTracks, audio:drawAudio, cvoice:drawCVoice, cface:drawCFace, charimport:drawCharImport, ghworlds:drawGHWorlds, dedit:drawDEdit, rename:drawRename};
 function drawPageWin(win){
   const W = win.cw; g = win.ctx; hits = [];
   g.clearRect(0,0,W,win.ch); panelBg(0,0,W,win.ch,22);
@@ -10625,7 +10717,7 @@ function drawExport(X,W){
     rr(X,y,W,56,14,UI.off); rr(X,y,Math.max(28,W*exporting.i/exporting.frames),56,14,UI.green);
     txt(exporting.note || ((exporting.what==='Blender' ? 'Baking moves ' : 'Rendering ')+exporting.i+' / '+exporting.frames), X+W/2, y+28, 17, '#fff','center');
     button(X,y+64,W,44,'Cancel export',false,()=>{ exporting.cancel = true; },UI.red);
-  } else button(X,y,W,56,state.confirm==='exportvr' ? 'Tap again to start' : NET.guest ? 'Export '+FMT_EXT[fmt]+' to this phone' : 'Export '+FMT_EXT[fmt]+(Q==='max' ? ' · max quality' : '')+(shots.punch ? ' ✨' : ''),state.confirm==='exportvr',()=>exportMP4(),UI.red);
+  } else button(X,y,W,56,state.confirm==='exportvr' ? 'Tap again to start' : NET.guest ? 'Export '+FMT_EXT[fmt]+' to this phone' : 'Export '+FMT_EXT[fmt]+(Q==='max' ? ' · max quality' : '')+(shots.punch ? ' ✨' : '')+(shots.vhs && shots.vhs.on ? ' · VHS' : ''),state.confirm==='exportvr',()=>exportMP4(),UI.red);
   if (!exporting) para(NET.guest ? ['Gets the latest film from the headset first,','then renders it here and saves it to this','device. The headset can go off once it says so.'] :
     fmt === 'webm' ? ['WebM: VP9 picture + Opus sound. Plays in Chrome,','Firefox and VLC; iPhone Photos can’t keep it.'] :
     fmt === 'mkv' ? ['MKV: H.264 + AAC in Matroska, for VLC, OBS,','DaVinci and other editors. Not for iPhone Photos.'] :
@@ -16959,14 +17051,14 @@ const lightTake = t => ({id:t.id, name:t.name, dur:t.dur, sceneId:t.sceneId, spe
 function netShots(){
   if (!NET.host || !NET.peers.size) return; const now = performance.now(); if (now - shotsT < 300) return; shotsT = now;
   ensureCuts();
-  const sig = JSON.stringify([shots.seq, shots.cut, shots.cuts.map(c=>[c.id, c.name, c.mix]), shots.aspect, shots.blackRoom, shots.takes.map(t=>[t.id, t.keys.length, t.inT, t.outT, t.speed, t.fov, t.edited, t.shiftX, t.shiftY])]);
-  if (sig !== shotsSigSent){ shotsSigSent = sig; netSend({t:'shots', takes:shots.takes.map(lightTake), cuts:shots.cuts.map(c=>({id:c.id, name:c.name, seq:c.seq, mix:c.mix||{}, skips:c.skips, musicFlow:c.musicFlow})), cut:shots.cut, aspect:shots.aspect, blackRoom:shots.blackRoom}); }
+  const sig = JSON.stringify([shots.seq, shots.cut, shots.cuts.map(c=>[c.id, c.name, c.mix]), shots.aspect, shots.blackRoom, shots.takes.map(t=>[t.id, t.keys.length, t.inT, t.outT, t.speed, t.fov, t.edited, t.shiftX, t.shiftY]), shots.vhs]);
+  if (sig !== shotsSigSent){ shotsSigSent = sig; netSend({t:'shots', takes:shots.takes.map(lightTake), cuts:shots.cuts.map(c=>({id:c.id, name:c.name, seq:c.seq, mix:c.mix||{}, skips:c.skips, musicFlow:c.musicFlow})), cut:shots.cut, aspect:shots.aspect, blackRoom:shots.blackRoom, vhs:shots.vhs || null}); }
   const ph = JSON.stringify([+shots.playhead.toFixed(2), play && play.mode==='film' ? 1 : 0]);
   if (state.phase==='edit' && ph !== phSent){ phSent = ph; netSend({t:'ph', p:+(play && play.mode==='film' ? play.t : shots.playhead).toFixed(3), pl: play && play.mode==='film' ? 1 : 0}); }
 }
 function applyShotsMsg(m){
   shots.takes = m.takes.map(copyTake); shots.cuts = m.cuts; shots.cut = m.cut; const cc = shots.cuts.find(c=>c.id===m.cut) || shots.cuts[0]; shots.seq = cc ? cc.seq : [];
-  if (m.aspect !== shots.aspect) setAspect(m.aspect); shots.blackRoom = m.blackRoom; pathDirty = true; requestUI();
+  if (m.aspect !== shots.aspect) setAspect(m.aspect); shots.blackRoom = m.blackRoom; if ('vhs' in m) shots.vhs = m.vhs; pathDirty = true; requestUI();
 }
 function applyPhMsg(m){
   if (m.pl){ if (!play || play.mode!=='film'){ shots.playhead = m.p; startPlay('film'); } else if (Math.abs(play.t - m.p) > 0.25){ play.t = m.p; play.clipId = null; } }   // you hear the film too; a jump restarts the sound in step
