@@ -36,7 +36,7 @@ class App:
         await self.load(); return self
     async def load(self):
         await self.page.goto(HOST + 'parkour-paradise/index.html'); await self.page.wait_for_function('window.PP', timeout=90000); await self.wait(600)
-        await self.ev("document.getElementById('splash').hidden || document.getElementById('spGo').click()"); await self.ev("PP.set('xLab', true)")   # (the tests use Warp, Sketch, Modules and Mix)
+        await self.ev("document.getElementById('splash').hidden || document.getElementById('spGo').click()"); await self.ev("PP.set('xLab', true); PP.set('gHand', true)")   # (the tests use Warp, Sketch, Modules and Mix)
     async def __aexit__(self, *a): await self.browser.close(); await self._pw.stop()
     async def ev(self, js, arg=None): return await self.page.evaluate('async ([s, a]) => { window.__a = a; const v = (0, eval)(s); return await v; }', [js, arg])
     async def wait(self, ms): await self.page.wait_for_timeout(ms)

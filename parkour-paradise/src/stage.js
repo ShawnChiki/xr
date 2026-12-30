@@ -31,6 +31,7 @@ const _c = new THREE.Color();
 // @include massing.js
 // @include dress.js
 // @include works.js
+// @include bridges.js
 // SHOW ME: the pieces of one step of the build order, flashed three times over the picture, also where something stands in front of them
 const FL = { k: '', t: 9, m: null, s: new THREE.Scene() };
 const lateBits = (k) => { const d = dressing(D.park), K = { arches: ['arch', 'curve'], roofs: ['tin', 'barrel', 'frame'], balls: ['ball'] }[k]; return K ? d.bricks.filter((q) => K.includes(q[2])).map((q) => [q, BRICKS]) : k === 'rails' ? d.rails.filter((q) => q[3] >= 0 && !['cage', 'truss', 'lip'].includes(q[2])).map((q) => [q, RAILS]) : k === 'walls' ? d.rails.filter((q) => q[3] < 0 && (q[2] === 'concrete' || q[2].startsWith('garden') || q[2].startsWith('lean'))).map((q) => [q, RAILS]) : []; };

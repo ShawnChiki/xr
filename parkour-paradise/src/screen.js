@@ -76,7 +76,7 @@ ART.addEventListener('pointerdown', (e) => {
   }
   if (workPhase() === 'sketch') { if (S.skTool !== 'look' && !G.on) { camOf(); if (skDown(e)) { act = { ...base, k: 'sk' }; return; } } act = { ...base, k: free }; return; }
   if (workPhase() === 'warp') { camOf(); const i = warpNearPx(e); if (i >= 0 && warpGrab(i)) { act = { ...base, k: 'warp', hit: { p: wBalls[i].position.clone() } }; return; } act = { ...base, k: linked() ? free : 'pan', tap: 0 }; return; }
-  const t = hitBoard(); if (t && t.i >= 0) { act = { ...base, k: 'piece', i: t.i, hit: t, board: boardName() }; return; } act = { ...base, k: free, hit: t, tap: 1 };
+  if (!handOn()) { act = { ...base, k: free }; return; } const t = hitBoard(); if (t && t.i >= 0) { act = { ...base, k: 'piece', i: t.i, hit: t, board: boardName() }; return; } act = { ...base, k: free, hit: t, tap: 1 };
 });
 function planeDrag(act, e, axis) { aim(e); const n = axis === 1 ? new THREE.Vector3(camera.position.x - act.hit.p.x, 0, camera.position.z - act.hit.p.z).normalize() : new THREE.Vector3(0, 1, 0), pl = new THREE.Plane().setFromNormalAndCoplanarPoint(n, act.hit.p), p = rc.ray.intersectPlane(pl, new THREE.Vector3()); return p ? p.sub(act.hit.p) : null; }
 ART.addEventListener('pointermove', (e) => {
@@ -100,13 +100,14 @@ function endPtr(e) {
 }
 ART.addEventListener('pointerup', endPtr); ART.addEventListener('pointercancel', endPtr); ART.addEventListener('pointerleave', () => { if (!PT.size) { lastHover = null; LG.hot = ''; hideGhost(); } });
 function tapAt(e, a) {
-  const t = S.tool; if (PH[curPhase].set || workPhase() === 'sketch') return; if (workPhase() === 'design') { const i = a.k === 'shape' ? a.i : -1;
+  const t = S.tool; if (!handOn() || PH[curPhase].set || workPhase() === 'sketch') return; if (workPhase() === 'design') { const i = a.k === 'shape' ? a.i : -1;
     if (i >= 0 && t === 'erase') return eraseShape(i); if (i >= 0 && t === 'paint') { beginEdit(); editShape(i, (s) => { s.c = S.color; }); changed(); return; }
     if (t === 'place' && a.hit && (i < 0 || !(sel && sel.shape === i))) { if (i >= 0) { sel = { shape: i }; syncStage(); dirtyAll(); return; } return tapShape(a.hit); } if (t === 'place' && i >= 0) return tapShape(a.hit); sel = i >= 0 ? { shape: i } : null; syncStage(); dirtyAll(); return; }
   const k = boardName(), i = a.k === 'piece' ? a.i : -1; if (i >= 0 && t === 'erase') return erasePiece(k, i); if (t === 'place' && a.hit && a.btn === 0) { const p = curPart(); if (p) { placePiece(k, p.id, pieceTurn, landing(a.hit, p.id, pieceTurn)); hoverAgain(); } return; } sel = i >= 0 ? { board: k, i } : null; syncStage(); dirtyAll();
 }
 function tapShape(hit) { const a = hit.n.findIndex((v) => v), q = [hit.p.x, hit.p.y, hit.p.z].map((v) => v * SUB), lo = [0, 0, 0], hi = [0, 0, 0]; for (let i = 0; i < 3; i++) if (i === a) { const b = Math.round(q[i]); lo[i] = hit.n[a] > 0 ? b : b - S.hgt; hi[i] = lo[i] + S.hgt; } else { lo[i] = Math.floor(q[i] / SUB) * SUB; hi[i] = lo[i] + SUB; } if (hi[a] > LIM() || lo[a] < 0 || q.some((v, i) => i !== a && (v < 0 || v > LIM()))) return toast('That’s outside the build space'); addShapeBox(lo, hi); }
-function hoverAgain() { const e = lastHover; if (!e || act || inXR || PH[curPhase].set || S.tool !== 'place' || !['connect', 'dont', 'grow'].includes(workPhase()) || (G.on && workPhase() === 'grow')) return hideGhost(); aim(e); const p = curPart(), h = p && hitBoard(); if (!h) return hideGhost(); ghostPiece(boardName(), p.id, pieceTurn, landing(h, p.id, pieceTurn)); }
+const handOn = () => workPhase() !== 'grow' || S.gHand;   // (in Grow the mouse only moves the view, unless View › Mouse says otherwise)
+function hoverAgain() { const e = lastHover; if (!e || !handOn() || act || inXR || PH[curPhase].set || S.tool !== 'place' || !['connect', 'dont', 'grow'].includes(workPhase()) || (G.on && workPhase() === 'grow')) return hideGhost(); aim(e); const p = curPart(), h = p && hitBoard(); if (!h) return hideGhost(); ghostPiece(boardName(), p.id, pieceTurn, landing(h, p.id, pieceTurn)); }
 // ---- right-click: a dial of quick actions
 function closeDial() { $('dial').hidden = true; }
 function openDial(x, y) {
