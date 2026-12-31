@@ -2,9 +2,9 @@
    Cuts, music starts and the like record their own undo. Everything else you press or drag in EDIT (volumes, mutes, pitch, voice effects, film sound,
    the look, face cams, names…) is caught here: the settings are read when you press and again when you let go, and if something changed that nobody
    recorded, that press becomes one undo step. A new control in EDIT needs nothing extra, as long as what it changes is read by edRead(). */
-const ED_SET = ['xfade','spatial','lookHear','subs','subSize','blackRoom','aspect','vhs','punch','cap','capOffC'];
+const ED_SET = ['xfade','spatial','lookHear','subs','subSize','blackRoom','aspect','vhs','punch','noBeams','cap','capOffC'];
 const ED_AUD_SKIP = new Set(['b64','samples','dur','lips','lipsEd','wts','wtsFor','cuts','cutsFor']);   // the recording itself, and what the app works out from it
-const ED_CHAR = ['name','voicePitch','voiceFxp','voiceFx','lipOff'];
+const ED_CHAR = ['name','voicePitch','voiceFxp','voiceFx','lipOff','film','outline','light'];
 let undoN = 0, edW = null;   // undoN goes up with every undo step made, taken back or redone; edW: the press being watched
 const edPlain = (o, skip) => { const r = {}; for (const k in o) if (!(skip && skip.has(k)) && (k[0] !== '_' || k === '_vol')) r[k] = o[k]; return JSON.stringify(r); };
 const ED_TAKE_SKIP = new Set(['samples']);
@@ -28,7 +28,7 @@ function edSame(k, a, b){
     if (k === 'set') o[ED_SET.indexOf('vhs')] = {...VHS_DEF, ...(o[ED_SET.indexOf('vhs')] || {})};
     else if (k === 'cuts'){ delete o.sceneCut; for (const c of o.cuts) c.mix = Object.fromEntries(Object.entries(c.mix || {}).filter(([, m]) => m.vol !== 1 || m.mute)); }
     else if (k === 'aud'){ o.fxp = fxOf({fxp:o.fxp || null, fx:o.fx}); o.vol ??= 1; o.pitch ||= 0; o.bleep = !!o.bleep; }
-    else if (k.startsWith('char:')){ o.voiceFxp = fxOf({fxp:o.voiceFxp, fx:o.voiceFx}); o.voicePitch ||= 0; }
+    else if (k.startsWith('char:')){ o.voiceFxp = fxOf({fxp:o.voiceFxp, fx:o.voiceFx}); o.voicePitch ||= 0; if (!o.outline || !o.outline.on) o.outline = null; }
     return JSON.stringify(o, (q, x) => x && typeof x === 'object' && !Array.isArray(x) ? Object.fromEntries(Object.keys(x).sort().map(z => [z, x[z]])) : x); };
   return n(a) === n(b);
 }
@@ -48,7 +48,8 @@ function edWrite(p){   // put one part back, and hand back what was there (so re
   return was;
 }
 function edApply(r){ for (const p of r.parts) p.v = edWrite(p); pathDirty = true; if (play) play.clipId = null; audRestart(); return true; }
-function edBegin(h){ return state.phase === 'edit' && !exporting ? {n:undoN, scene:curScene, s:edRead(), lab:h && (h.lab || h.btn) || ''} : null; }
+function edBegin(h){ return (state.phase === 'edit' || (state.phase === 'characters' && state.page === 'clook')) && !exporting ?   // and a puppet's Look page
+     {n:undoN, scene:curScene, s:edRead(), lab:h && (h.lab || h.btn) || ''} : null; }
 function edEnd(w){
   if (!w || w.n !== undoN) return;   // it recorded its own undo (or was the undo button)
   const now = edRead(), parts = [];
