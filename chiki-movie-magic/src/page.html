@@ -234,7 +234,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '706';
+const VERSION = '707';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -5513,6 +5513,7 @@ async function audioPlayFrom(t, rate=1, only, tk, cont, muT){
   audioStop(cont && musicSrc && !only); cont = !!(cont && musicSrc && !only); const token = audioToken; let t0 = null;
   if (NET.on && NET.host && !only && !tk){ showAudOn = true; netSend({t:'aplay', at:t, r:rate, skip:audioSkip ? [...audioSkip] : null}); }   // the show's sound: partners start it at the same spot
   if (!only && !cont) musicPlayFrom(muT ?? t, rate, tk && tk._seg ? laneGain('music') : 1);
+  if (!only && !tk && !cont && rate === 1){ const B = bounceHit(audioSkip); if (B){ bouncePlay(B, t); return; } }   // recording: the old lines are one ready-mixed sound
   for (const c of (only ? [only] : show.audio)){
     if (!only && !tk && audioSkip && audioSkip.has(c.cid) && (c.at||0) + (c.dur||0) > t) continue;   // the take you're redoing: don't talk over yourself
     let buf = null; try { buf = playBuf(c, await decodeClip(c)); } catch(e){}
@@ -5672,8 +5673,10 @@ const vmBest = {a:null, rel:0};
 const hasShapes = c => layers.some(L => L.char === c.id && L.part === 'mshape');
 let lipAn = null, lipBuf = null, lipAnSrc = null;
 function liveLip(c){   // your voice right now, in the headset or at the desk
-  if (!micStream) return 'X';
-  try { if (!lipAn || lipAnSrc !== micStream){ const a = ac(); if (a.state !== 'running') return 'X'; lipAn = a.createAnalyser(); lipAn.fftSize = 2048; a.createMediaStreamSource(micStream).connect(lipAn); lipBuf = new Float32Array(2048); lipAnSrc = micStream; }
+  if (!micStream) return 'X'; const t0 = performance.now(); if (c._lipAt && t0 - c._lipAt < 30) return c._lipWas || 'X'; c._lipAt = t0; return c._lipWas = liveLipNow(c);   // 30 times a second is plenty
+}
+function liveLipNow(c){
+  try { if (!lipAn || lipAnSrc !== micStream){ const a = ac(); if (a.state !== 'running') return 'X'; lipAn = a.createAnalyser(); lipAn.fftSize = 2048; micTap().connect(lipAn); lipBuf = new Float32Array(2048); lipAnSrc = micStream; }
     lipAn.getFloatTimeDomainData(lipBuf); } catch(e){ return 'X'; }
   const sr = lipAn.context.sampleRate, n = Math.min(2048, Math.round(sr*0.03)), f = lipFeat(lipBuf, 2048 - n, n, sr, {});
   c._lipRef = Math.max(0.004, f.rms, (c._lipRef || 0.02)*0.998);
@@ -5768,7 +5771,7 @@ function liveMouth(c, dt){   // your voice opens the mouth (Mouth sensitivity sc
 }
 function micLevel(){
   if (!micStream || !state.mic) return 0;
-  try { if (!micAn){ const a = ac(); if (a.state !== 'running') return 0; micAn = a.createAnalyser(); micAn.fftSize = 512; a.createMediaStreamSource(micStream).connect(micAn); micBuf = new Float32Array(512); }
+  try { if (!micAn){ const a = ac(); if (a.state !== 'running') return 0; micAn = a.createAnalyser(); micAn.fftSize = 512; micTap().connect(micAn); micBuf = new Float32Array(512); }
     micAn.getFloatTimeDomainData(micBuf); let s2 = 0; for (let i=0;i<micBuf.length;i++) s2 += micBuf[i]*micBuf[i]; return Math.min(1, Math.sqrt(s2/micBuf.length)*(state.micGain||2.5)*4); } catch(e){ return 0; }
 }
 // eyes turn around their own center to look (at you by default, or where you steer / recorded); mouths open with your voice
@@ -5956,9 +5959,10 @@ function copyEye(L){
   E.rest = JSON.parse(JSON.stringify(L.rest)); E.rest.p[0] = L.rest.p[0] - 2*x;   // mirrored across the middle of the face
   state.activePart = E.id; sceneDirty = true; toast('Copied the eye to the other side: ✥ Move it if you want it elsewhere'); requestUI();
 }
-function micRecorder(){   // straight from the mic: going through the audio engine dropped tiny bits whenever the headset was busy drawing
+// @include voicerec.js
+function micRecorder(stream = micStream){   // straight from the mic: going through the audio engine dropped tiny bits whenever the headset was busy drawing
   const mime = ['audio/webm;codecs=opus', 'audio/webm', 'audio/mp4'].find(m => window.MediaRecorder && MediaRecorder.isTypeSupported && MediaRecorder.isTypeSupported(m));
-  try { return new MediaRecorder(micStream, mime ? {mimeType:mime, audioBitsPerSecond:128000} : {audioBitsPerSecond:128000}); } catch(e){ return new MediaRecorder(micStream); }
+  try { return new MediaRecorder(stream, mime ? {mimeType:mime, audioBitsPerSecond:128000} : {audioBitsPerSecond:128000}); } catch(e){ return new MediaRecorder(stream); }
 }
 /* ---------------- talking in the room: everyone hears everyone live, like a call, built in ---------------- */
 // the mic keeps echo cancelling on while in a room (so others don't hear themselves back); talk goes out on its own copy of the mic, so muting talk never mutes your recordings
@@ -6017,7 +6021,7 @@ async function ensureMic(){
   if (micStream) return micStream;
   const ec = !!(VC.ec || NET.on);
   // no noise suppression or auto-gain: they treat a held, sung note as noise and pump its level, so singing wobbled. Loudness is evened out on playback instead
-  try { micStream = await navigator.mediaDevices.getUserMedia({audio:{echoCancellation:ec, noiseSuppression:false, autoGainControl:false, channelCount:1}}); micStream._ec = ec; }
+  try { micStream = await navigator.mediaDevices.getUserMedia({audio:{...PLAIN_MIC, echoCancellation:ec}}); micStream._ec = ec; }
   catch(e){ toast('Mic was blocked — allow it in the browser'); state.mic = false; requestUI(); }
   return micStream;
 }
@@ -6044,6 +6048,7 @@ function stepIn(c){
   const studioTry = inStudio();   // trying it on in Characters: it stays on the studio stage, with a mirror
   if (studioTry && pupM && state.pupPose !== 'straight'){ const w = state.pupPose; stopShow(); state.pupPose = 'straight'; pupOpen(c, false); state.pupPose = w; }
   if (!state.mic || !micStream){ state.mic = true; ensureMic(); }   // your voice opens its mouth
+  bounceSoon();
   if (!c.placed && !studioTry) placeChar(c);
   stopShow(); show.grab = null; show.grabL = null;
   applyShowPose(show.t || 0);   // the puppet as it is right where you are on the timeline
@@ -6434,7 +6439,7 @@ function startShowRec(){
   if (t0){ show.t = t0; applyShowPose(t0); }
   show.rec = {phase:'count', t:3, t0, keys:new Map(), last:-1, before:snapShow(), mr:null, chunks:[]};
   setRecLabel('3'); pulse('right',0.4,40); requestUI();
-  if (state.mic) ensureMic();
+  if (state.mic) ensureMic().then(() => { if (show.rec && show.rec.phase === 'count') recPrep(show.rec); }); else recPrep(show.rec);
 }
 const _scP = V(), _scQ = new THREE.Quaternion();
 function takeFromSamples(S, fovS, t0, scale){   // a camera take from recorded poses (your hand's camera, or a screen's view)
@@ -6450,6 +6455,7 @@ function cutShowRec(cancel){
   const r = show.rec; if (!r) return;
   show.rec = null; setRecLabel(''); audioStop();
   if (NET.host) netSend({t:'rec', on:0, keep: r.phase==='rec' && !cancel});
+  if (r.phase!=='rec' || cancel) closePlainMic();
   if (r.phase!=='rec' || cancel){ if (r.mr && r.mr.state!=='inactive') r.mr.stop(); requestUI(); return; }
   if (r.cam && r.cam.samples.length/8 >= 3 && r.t - r.cam.t0 >= 0.4){ const b = snapShots(), m = takeFromSamples(r.cam.samples, r.cam.fovS, r.cam.t0, r.cam.scale); pushShotsUndo(b); pathDirty = true; setTimeout(() => toast('Your screen view is '+m.tk.name+' too (Camera tab)'), 1600); }
   let n = 0; show.takes ||= []; const tk = {id:(Math.max(0, ...show.takes.map(o => o.id)) + 1), t0:r.t0 || 0, t1:r.t, keys:[], rng:{}, before:{}, clips:[], who:[], at:Date.now()};
@@ -6475,8 +6481,8 @@ function cutShowRec(cancel){
     r.mr.onstop = async () => {
       const blob = new Blob(r.chunks, {type: r.mr.mimeType || 'audio/webm'});
       clip.b64 = u8ToB64(new Uint8Array(await blob.arrayBuffer()));
-      try { await decodeClip(clip); } catch(e){}
-      sceneDirty = true; requestUI();
+      clip.mime = r.mr.mimeType || clip.mime; let vb = null; try { vb = await decodeClip(clip); } catch(e){}
+      voiceReport(r, clip, vb); sceneDirty = true; requestUI();
     };
     if (r.mr.state!=='inactive') r.mr.stop();
   }
@@ -6493,10 +6499,11 @@ function updateShow(dt){
   if (r){
     if (r.phase==='count'){
       r.t -= dt; const n = Math.ceil(r.t); if (n>0){ setRecLabel(String(n)); if (n!==r.lastN){ r.lastN = n; beep(660); } }
+      if (r.t <= 0 && recWaits(r)){ setRecLabel('Getting the sound ready…'); return; }
       if (r.t <= 0){
         r.phase='rec'; r.t=r.t0||0; show.t=r.t; r._wall = performance.now(); pulse('right',0.7,60); beep(1320, 0.22); audioSkip = recSkipSet(); audioPlayFrom(r.t); if (NET.host) netSend({t:'rec', on:1, at:r.t0 || 0});
         if (state.mic && micStream && window.MediaRecorder && !r.face){
-          try { r.mr = micRecorder(); r.mr.ondataavailable = e => { if (e.data.size) r.chunks.push(e.data); }; r.mr.start(1000); } catch(e){ toast('Mic recording failed'); }
+          try { r.mr = voiceRecorder(); r.mr.ondataavailable = e => { if (e.data.size) r.chunks.push(e.data); }; r.mr.start(); } catch(e){ toast('Mic recording failed'); }
         }
       }
       return;
@@ -6850,7 +6857,7 @@ function updateRecording(dt){
     if (n>0){ setRecLabel(String(n)); if (n!==rec.lastN){ rec.lastN = n; beep(660); } }
     if (rec.t <= 0){ rec.phase='rec'; rec.t=rec.t0||0; rec._wall = performance.now(); pulse('right',0.7,60); beep(1320, 0.22); audioPlayFrom(rec.t);
       if (NET.host && (NET.assign.size || show.embodied) && !show.rec){ show.rec = {phase:'rec', t:rec.t, t0:rec.t, keys:new Map(), last:-1, before:snapShow(), mr:null, chunks:[], withCam:true, _wall:performance.now()}; show.t = 0; netSend({t:'rec', on:1}); show.t = rec.t;
-        if (show.embodied && state.mic && micStream && window.MediaRecorder){ const r2 = show.rec; try { r2.mr = micRecorder(); r2.mr.ondataavailable = e => { if (e.data.size) r2.chunks.push(e.data); }; r2.mr.start(250); } catch(e){} } }   // a player is in a puppet: film it live and keep what they do
+        if (show.embodied && state.mic && micStream && window.MediaRecorder){ const r2 = show.rec; try { r2.mr = voiceRecorder(); r2.mr.ondataavailable = e => { if (e.data.size) r2.chunks.push(e.data); }; r2.mr.start(); } catch(e){} } }   // a player is in a puppet: film it live and keep what they do
     }
     return;
   }
@@ -7392,13 +7399,13 @@ function renderPreview(cam){
     const G = gridState(); ovMesh.visible = !!G; drawOverlay(G);
     if (G){ renderGridRT(G); return; }
     gridKey = '';
-    withShotView(() => { const xr = renderer.xr.enabled; renderer.xr.enabled = false; const old = renderer.getRenderTarget(); renderFocused(renderer, cam, bigRT, perfP().dof ? focusOf(previewFocusTake()) : null); renderer.setRenderTarget(old); renderer.xr.enabled = xr; });
+    withShotView(() => { const xr = renderer.xr.enabled; renderer.xr.enabled = false; const old = renderer.getRenderTarget(); renderFocused(renderer, cam, bigRT, perfP().dof && !recLight() ? focusOf(previewFocusTake()) : null); renderer.setRenderTarget(old); renderer.xr.enabled = xr; });
     return;
   }
   withShotView(() => {
     const xr = renderer.xr.enabled; renderer.xr.enabled = false;
     const old = renderer.getRenderTarget();
-    renderFocused(renderer, cam, rt, perfP().dof ? focusOf(previewFocusTake()) : null); renderer.setRenderTarget(old);
+    renderFocused(renderer, cam, rt, perfP().dof && !recLight() ? focusOf(previewFocusTake()) : null); renderer.setRenderTarget(old);
     renderer.xr.enabled = xr;
   });
 }
@@ -8415,8 +8422,8 @@ function serialize(){
     chains,
     views,
     shots: {takes: shots.takes.map(copyTake), seq:shots.seq, sel:shots.sel, aspect:shots.aspect, res:shots.res, fps:shots.fps, small:!!shots.small, q:shots.q, fmt:shots.fmt, punch:!!shots.punch, vhs:shots.vhs || null, noBeams:!!shots.noBeams, spots:shots.spots || null, blackRoom:shots.blackRoom, takeSeq:shots.takeSeq, spatial:shots.spatial ?? 1, lookHear:shots.lookHear ?? 1, subs:shots.subs !== false, subSize:shots.subSize ?? 1, cap:shots.cap||null, fcap:shots.fcap||null, capOffC:shots.capOffC||[], cuts:(ensureCuts(), shots.cuts.map(c=>({id:c.id, name:c.name, sceneId:c.sceneId ?? null, seq:c.seq.slice(), mix:c.mix||{}, fin:c.fin||0, fout:c.fout ?? null, skips:(c.skips||[]).map(q => ({a:q.a, b:q.b})), musicFlow:!!c.musicFlow}))), sceneCut:shots.sceneCut||{}, xfade:shots.xfade ?? 0.3, cut:shots.cut, clipSeq:shots.clipSeq||1},
-    scenes: (stashScene(), scenes.map(sc=>({id:sc.id, name:sc.name, places:sc.places||{}, music:sc.music||null, fcap:sc.fcap||undefined, audio:(sc.audio||[]).filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, _vol:a.vol === 0 && a._vol ? a._vol : undefined, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep, capPlace:a.capPlace||undefined, capCam:a.capCam||undefined, cuts:a.cuts||undefined, cutsFor:a.cutsFor||undefined, mouth:a.mouth||undefined, wts:a.wtsFor === a.sub && a.wts ? a.wts : undefined, wtsFor:a.wtsFor === a.sub && a.wts ? a.wtsFor : undefined, lips:a.lipsEd && a.lips ? a.lips : undefined, lipsEd:a.lipsEd && a.lips ? true : undefined})), tracks:Object.fromEntries(Object.entries(sc.tracks||{}).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), takes:(sc.takes||[]).map(t=>({...t, before:Object.fromEntries(Object.entries(t.before||{}).map(([k,v])=>[k, v ? r5(v) : null]))}))}))), curScene, sceneSeq,
-    show: {music:show.music, tracks:inScenes ? {} : Object.fromEntries(Object.entries(show.tracks).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), audio:inScenes ? [] : show.audio.filter(a=>a.b64).map(a=>({id:a.id, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, _vol:a.vol === 0 && a._vol ? a._vol : undefined, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep, capPlace:a.capPlace||undefined, capCam:a.capCam||undefined, cuts:a.cuts||undefined, cutsFor:a.cutsFor||undefined, mouth:a.mouth||undefined, wts:a.wtsFor === a.sub && a.wts ? a.wts : undefined, wtsFor:a.wtsFor === a.sub && a.wts ? a.wtsFor : undefined, lips:a.lipsEd && a.lips ? a.lips : undefined, lipsEd:a.lipsEd && a.lips ? true : undefined})),
+    scenes: (stashScene(), scenes.map(sc=>({id:sc.id, name:sc.name, places:sc.places||{}, music:sc.music||null, fcap:sc.fcap||undefined, audio:(sc.audio||[]).filter(a=>a.b64).map(a=>({id:a.id, rec:a.rec, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, _vol:a.vol === 0 && a._vol ? a._vol : undefined, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep, capPlace:a.capPlace||undefined, capCam:a.capCam||undefined, cuts:a.cuts||undefined, cutsFor:a.cutsFor||undefined, mouth:a.mouth||undefined, wts:a.wtsFor === a.sub && a.wts ? a.wts : undefined, wtsFor:a.wtsFor === a.sub && a.wts ? a.wtsFor : undefined, lips:a.lipsEd && a.lips ? a.lips : undefined, lipsEd:a.lipsEd && a.lips ? true : undefined})), tracks:Object.fromEntries(Object.entries(sc.tracks||{}).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), takes:(sc.takes||[]).map(t=>({...t, before:Object.fromEntries(Object.entries(t.before||{}).map(([k,v])=>[k, v ? r5(v) : null]))}))}))), curScene, sceneSeq,
+    show: {music:show.music, tracks:inScenes ? {} : Object.fromEntries(Object.entries(show.tracks).map(([k,v])=>[k,{samples:r5(v.samples), ...(smAmt(v) ? {raw:r5(v.raw), sm:v.sm} : {})}])), audio:inScenes ? [] : show.audio.filter(a=>a.b64).map(a=>({id:a.id, rec:a.rec, b64:a.b64, mime:a.mime, dur:a.dur, at:a.at||0, vol:a.vol??1, _vol:a.vol === 0 && a._vol ? a._vol : undefined, fx:a.fx||'none', fxp:a.fxp||null, pitch:a.pitch||0, name:a.name, cid:a.cid ?? null, mute:a.mute||null, k0:a.k0 ?? null, k1:a.k1 ?? null, sub:a.sub||undefined, capOff:a.capOff||undefined, capPos:a.capPos||undefined, capK:a.capK||undefined, bleep:!!a.bleep, capPlace:a.capPlace||undefined, capCam:a.capCam||undefined, cuts:a.cuts||undefined, cutsFor:a.cutsFor||undefined, mouth:a.mouth||undefined, wts:a.wtsFor === a.sub && a.wts ? a.wts : undefined, wtsFor:a.wtsFor === a.sub && a.wts ? a.wtsFor : undefined, lips:a.lipsEd && a.lips ? a.lips : undefined, lipsEd:a.lipsEd && a.lips ? true : undefined})),
            chars:show.chars.map(c=>({id:c.id, name:c.name, type:c.type, place:c.place, placed:c.placed, guide:c.guide||null, locked:!!c.locked, voiceFx:c.voiceFx||'none', voicePitch:c.voicePitch||0, voiceFxp:c.voiceFxp||null, arms:c.arms||null, shoulders:c.shoulders||null, lookOn:!!c.lookOn, lookRest:c.lookRest||null, sock:c.sock||null, outline:c.outline||null, light:c.light||null, film:c.film||null, bendArms:c.bendArms, bend:c.bend||null, pulls:c.pulls||null, pullSeq:c.pullSeq||0, mount:c.mount||null, lipOff:c.lipOff||undefined})), charSeq:show.charSeq, audioSeq:show.audioSeq},
     layers: layers.map(L => ({
       id:L.id, name:L.name, vs:L.vs, visible:L.visible, locked:L.locked, anim:!!L.anim, rest:L.rest, char:L.char, part:L.part, lip:L.lip||undefined, anc:L.anchor||undefined, mat:L.matProps, pivot:L.pivot||null, fwd:L.fwd||null, light:!!L.light, rough:!!L.rough, film:!!L.filmOnly,
@@ -10198,7 +10205,8 @@ function drawSettings(X,W){
   txt('Your size  '+(ys<1 ? '1/'+(+(1/ys).toFixed(1)) : (+ys.toFixed(1)))+'×', X, 384, 16, UI.label,'left',700);
   if (!PHONE && !renderer.xr.isPresenting){ txt('Screen '+Math.round(uiZ*100)+'%', X+W-92, 384, 14, UI.yellow,'right',700);
     button(X+W-84,368,40,32,'−',false,()=>setUIZoom(uiZ-0.1),UI.off); button(X+W-40,368,40,32,'+',false,()=>setUIZoom(uiZ+0.1),UI.off); }
-  slider(X,410,W,'Mic boost', state.micGain||2.5, 1, 6, v=>state.micGain=+v.toFixed(1), UI.orange, (state.micGain||2.5).toFixed(1)+'×');
+  toggle(X+W*0.56, 408, W*0.44, 44, 'Ease off to record', state.recLight !== false, ()=>{ state.recLight = state.recLight === false; toast(state.recLight ? 'While your voice records in the headset, the picture gets lighter if it has to, so the mic never skips' : 'The picture keeps its quality while you record'); requestUI(); }, UI.green);
+  slider(X,410,W*0.52,'Mic boost', state.micGain||2.5, 1, 6, v=>state.micGain=+v.toFixed(1), UI.orange, (state.micGain||2.5).toFixed(1)+'×');
   button(X,464,hw,42,'Ground stays down',!state.freeTurn,()=>{ state.freeTurn = false; levelMe(); requestUI(); },UI.violet);
   button(X+hw+8,464,hw,42,'Turn any way',!!state.freeTurn,()=>{ state.freeTurn = true; toast('One grip holds the world: it moves and turns with your hand. Two grips also size you'); requestUI(); },UI.violet);
   txt('Color picker in the headset', X, 530, 16, UI.label,'left',700);
@@ -18036,17 +18044,17 @@ renderer.setAnimationLoop(() => {
   if (xr && show.embodied){ followRoot(tdt); updateEmbodied(); }
   updateSocks(tdt); updateRecBall(tdt); applyMounts(); if (chains.length || chainGroup.children.length) updateChains(tdt);
   netCaptureOwn(); }
-  updateShow(tdt);
+  updateShow(tdt); recLightTick(tdt);
   if (!filming){ tickEyeX(); applyFace(tdt);
   if (NET.guest) netApplyPoses();
   sockVisuals(tdt);
   animTime += tdt; animateDoodles(animTime); applyPulls(); }
-  netTick(); netPoses(); netShots(); netLiveStroke(); netCamGuest(dt); netCamHost(); netHostView(); updateAvatars(dt); syncTakeEnds(); updateDoodleEdit(tdt); updateFrustum(); if (!filming){ updateArms(); tickPose(tdt); } tickThumbs(); updateMonitor(tdt); tickLight(tdt); tickLips(xr ? 3 : 6); fcTickVR(); cbTick(); workView(); updateSelMark(tdt); tickHear(); pathGroup.visible = state.phase==='shoot'; if (pathGroup.visible) sizeKeyDots(); if (xr){ updatePivotDot(); updateCtrlModels(); }
+  netTick(); netPoses(); netShots(); netLiveStroke(); netCamGuest(dt); netCamHost(); netHostView(); updateAvatars(dt); syncTakeEnds(); updateDoodleEdit(tdt); updateFrustum(); if (!filming){ updateArms(); tickPose(tdt); } tickThumbs(); updateMonitor(tdt); tickLight(tdt); tickLips(recLight() ? 0 : xr ? 3 : 6); fcTickVR(); cbTick(); workView(); updateSelMark(tdt); tickHear(); pathGroup.visible = state.phase==='shoot'; if (pathGroup.visible) sizeKeyDots(); if (xr){ updatePivotDot(); updateCtrlModels(); }
   if (rec){ uiTick += dt; if (uiTick > 0.25){ uiTick = 0; requestUI(); } }
-  processRemesh(loadBar && loadBar.build ? (xr ? Math.max(9, perfP().remesh) : 100) : xr ? perfP().remesh : 10); tickLoad();
+  processRemesh(loadBar && loadBar.build ? (xr ? Math.max(9, perfP().remesh) : 100) : recLight() ? 1 : xr ? perfP().remesh : 10); tickLoad();
   if (pathDirty) rebuildPaths();
   updateShowBar(xr); meterTick();
-  if (uiNeeds && performance.now() - lastUIDraw > (play ? (xr ? perfP().ui : 120) : (xr ? perfP().uiLive : 0))){ lastUIDraw = performance.now(); drawUI(); }
+  if (uiNeeds && performance.now() - lastUIDraw > (recLight() ? 300 : play ? (xr ? perfP().ui : 120) : (xr ? perfP().uiLive : 0))){ lastUIDraw = performance.now(); drawUI(); }
   updateWins();
   autosaveTick(dt); updateMotionLine(tdt); deskZoomTick(dt);
   for (const L of layers) if (L.flashT > 0){ L.flashT -= tdt; if (L.part === 'mshape' && !L.group.visible) continue; L.group.visible = L.visible && (L.flashT <= 0 || Math.floor(L.flashT*10)%2===0); }
@@ -18055,7 +18063,7 @@ renderer.setAnimationLoop(() => {
   if (xr){
     previewFlip = !previewFlip;
     const mirrorNow = ((state.phase==='perform' && state.mirrorOn) || state.phase==='characters') && show.embodied;
-    prevN = (prevN + 1) % 6; const pe = Math.max(perfP().every, (play || show.playing || show.rec || rec) ? 2 : 1);
+    prevN = (prevN + 1) % 6; const pe = recLight() ? 3 : Math.max(perfP().every, (play || show.playing || show.rec || rec) ? 2 : 1);
     previewScreen.scale.x = Math.abs(previewScreen.scale.x)*(mirrorNow && !NET.camPeer ? -1 : 1);   // a mirror flips left and right
     if (prevN % pe){}   // while things play, the little preview screen draws every other frame: the headset keeps its full frame rate
     else if (mirrorNow && !NET.camPeer) mirrorOnly(show.embodied.c, () => renderPreview(mirrorCam));   // wearing a puppet with the mirror up: you see yourself, even with the camera on
