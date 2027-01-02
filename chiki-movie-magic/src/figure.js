@@ -297,7 +297,7 @@ function figFrames(F){ const J = F.J, s = F.sw, d = (a, b) => b.clone().sub(a).n
     leg:[[J.iL, J.kL, J.aL, J.fdL, J.fuL, s.fl], [J.iR, J.kR, J.aR, J.fdR, J.fuR, s.fr]].map(([i, k, a, fd, fu, w]) => [figBasis(d(i, k), w), figBasis(d(k, a), w), figBasis(fd, fu)]),
     arm:[[J.sL, J.eL, J.wL, J.hdL, J.pnL, s.hl], [J.sR, J.eR, J.wR, J.hdR, J.pnR, s.hr]].map(([a, e, w, hd, pn, sw]) => ({u:d(a, e), v:d(e, w), up:figBasis(d(a, e), sw), hand:figBasis(hd, pn)}))}; }
 const _fD = new Float32Array(16*8);
-function figBendTo(F, X, Y){   // the sculpted mesh, bent to this figure's joints and sized to its height: positions into X, normals into Y
+function figDQ(F){   // the 16 bones' moves into _fD
   const G = figBody(F.style, figShade(F.look) === 'facet'), A = figFrames(F), R = G.fr, H = F.H, q = [], D = _fD, t = new THREE.Vector3(), dq = (a, b) => a.clone().multiply(b.clone().invert());
   for (let i = 0; i < 4; i++) q.push(dq(A.q[i], R.q[i])); for (let l = 0; l < 2; l++) for (let i = 0; i < 3; i++) q.push(dq(A.leg[l][i], R.leg[l][i]));
   for (let l = 0; l < 2; l++){ const a = A.arm[l], r = R.arm[l], sw = (from, to, up) => new THREE.Quaternion().setFromUnitVectors(from.clone().applyQuaternion(up).normalize(), to).multiply(up);
@@ -305,16 +305,8 @@ function figBendTo(F, X, Y){   // the sculpted mesh, bent to this figure's joint
     q.push(up, new THREE.Quaternion().setFromAxisAngle(a.v, tw*0.5).multiply(fo), hand); }
   for (let j = 0; j < 16; j++){ const r = q[j].normalize(), o = j*8; t.copy(R.o[j]).multiplyScalar(H).applyQuaternion(r).negate().add(A.o[j]); D[o] = r.x; D[o+1] = r.y; D[o+2] = r.z; D[o+3] = r.w;   // turn and shift as one dual quaternion
     D[o+4] = 0.5*(t.x*r.w + t.y*r.z - t.z*r.y); D[o+5] = 0.5*(-t.x*r.z + t.y*r.w + t.z*r.x); D[o+6] = 0.5*(t.x*r.y - t.y*r.x + t.z*r.w); D[o+7] = -0.5*(t.x*r.x + t.y*r.y + t.z*r.z); }
-  const P = G.P, N = G.N, si = G.si, sw = G.sw;
-  for (let i = 0, i3 = 0, i4 = 0; i < G.nv; i++, i3 += 3, i4 += 4){
-    const o0 = si[i4]*8; let x = 0, y = 0, z = 0, w = 0, dx = 0, dy = 0, dz = 0, dw = 0;
-    for (let k = 0; k < 4; k++){ let s = sw[i4+k]; if (s === 0) break; const o = si[i4+k]*8; if (D[o]*D[o0] + D[o+1]*D[o0+1] + D[o+2]*D[o0+2] + D[o+3]*D[o0+3] < 0) s = -s;
-      x += s*D[o]; y += s*D[o+1]; z += s*D[o+2]; w += s*D[o+3]; dx += s*D[o+4]; dy += s*D[o+5]; dz += s*D[o+6]; dw += s*D[o+7]; }
-    const m = 1/Math.sqrt(x*x + y*y + z*z + w*w); x *= m; y *= m; z *= m; w *= m; dx *= m; dy *= m; dz *= m; dw *= m;
-    let px = P[i3]*H, py = P[i3+1]*H, pz = P[i3+2]*H, ux = 2*(y*pz - z*py), uy = 2*(z*px - x*pz), uz = 2*(x*py - y*px);
-    X[i3] = px + w*ux + y*uz - z*uy + 2*(w*dx - dw*x + y*dz - z*dy); X[i3+1] = py + w*uy + z*ux - x*uz + 2*(w*dy - dw*y + z*dx - x*dz); X[i3+2] = pz + w*uz + x*uy - y*ux + 2*(w*dz - dw*z + x*dy - y*dx);
-    px = N[i3]; py = N[i3+1]; pz = N[i3+2]; ux = 2*(y*pz - z*py); uy = 2*(z*px - x*pz); uz = 2*(x*py - y*px);
-    Y[i3] = px + w*ux + y*uz - z*uy; Y[i3+1] = py + w*uy + z*ux - x*uz; Y[i3+2] = pz + w*uz + x*uy - y*ux; }
+  return G; }
+function figBendTo(F, X, Y){ const G = figDQ(F); bendDQ(_fD, G.P, G.N, G.si, G.sw, G.nv, F.H, X, Y, null);   // the sculpted mesh, bent to this figure's joints and sized to its height: positions into X, normals into Y
   return G; }
 function figSkinGeo(F){   // a figure's skin as a mesh of its own
   const G = figBody(F.style, figShade(F.look) === 'facet'), g = new THREE.BufferGeometry(); g.setAttribute('position', new THREE.BufferAttribute(new Float32Array(G.nv*3), 3).setUsage(THREE.DynamicDrawUsage)); g.setAttribute('normal', new THREE.BufferAttribute(new Float32Array(G.nv*3), 3).setUsage(THREE.DynamicDrawUsage)); g.setIndex(new THREE.BufferAttribute(G.I.slice(), 1));

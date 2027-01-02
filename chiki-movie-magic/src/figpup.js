@@ -68,7 +68,7 @@ function figWrite(c, riders){   // every joint exactly where the body could reac
   O.lf.position.copy(J.aL); O.lf.quaternion.copy(figBQ(J.fdL, J.fuL)); O.rf.position.copy(J.aR); O.rf.quaternion.copy(figBQ(J.fdR, J.fuR)); O.le.position.copy(J.eL); O.re.position.copy(J.eR); O.lk.position.copy(J.kL); O.rk.position.copy(J.kR);
   if (riders && was){ const H = partLayer(c, 'head'); H.group.updateMatrix(); const D = H.group.matrix.clone().multiply(was.invert());   // hats, hair and eyes you sculpted come along
     for (const L of partsOf(c)) if (RIDERS.includes(L.part) && !anchorOf(c, L)){ L.group.updateMatrix(); D.clone().multiply(L.group.matrix).decompose(L.group.position, L.group.quaternion, L.group.scale); } followAnchors(c, null); } }
-function figFit(c, driven){ if (figMixing(c) || figHeld(c)) return; figRead(c, driven); figWrite(c, true); }
+function figFit(c, driven){ if (figMixing(c) || figHeld(c)) return; if (!driven && figArmsOut(c)){ const F = c._F || (c._F = rigFigObj(figRest().H)), H = figRest().H; F.style = figStyleId(c); F.look = c.guide.fig.look || {}; F.col = c.guide.fig.col; F.H = H; for (const k in FIG_BIND) F[k].fromArray(FIG_BIND[k]).multiplyScalar(H); F.t.set(0, 1, 0); F.f.set(0, 0, 1); F.nk = null; F.hq = null; F.sw = {}; F.ed = {}; F.want = null; figSolve(F); figWrite(c, true); return; } figRead(c, driven); figWrite(c, true); }
 function figFitAll(skip){ for (const c of show.chars) if (figOn(c) && c !== skip) figFit(c); }
 
 // ---- wearing it: the body hangs from your head, leans and crouches with you, and the feet stay planted and take steps
@@ -105,6 +105,7 @@ function figView(c){
   const pt = G.paint || []; if (V0.pn !== pt.length || V0.pa !== pt){ const from = V0.pa === pt && V0.pn > 0 && pt.length > V0.pn ? V0.pn : 0; figPaintColors({skin:V0.skin, col:F.col, look:G.look || {}, paint:pt, id:String(c.id), H:1}, from); V0.pn = pt.length; V0.pa = pt; }
   return V0; }
 function figDrop(c, keepGeo){ const q = c._fg; if (!q) return; c._fg = null; c.root.remove(q.grp); chromeMats.delete(q.mat); q.mat.dispose(); if (!keepGeo) q.skin.geometry.dispose(); }
+function figNearSkin(q, p){ const X = q.skin.geometry.attributes.position.array, G = q.skin.geometry.userData.G; let b = 0, bd = Infinity; for (let i = 0; i < G.nv; i++){ const d = (X[i*3] - p.x)**2 + (X[i*3+1] - p.y)**2 + (X[i*3+2] - p.z)**2; if (d < bd){ bd = d; b = i; } } return {w:G, i:b, d:Math.sqrt(bd)}; }
 let _figN = 0;
 function figDraw(live){   // bend each figure's skin to its joints (skipped when nothing moved)
   _figN++; let i = 0; const many = live && renderer.xr.isPresenting && show.chars.filter(c => figOn(c) && c.root.visible).length > 2;
@@ -112,11 +113,15 @@ function figDraw(live){   // bend each figure's skin to its joints (skipped when
     if (!c._F) figRead(c); const q = figView(c), F = c._F, J = F.J; if (!q) continue; if (many && !figDriven(c) && c.id !== state.selChar && (_figN + i) % 2) continue;   // a crowd in the headset: every other frame is plenty
     let k = 0, moved = false; const N = q.last, put = v => { if (Math.abs(N[k] - v) > 2e-5){ moved = true; N[k] = v; } k++; };
     for (const p of [J.P, J.Hd, J.eL, J.wL, J.eR, J.wR, J.kL, J.aL, J.kR, J.aR, J.hdL, J.hdR, J.fdL, J.fdR]){ put(p.x); put(p.y); put(p.z); } put(J.qH.x); put(J.qH.y); put(J.qH.z); put(J.thL.x + J.thL.y*3); put(J.thR.x + J.thR.y*3); put(J.up.x + J.up.z*3);
-    if (moved || !q.bent){ q.bent = true; figBendGeo(F, q.skin.geometry); const s = F.H*(figStyle(F).head || 1); q.face.matrixAutoUpdate = false; q.face.matrix.makeBasis(J.hr.clone().negate(), J.hu, J.hf).scale(new THREE.Vector3(s, s, s)).setPosition(J.Hd); q.face.matrixWorldNeedsUpdate = true; } } }
+    const clay = figClay(c), SL = figSkinL(c), shade = figShade(c.guide.fig.look) !== 'matte'; if (clay && clay._baking){ let w = 0; for (const k of dirty.keys()) if (k.startsWith(clay.id+'|')){ w = 1; break; } clay._baking = !!w; } q.skin.visible = !clay || !!clay._baking;
+    if (SL && (moved || !q.bent || !SL._D || !q.D)){ figDQ(F); q.D = _fD.slice(); } if (SL && q.D){ bentTick(SL, q.D, figWeigh, shade ? q.mat : SL.mat); SL._near = clay ? null : pt => figNearSkin(q, pt); }
+    if (clay && !stroke && q.fv !== clay._bv && performance.now() - clay._bt > 250){ q.fv = clay._bv; q.zf = (x, y) => figClayZ(c, clay, x, y); figFaceMake(q, F); q.bent = false; } else if (!clay && q.zf){ q.zf = null; q.fv = null; figFaceMake(q, F); q.bent = false; }
+    if (clay){ const sg = JSON.stringify(figColNow(c)); if (sg !== JSON.stringify(c.guide.figc)){ if (q.cs !== sg){ q.cs = sg; q.ct = performance.now(); } else if (performance.now() - q.ct > 160 || exporting) figRecolor(c, clay); } }
+    if (moved || !q.bent){ q.bent = true; if (q.skin.visible) figBendGeo(F, q.skin.geometry); const s = F.H*(figStyle(F).head || 1); q.face.matrixAutoUpdate = false; q.face.matrix.makeBasis(J.hr.clone().negate(), J.hu, J.hf).scale(new THREE.Vector3(s, s, s)).setPosition(J.Hd); q.face.matrixWorldNeedsUpdate = true; } } }
 
 // ---- the face: eyes that look and blink, a mouth that opens with the voice. Sculpt your own Eye or Mouth part and the built-in one steps aside
 function figFaceMake(V0, F){
-  const G = V0.face, kind = (F.look && F.look.face) || 'big', Z = (x, y) => figFront(F.style, x, y); G.clear(); V0.eyes = []; V0.grin = []; V0.mouth = null;
+  const G = V0.face, kind = (F.look && F.look.face) || 'big', Z = (x, y) => V0.zf ? V0.zf(x, y) : figFront(F.style, x, y); G.clear(); V0.eyes = []; V0.grin = []; V0.mouth = null;
   const spot = (x, y) => { const g0 = new THREE.Group(), z = Z(x, y), e = 0.007; g0.position.set(x, y, z); g0.rotation.set(Math.atan2(Z(x, y - e) - Z(x, y + e), 2*e)*0.6, Math.atan2(Z(x - e, y) - Z(x + e, y), 2*e)*0.6, 0); G.add(g0); return g0; };
   const add = (mat, geo, p, sc, rz, to) => { const m = new THREE.Mesh(geo, mat); m.position.set(...p); m.scale.set(...sc); m.rotation.z = rz || 0; m.userData.noOutline = true; m.raycast = () => {}; to.add(m); return m; };
   if (kind === 'none') return;
@@ -152,7 +157,9 @@ function figBalls(){
   const c = figPage() && !NET.guest ? figSel() : null, on = c && c.root.visible && c._F && !show.playing, G = [FG.grab, FG.grabL].filter(Boolean); if (on) c.root.updateMatrixWorld(true);
   const lit = new Map(); if (!on) for (const q of [...FG.near, ...G]) if (q && q.c._F && show.chars.includes(q.c)) lit.set(q.part, q.c);   // off the Pose tab, just the joint under your hand
   for (const k in FG.hm){ const m = FG.hm[k], o = on ? c : lit.get(k); m.visible = !!o; if (!o) continue; m.position.copy(o.root.localToWorld(figHandleL(o, k))); const s = o.root.scale.x*figRest().H, mine = G.some(q => q.part === k); m.scale.setScalar(Math.min(markS(m.position, 0.022, 0.034*s), 0.034*s)*FIG_HANDLES[k][1]*(mine ? 1.35 : 1)); m.material.opacity = G.length && !mine ? 0.35 : 0.88; } }
-function figTick(){   // a pose you haven't kept yet lasts until the show moves on
+function figReady(){ if (!NET.guest) for (const c of show.chars) if (figOn(c) && !figSkinL(c)) addPart(c, 'skin', FIG_VS);
+  const c = inStudio() && !stroke ? selChar() : null, L = activeLayer(); if (figOn(c) && L && L.part === 'skin' && !figClay(c)) figBake(figStyleId(c), renderer.xr.isPresenting ? 1.5 : 5); }
+function figTick(){ figReady();   // a pose you haven't kept yet lasts until the show moves on
   const h = FG.hold; if (h && (!show.chars.includes(h.c) || !figOn(h.c) || show.playing || show.rec || exporting || Math.abs((show.t || 0) - h.t) > 1e-3 || !figPage())){ FG.hold = null; }
   for (const k of ['grab', 'grabL']) if (FG[k] && (state.phase !== 'perform' || show.embodied || !show.chars.includes(FG[k].c))) figGrabEnd(k);
   for (const c of show.chars) if (figOn(c) && !figWorn(c) && (figLay(c) || figGrabsOf(c).some(q => q.moved || show.rec))) figMix(c); figBalls(); }
@@ -219,15 +226,15 @@ const figTrackName = key => { const k = key.slice(key.indexOf('_') + 1); return 
 
 // ---- making one, and its looks (PUPPETS)
 function newFigure(){
-  if (NET.guest){ toast('Only the host can do that one for now'); return; } const c = newCharacter('puppet'); if (!c) return; const E = partLayer(c, 'eye'); if (E) removeLayer(E);
-  c.guide = figGuide(); c.guide.fig = {style:'person', col:['#ff2d95','#ffd400','#34c759','#ff9500','#f2ede3','#5e2bff','#00c7be','#ff3b30'][c.id % 8], look:{face:'big'}, ease:'flow'}; c.bendArms = false; state.activePart = partLayer(c, 'head').id; state.figSub = state.figSub || 'body';
-  toast(c.name+' is a figure: pick a body and colours here, pose it in ACTION › Pose, or step in'); requestUI(); return c; }
+  if (NET.guest){ toast('Only the host can do that one for now'); return; } const c = newCharacter('puppet'); if (!c) return; const E = partLayer(c, 'eye'); if (E) removeLayer(E); const SK = addPart(c, 'skin', FIG_VS);
+  c.guide = figGuide(); c.guide.fig = {style:'person', col:['#ff2d95','#ffd400','#34c759','#ff9500','#f2ede3','#5e2bff','#00c7be','#ff3b30'][c.id % 8], look:{face:'big'}, ease:'flow'}; c.bendArms = false; state.activePart = SK.id; state.figSub = state.figSub || 'body';
+  toast(c.name+' is a figure: pick a body, then sculpt it like clay. Pose it in ACTION › Pose, or step in'); requestUI(); return c; }
 let _figUT = 0, _figUC = null;
 function figEdit(c, fn){ const now = performance.now(); if (now - _figUT > 900 || _figUC !== c){ pushUndo({type:'fig', c:c.id, v:JSON.stringify(c.guide.fig)}); } _figUT = now; _figUC = c; fn(c.guide.fig); sceneDirty = true; requestUI(); }   // one undo for a whole slide
 function figUndoRec(r){ const c = charById(r.c); if (!figOn(c)) return false; const cur = JSON.stringify(c.guide.fig); c.guide.fig = JSON.parse(r.v); r.v = cur; sceneDirty = true; _figUT = 0; requestUI(); return true; }
 function figPaintOp(op, L){   // the Paint and Spray tools colour its skin: each dab rides the part it landed on
-  const c = L.char != null && charById(L.char); if (!figOn(c) || !c._fg || (op.t !== 'paint' && op.t !== 'spray')) return; L.group.updateMatrix(); const k = L.group.scale.x, p = new THREE.Vector3(...op.p).applyMatrix4(L.group.matrix), r = op.r*k, g0 = c._fg.skin.geometry, G = g0.userData.G, X = g0.attributes.position.array; let at = -1, a2 = Infinity;
-  for (let i = 0; i < G.nv; i++){ const x = X[i*3] - p.x, y = X[i*3+1] - p.y, z = X[i*3+2] - p.z, d2 = x*x + y*y + z*z; if (d2 < a2){ a2 = d2; at = i; } } if (Math.sqrt(a2) > r) return;
+  const c = L.char != null && charById(L.char); if (!figOn(c) || !c._fg || (op.t !== 'paint' && op.t !== 'spray') || figClay(c)) return; L.group.updateMatrix(); const own = L.part === 'skin', k = L.group.scale.x, p = new THREE.Vector3(...op.p), r = op.r*k, g0 = c._fg.skin.geometry, G = g0.userData.G, X = own ? G.P : g0.attributes.position.array; if (own) p.divideScalar(figRest().H); else p.applyMatrix4(L.group.matrix); let at = -1, a2 = Infinity;
+  for (let i = 0; i < G.nv; i++){ const x = X[i*3] - p.x, y = X[i*3+1] - p.y, z = X[i*3+2] - p.z, d2 = x*x + y*y + z*z; if (d2 < a2){ a2 = d2; at = i; } } if (Math.sqrt(a2)*(own ? figRest().H : 1) > r) return;
   const q0 = new THREE.Vector3(G.P[at*3], G.P[at*3+1], G.P[at*3+2]); let best = -1, bd = Infinity; G.caps.forEach(([a, b, ra, rb], i) => { if (ra < 1e-3 && rb < 1e-3) return; const ab = b.clone().sub(a), h = clamp(q0.clone().sub(a).dot(ab)/Math.max(1e-9, ab.lengthSq()), 0, 1), d = a.clone().addScaledVector(ab, h).distanceTo(q0) - (ra + (rb - ra)*h); if (d < bd){ bd = d; best = i; } });
   const fr = figCapFrame(G.caps[best], G.B.J.fw), v = q0.clone().sub(fr.a), l = [v.dot(fr.u), v.dot(fr.x1), v.dot(fr.x2)], H = figRest().H, col = '#'+op.col.map(v => Math.round(clamp(v, 0, 255)).toString(16).padStart(2, '0')).join(''), P = c.guide.fig.paint || (c.guide.fig.paint = []), last = P[P.length-1];
   if (last && last.col === col && last.c === best && Math.hypot(last.l[0] - l[0], last.l[1] - l[1], last.l[2] - l[2])*H < 0.3*r) return; if (P.length >= 1200){ toast('That figure is fully painted. Undo some, or paint another one'); return; }
@@ -236,9 +243,11 @@ const figHSL = {hex:null, h:0, s:0, l:0};
 function drawFigBody(c, X, y, W){
   const G = c.guide.fig, lk = G.look || {}, w3 = (W - 16)/3, f5 = (W - 24)/5, set = p => figEdit(c, g2 => { g2.look = {...(g2.look || {}), ...p}; });
   subTabs(X, y, W, [['body','Body'], ['col','Colours']], state.figSub || 'body', id => state.figSub = id, 36); y += 46;
-  if ((state.figSub || 'body') === 'body'){ FIG_STYLES.forEach(([id, n], i) => button(X + (i%3)*(w3 + 8), y + Math.floor(i/3)*46, w3, 40, n, (G.style || 'person') === id, () => figEdit(c, g2 => g2.style = id), UI.teal)); y += 98;
+  if ((state.figSub || 'body') === 'body'){ const cl = figClay(c); FIG_STYLES.forEach(([id, n], i) => button(X + (i%3)*(w3 + 8), y + Math.floor(i/3)*46, w3, 40, n, (G.style || 'person') === id, () => { if (cl && (G.style || 'person') !== id){ toast('You sculpted this one. Tap Start over first (X brings your clay back)'); return; } figEdit(c, g2 => g2.style = id); }, UI.teal)); y += 98;
     FIG_FACES.forEach(([id, n], i) => button(X + i*(f5 + 6), y, f5, 38, n, (lk.face || 'big') === id, () => set({face:id}), UI.yellow)); y += 46;
-    para(['Sculpt hats, hair or clothes on it: pick Head, Hands', 'or Body in Parts, and they move with it. An Eye or', 'Mouth you sculpt takes over from the built-in one.'], X, y + 8, 13); return y + 62; }
+    const h2 = (W - 8)/2; button(X, y, h2, 40, '✋ Sculpt its body', (activeLayer() || {}).part === 'skin', () => { const SL = figSkinL(c); if (SL){ setActive(SL); SL.flashT = 0.7; } if (state.tool === 'doodle' || state.tool === 'blocks') state.tool = 'clay'; requestUI(); }, UI.orange); button(X + h2 + 8, y, h2, 40, state.armsOut === false ? 'Arms: as it rests' : 'Arms held out', state.armsOut !== false, () => { state.armsOut = state.armsOut === false; requestUI(); }, UI.teal); y += 48;
+    if (cl){ button(X, y, h2, 38, '⇄ Mirror its left side', false, () => bentMirror(cl), UI.violet); const a = state.confirm === 'figover'; button(X + h2 + 8, y, h2, 38, a ? 'Tap again' : 'Start over', a, () => { if (!a){ state.confirm = 'figover'; requestUI(); return; } state.confirm = null; clearPart(cl); }, UI.red); y += 46; }
+    para(['It’s clay: add, carve, inflate, deflate.', 'What you add moves with the limb it', 'grows from. Doodles and hair do too.'], X, y + 8, 13); return y + 62; }
   const sh = figShade(lk), pat = lk.pat || 'plain'; FIG_SHADES.forEach(([id, n], i) => button(X + (i%5)*(f5 + 6), y + Math.floor(i/5)*42, f5, 36, n, sh === id, () => set({sh:id}), UI.violet)); y += 92;
   FIG_PATS.forEach(([id, n], i) => button(X + (i%3)*(w3 + 8), y + Math.floor(i/3)*42, w3, 36, n, pat === id, () => { state.figSlot = 0; set({pat:id}); }, UI.teal)); y += 92;
   const slots = FIG_SLOTS[pat] || ['Color']; if (slots.length){ const sl = Math.min(state.figSlot || 0, slots.length - 1), cur = figSlotCol(G, sl), sw = (W - 8*(slots.length - 1))/slots.length, put = v => figEdit(c, g2 => { if (sl === 0) g2.col = v; else g2.look = {...(g2.look || {}), ['c'+(sl + 1)]:v}; });
@@ -247,7 +256,7 @@ function drawFigBody(c, X, y, W){
     if (figHSL.hex !== cur){ const o = {}; new THREE.Color(cur).getHSL(o); Object.assign(figHSL, o.s < 0.01 || o.l < 0.01 || o.l > 0.99 ? {l:o.l, s:o.s} : o, {hex:cur}); } const mix = p => { Object.assign(figHSL, p); figHSL.hex = '#'+new THREE.Color().setHSL(figHSL.h, figHSL.s, figHSL.l).getHexString(); put(figHSL.hex); };
     slider(X, y, W, 'Hue', figHSL.h, 0, 0.999, v => mix({h:v, s:Math.max(figHSL.s, 0.15)}), '#'+new THREE.Color().setHSL(figHSL.h, 1, 0.55).getHexString()); y += 56; const h2 = (W - 14)/2; slider(X, y, h2, 'Vivid', figHSL.s, 0, 1, v => mix({s:v}), UI.pink); slider(X + h2 + 14, y, h2, 'Light', figHSL.l, 0.04, 0.97, v => mix({l:v}), UI.yellow); y += 56;
     button(X, y, W, 36, '= Brush color', cur === state.color, () => put(state.color), UI.blue); y += 46; }
-  if ((G.paint || []).length){ button(X, y, W, 36, 'Wash the paint off', false, () => figEdit(c, g2 => { g2.paint = []; }), UI.red); y += 46; } else { para(['The Paint and Spray tools colour it too.'], X, y + 6, 13); y += 26; }
+  if ((G.paint || []).length){ button(X, y, W, 36, 'Wash the paint off', false, () => { figEdit(c, g2 => { g2.paint = []; }); const cl = figClay(c); if (cl) figRecolor(c, cl, true); }, UI.red); y += 46; } else { para(['The Paint and Spray tools colour it too.'], X, y + 6, 13); y += 26; }
   return y; }
 
 // ---- ACTION › Pose
