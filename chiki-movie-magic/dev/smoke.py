@@ -95,7 +95,11 @@ async def main():
             const big = composeStage(renderer, camera, 5000, 3000, stageLooks()), small = big.width*big.height < 3.4e6; plRest = true; const rest = !stageLooks().length; plRest = false; c.film = null; c.placed = pl0; setPhase(ph); return [sten === 0, same, small, rest]; })()""")
         check(r == [True]*4, f'puppet looks stay light {r}')
         # eyes on the Face page: an eyeball turns under your hand even when the eye is the part you were on, stays when you let go, and 📌 keeps it (v691)
-        await app.ev("(() => { window.__ph = state.phase; const c = show.chars[0]; state.selChar = c.id; setPhase('characters'); const E = partLayer(c, 'eye') || addPart(c, 'eye', 0.00625); applyOp({t:'clay', L:E.id, p:[0,1.6,0.2], r:0.05, s:1, col:[255,255,255]}); setActive(E); state.page = 'cface'; })()"); await app.wait(2600)
+        await app.ev("(() => { window.__ph = state.phase; const c = show.chars[0]; state.selChar = c.id; setPhase('characters'); const E = partLayer(c, 'eye') || addPart(c, 'eye', 0.00625); applyOp({t:'clay', L:E.id, p:[0,1.6,0.2], r:0.05, s:1, col:[255,255,255]}); setActive(E); state.page = 'cface'; })()"); await app.wait(600)
+        for _ in range(40):   # until its clay is built, however busy this machine is
+            if await app.ev("(() => { const b = partBox(partLayer(show.chars[0], 'eye')); return !!b && !b.isEmpty(); })()"): break
+            await app.ev('processRemesh(200), 1'); await app.wait(250)
+        await app.wait(600)
         r = await app.ev("""(() => { const ph = window.__ph, c = show.chars[0], E = partLayer(c, 'eye'); const T0 = show.tracks[eyeKey(c)]; show.t = 1; const out = [], b = partBox(E).getCenter(new THREE.Vector3()).applyMatrix4(E.group.matrixWorld), q = () => { tickEyeX(); applyFace(0.016); return E.group.quaternion.clone(); }, q0 = q();
             out.push(startEyeball(E, b)); moveEyeX(b.clone().add(new THREE.Vector3(0.04, 0, 0))); const q1 = q(); out.push(q1.angleTo(q0) > 0.15); endEyeX(); applyShowPose(show.t); out.push(q().angleTo(q1) < 0.02); keepEyes(c, 1); const p = new THREE.Vector3(), u = new THREE.Quaternion(); trackAt(show.tracks[eyeKey(c)], 1.5, p, u); out.push(p.x > 0.1); undo(); out.push(show.tracks[eyeKey(c)] === T0); setPhase(ph); return out; })()""")
         check(r == [True]*5, f'turning eyeballs {r}')
@@ -120,6 +124,15 @@ async def main():
             A.lookOn = B.lookOn = false; applyShowPose(0); tickMarks(); out.push(!eyeDots.visible, shotHidden.includes(eyeDots));
             actors.remove(B.root, B.lookT); show.chars.splice(show.chars.indexOf(B), 1); for (const [c, a, b, p] of keep){ c.lookOn = a; c.lookRest = b; c.placed = p; } state.phase = ph; state.selChar = sel; applyShowPose(0); tickMarks(); return out; })()""")
         check(r == [True]*8, f'eye target of the picked puppet {r}')
+        # PUPPETS in the scene: the see-through headset and controllers sit still on a posed puppet, they never add up turn on turn (v711)
+        r = await app.ev("""(() => { const ph = state.phase, sel = state.selChar, c = show.chars.find(c => c.type === 'puppet' && c.guide && partLayer(c, 'head')); if (!c) return 'no puppet'; const H = partLayer(c, 'head'), q0 = H.group.quaternion.clone(), k0 = [state.pupScene, state.pupPose, state.showGuides, c.placed], pl = show.playing;
+            setPhase('characters'); state.selChar = c.id; state.pupScene = true; state.pupPose = 'scene'; state.showGuides = true; c.placed = true; show.playing = false; applyStage(); applyStage();
+            const G = [guideHead, ...guideHands], tilt = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(0,0,1), 0.5), snap = () => { H.group.quaternion.copy(q0).multiply(tilt); applyStage(); return G.map(o => o.quaternion.clone()); };
+            const a = snap(); let b; for (let i=0;i<25;i++) b = snap(); const on = pupPosed() && guides.visible, still = a.every((q, i) => q.angleTo(b[i]) < 1e-4), turned = a[0].angleTo(GUIDE_Q) > 0.4;
+            const f0 = state.world.fog; state.world.fog = true; applyStage(); const n1 = scene.fog.near; for (let i=0;i<10;i++) applyStage(); const fogOK = Math.abs(scene.fog.near - n1) < 1e-6; state.world.fog = f0;
+            H.group.quaternion.copy(q0); state.pupPose = 'straight'; applyStage(); const back = guideHead.quaternion.angleTo(GUIDE_Q) < 1e-4;
+            [state.pupScene, state.pupPose, state.showGuides, c.placed] = k0; show.playing = pl; state.selChar = sel; setPhase(ph); applyStage(); return [on, still, turned, back, fogOK]; })()""")
+        check(r == [True]*5, f'guide headset holds still {r}')
         # recording a voice in a heavy scene: old lines play as one ready-made mix, and the picture only eases off when frames run late (v707)
         r = await app.ev("""(async () => { const keep = show.audio, sk = audioSkip, sr = 8000, n = sr*2, w = new DataView(new ArrayBuffer(44 + n*2)), S = (o, t) => [...t].forEach((ch, i) => w.setUint8(o + i, ch.charCodeAt(0))); S(0,'RIFF'); w.setUint32(4, 36 + n*2, true); S(8,'WAVEfmt '); w.setUint32(16,16,true); w.setUint16(20,1,true); w.setUint16(22,1,true); w.setUint32(24,sr,true); w.setUint32(28,sr*2,true); w.setUint16(32,2,true); w.setUint16(34,16,true); S(36,'data'); w.setUint32(40,n*2,true); for (let i=0;i<n;i++) w.setInt16(44 + i*2, 9000*Math.sin(i*0.3), true);
             const b64 = u8ToB64(new Uint8Array(w.buffer)), c = show.chars[0].id; show.audio = [{id:9701, cid:c, b64, mime:'audio/wav', dur:2, at:0, vol:1}, {id:9702, cid:-5, b64, mime:'audio/wav', dur:2, at:1, vol:1}]; fxOf(show.audio[0]).echo.on = true;
