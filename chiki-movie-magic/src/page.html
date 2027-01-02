@@ -234,7 +234,7 @@ function ff(size, weight = 400, seed = size){   // the font for this size: small
    Every sculpt stamp goes through applyOp(op) for future multiplayer.
    ============================================================ */
 
-const VERSION = '723';
+const VERSION = '724';
 const MUXER_URL = 'https://cdn.jsdelivr.net/npm/mp4-muxer@5.2.2/build/mp4-muxer.mjs';
 const WEBM_MUXER_URL = 'https://cdn.jsdelivr.net/npm/webm-muxer@5.1.4/build/webm-muxer.mjs';   // WebM and MKV (Matroska)
 const CN = 16, CN3 = CN*CN*CN;
@@ -373,7 +373,7 @@ async function netHost(){
   netReset(); netStatus('Opening a room…');
   try { await loadPeer(); } catch(e){ return netStatus("Couldn't load the together part. Check the internet."); }
   const go = () => { const code = NET.test ? '1234' : String(1000 + Math.floor(Math.random()*9000)), peer = makePeer(NET_PREFIX+code); NET.peer = peer;
-    vcListen(peer); VC.ec = true; if (state.talk !== false) vcMic();
+    vcListen(peer); if (state.talk !== false) vcMic();
     peer.on('open', () => { Object.assign(NET, {host:true, on:true, synced:true, code, me:'host', n:1}); netStatus(''); toast('Room '+code+' is open. Type it in on her headset (APP → Together).'); });
     peer.on('connection', c => {
       c.on('open', () => { if (Object.keys(NET.conns).length >= MAX_GUESTS){ try { c.send(JSON.stringify({t:'full'})); } catch(e){} setTimeout(() => c.close(), 400); return; } hostWelcome(c); });
@@ -391,7 +391,7 @@ async function netHost(){
 }
 async function netJoin(code, retry){
   code = String(code||'').trim(); if (!/^\d{4}$/.test(code)) return netStatus('Type the 4-digit room code.');
-  if (!retry){ state.mic = true; VC.ec = true; ensureMic(); }   // asked now, while the button press counts as a tap (echo-cancelled: it's for talking too, so it never needs swapping mid-take)
+  if (!retry){ state.mic = true; ensureMic(); }   // asked now, while the button press counts as a tap
   if (!retry) try { await saveLocal(true); } catch(e){}
   netReset(); NET.code = code; NET.retry = retry || 0; netStatus('Joining '+code+'…');
   try { await loadPeer(); } catch(e){ return netStatus("Couldn't load the together part. Check the internet."); }
@@ -959,7 +959,7 @@ async function guestRecStart(){
   state.mic = true; await ensureMic();   // no mic yet, or it died: open it now rather than record nothing
   if (guestRec !== tag) return;   // stopped while the mic was opening
   if (!micStream || !window.MediaRecorder){ guestRec = null; toast('🎙 Your mic is off, so your voice can’t record. Allow the mic and try again'); netSend({t:'novoice', why:'mic'}); return; }
-  try { const mr = micRecorder(), chunks = []; mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); }; mr.start(250); guestRec = {mr, chunks, t0:performance.now(), at:tag.at}; toast('🎙 Recording your voice too'); }
+  try { const mr = micRecorder(), chunks = []; mr.ondataavailable = e => { if (e.data.size) chunks.push(e.data); }; mr.start(250); guestRec = {mr, chunks, t0:performance.now(), at:(tag.at || 0) + (performance.now() - tag.t0)/1000}; toast('🎙 Recording your voice too'); }
   catch(e){ guestRec = null; netSend({t:'novoice', why:'rec'}); }
 }
 function guestRecStop(keep){
@@ -5984,7 +5984,7 @@ function micRecorder(stream = micStream){   // straight from the mic: going thro
   try { return new MediaRecorder(stream, mime ? {mimeType:mime, audioBitsPerSecond:128000} : {audioBitsPerSecond:128000}); } catch(e){ return new MediaRecorder(stream); }
 }
 /* ---------------- talking in the room: everyone hears everyone live, like a call, built in ---------------- */
-// the mic keeps echo cancelling on while in a room (so others don't hear themselves back); talk goes out on its own copy of the mic, so muting talk never mutes your recordings
+// talk goes out on its own copy of the mic, so muting talk never mutes your recordings. Echo cancelling is only on while others really talk (micFit in voicerec.js)
 const VC = {calls:new Map(), els:new Map(), an:new Map(), track:null, retryT:0};
 function vcOn(){ return state.talk !== false; }
 function vcSendStream(){
@@ -5993,10 +5993,7 @@ function vcSendStream(){
   if (!VC.track || VC.track._src !== t0){ try { VC.track && VC.track.stop(); } catch(e){} VC.track = t0.clone(); VC.track._src = t0; }
   VC.track.enabled = vcOn(); return new MediaStream([VC.track]);
 }
-async function vcMic(){   // a mic made for talking (echo cancelled); swaps out a recording-only mic
-  if (micStream && !micStream._ec && !(guestRec && guestRec.mr) && !(show.rec && show.rec.mr)){ micStream.getTracks().forEach(t => t.stop()); micStream = null; micAn = null; if (monitor){ try { monitor.src.disconnect(); monitor.out && monitor.out.disconnect(); } catch(e){} monitor = null; } }
-  VC.ec = true; state.mic = true; await ensureMic(); return micStream;
-}
+async function vcMic(){ state.mic = true; return ensureMic(); }   // the same mic talks and records: micFit decides its mode
 function vcPlay(id, stream){
   let el = VC.els.get(id);
   if (!el){ el = document.createElement('audio'); el.autoplay = true; el.playsInline = true; el.style.display = 'none'; document.body.appendChild(el); VC.els.set(id, el); }
@@ -6026,10 +6023,9 @@ function vcTick(){   // keep the calls up: the phone or headset calls whoever it
   if (NET.guest){ const hostId = NET_PREFIX + NET.code; if (!VC.calls.has(hostId)) vcCall(hostId);
     const me = NET.peer.id; for (const id of NET.peers.keys()) if (id !== 'host' && id !== me && id > me && !VC.calls.has(id)) vcCall(id); }   // other phones/headsets: the one with the bigger id calls
   for (const id of [...VC.calls.keys()]) if (NET.host && !NET.conns[id]) vcDrop(id);
-  if (VC.track) VC.track.enabled = vcOn();
   for (const el of VC.els.values()){ el.volume = state.talkVol ?? 1; if (el.paused) el.play().catch(() => {}); }
 }
-function vcEnd(){ for (const id of [...VC.calls.keys()]) vcDrop(id); for (const id of [...VC.els.keys()]) vcDrop(id); try { VC.track && VC.track.stop(); } catch(e){} VC.track = null; VC.ec = false; }
+function vcEnd(){ for (const id of [...VC.calls.keys()]) vcDrop(id); for (const id of [...VC.els.keys()]) vcDrop(id); try { VC.track && VC.track.stop(); } catch(e){} VC.track = null; }
 function talkButtons(X, y, W){
   const hw = (W-8)/2, talking = [...VC.an.keys()].filter(id => vcLevel(id) > 0.06).length, n = VC.calls.size;
   button(X, y, hw, 44, vcOn() ? '🎙 Talking: on' : '🎙 Talking: muted', vcOn(), () => { state.talk = !vcOn(); if (VC.track) VC.track.enabled = vcOn(); requestUI(); }, UI.green);
@@ -6037,12 +6033,11 @@ function talkButtons(X, y, W){
 }
 async function ensureMic(){
   if (micStream && micStream.getAudioTracks().some(t => t.readyState === 'ended')){ micStream = null; micAn = null; }   // a mic that died (headset slept, reconnect): open a fresh one
-  if (micStream) return micStream;
-  const ec = !!(VC.ec || NET.on);
+  if (MF.busy) return MF.busy; if (micStream) return micFit();
   // no noise suppression or auto-gain: they treat a held, sung note as noise and pump its level, so singing wobbled. Loudness is evened out on playback instead
-  try { micStream = await navigator.mediaDevices.getUserMedia({audio:{...PLAIN_MIC, echoCancellation:ec}}); micStream._ec = ec; }
+  return micBusy(async () => { try { micStream = await openMic(micCall()); }
   catch(e){ toast('Mic was blocked — allow it in the browser'); state.mic = false; requestUI(); }
-  return micStream;
+  return micStream; });
 }
 
 /* step into a puppet */
@@ -6475,7 +6470,6 @@ function cutShowRec(cancel){
   const r = show.rec; if (!r) return;
   show.rec = null; setRecLabel(''); audioStop();
   if (NET.host) netSend({t:'rec', on:0, keep: r.phase==='rec' && !cancel});
-  if (r.phase!=='rec' || cancel) closePlainMic();
   if (r.phase!=='rec' || cancel){ if (r.mr && r.mr.state!=='inactive') r.mr.stop(); requestUI(); return; }
   if (r.cam && r.cam.samples.length/8 >= 3 && r.t - r.cam.t0 >= 0.4){ const b = snapShots(), m = takeFromSamples(r.cam.samples, r.cam.fovS, r.cam.t0, r.cam.scale); pushShotsUndo(b); pathDirty = true; setTimeout(() => toast('Your screen view is '+m.tk.name+' too (Camera tab)'), 1600); }
   let n = 0; show.takes ||= []; const tk = {id:(Math.max(0, ...show.takes.map(o => o.id)) + 1), t0:r.t0 || 0, t1:r.t, keys:[], rng:{}, before:{}, clips:[], who:[], at:Date.now()};
@@ -6524,7 +6518,7 @@ function updateShow(dt){
         r.phase='rec'; r.t=r.t0||0; show.t=r.t; r._wall = performance.now(); pulse('right',0.7,60); beep(1320, 0.22); audioSkip = recSkipSet(); audioPlayFrom(r.t); if (NET.host) netSend({t:'rec', on:1, at:r.t0 || 0});
         if (state.mic && micStream && window.MediaRecorder && !r.face){
           try { r.mr = voiceRecorder(); r.mr.ondataavailable = e => { if (e.data.size) r.chunks.push(e.data); }; r.mr.start(); } catch(e){ toast('Mic recording failed'); }
-        }
+        } else if (state.mic && !micStream) toast('⚠️ Your mic isn’t ready, so this take has no voice');
       }
       return;
     }
@@ -7222,7 +7216,7 @@ function drawCVoice(X,W,cc){
 }
 let voiceTry = null;
 async function tryVoice(c){
-  if (voiceTry || !c) return; const m = await ensureMic(); if (!m || !window.MediaRecorder) return;
+  if (voiceTry || !c) return; MF.hold = performance.now() + 8000; const m = await ensureMic(); if (voiceTry || !m || !window.MediaRecorder) return;
   const mr = micRecorder(), ch = []; voiceTry = mr; requestUI();
   mr.ondataavailable = e => { if (e.data.size) ch.push(e.data); };
   mr.onstop = async () => { voiceTry = null; requestUI();
@@ -18192,7 +18186,7 @@ function frameTick(){
   if (xr && show.embodied){ followRoot(tdt); updateEmbodied(); }
   updateSocks(tdt); figLive(tdt); if (NET.on) figFitAll(show.embodied ? show.embodied.c : null); figTick(); updateHandBalls(tdt); applyMounts(); if (chains.length || chainGroup.children.length) updateChains(tdt);
   netCaptureOwn(); }
-  updateShow(tdt); recLightTick(tdt);
+  updateShow(tdt); recLightTick(tdt); micTick();
   if (!filming){ tickEyeX(); applyFace(tdt);
   if (NET.guest) netApplyPoses();
   sockVisuals(tdt);
