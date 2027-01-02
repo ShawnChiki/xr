@@ -1,7 +1,7 @@
 // ---- BENT CLAY: a layer whose clay is sculpted in one fixed pose and then bent by bones every frame: a figure's whole body (part 'skin').
 // Its voxels never move: brushes are carried back into the sculpting pose first (wToL → bentInv), so you can work on it however it stands.
 // Each chunk keeps its points as sculpted (_bp, _bn) and which bones carry them (_bw); bentTick bends them. A doodle on it rides one bone (s.bone).
-const bentKind = L => L && L.part === 'skin' ? 'fig' : null;
+const bentKind = L => !L || !L.part ? null : L.part === 'skin' ? 'fig' : /^h[wpt1-4]$/.test(L.part) ? 'hand' : null;   // hand: a hand puppet's palm, wrist or finger (handpup.js)
 function bendDQ(D, P, N, si, sw, nv, H, X, Y, bb){   // dual quaternions: elbows and hips don't pinch
   let x0 = 1e9, y0 = 1e9, z0 = 1e9, x1 = -1e9, y1 = -1e9, z1 = -1e9;
   for (let i = 0, i3 = 0, i4 = 0; i < nv; i++, i3 += 3, i4 += 4){

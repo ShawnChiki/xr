@@ -2,9 +2,10 @@
 // Five tracks per sock, 'j<char>_f0'..'f3' (fingers, from the sock's +x side across) and '_f4' (thumb): position = [bend at the knuckle, bend further on, sideways], scale = length.
 // A sock recorded before this (or on a hand that isn't tracked) has none: it opens and shuts like it used to.
 const SOCK_FK = ['f0','f1','f2','f3','f4'], SF_REST = [0.97, 1.08, 1.06, 0.86, 1].map(s => ({p:[0,0,0], q:[0,0,0,1], s}));
-function sockFing(c){ return c._sf || (c._sf = SF_REST.map(r => { const o = new THREE.Object3D(); setPoseObj(o, r); return o; })); }
+const sfRest = (c, i) => handOn(c) ? ZERO_POSE : SF_REST[i];
+function sockFing(c){ return c._sf || (c._sf = SF_REST.map((r0, i) => { const r = sfRest(c, i); const o = new THREE.Object3D(); setPoseObj(o, r); return o; })); }
 const sockFKey = (c, k) => 'j'+c.id+'_'+k;
-function sockObjForKey(key){ const m = /^j(\d+)_f([0-4])$/.exec(key), c = m && charById(+m[1]); return c && c.type === 'sock' ? {obj:sockFing(c)[+m[2]], rest:SF_REST[+m[2]]} : null; }
+function sockObjForKey(key){ const m = /^j(\d+)_f([0-4])$/.exec(key), c = m && charById(+m[1]); return c && c.type === 'sock' ? {obj:sockFing(c)[+m[2]], rest:sfRest(c, +m[2])} : null; }
 const sockHasFing = c => (c.sockLive && c._sfOn) || hasMoves(sockFKey(c, 'f1')) || performance.now() - (c._sfNet || -1e9) < 1200;
 // your hand's joints → bends. H: handFrame's palm (z along the hand, y out of its back, x to one side)
 const _sfI = new THREE.Quaternion(), FINGERS = ['index-finger','middle-finger','ring-finger','pinky-finger'];
@@ -18,7 +19,7 @@ function handFingers(side, f){
   out.push([clamp(Math.atan2(-w.y, Math.max(0.15*L, w.z)), 0, 1.35), clamp(Math.acos(clamp(u.dot(v), -1, 1)), 0, 1.4), clamp(Math.atan2(w.x, Math.max(0.3*L, w.z)), -0.8, 0.8), L*0.95]);
   for (const o of out) o[3] = clamp(o[3]/(0.95*L), 0.6, 1.4); if (side === 'left') out.splice(0, 4, out[3], out[2], out[1], out[0]);   // from the sock's +x side across
   return out; }
-function sockRead(c, side, f, dt){ const F = handFingers(side, f); c._sfOn = !!F; if (!F) return false; const O = sockFing(c), k = c._sfSeen ? 1 - Math.exp(-dt*32) : 1; c._sfSeen = true;
+function sockRead(c, side, f, dt){ if (handOn(c)){ c._sfOn = false; handRead(c, side, f, dt); return false; } const F = handFingers(side, f); c._sfOn = !!F; if (!F) return false; const O = sockFing(c), k = c._sfSeen ? 1 - Math.exp(-dt*32) : 1; c._sfSeen = true;
   F.forEach((v, i) => { const p = O[i].position; p.x += (v[0] - p.x)*k; p.y += (v[1] - p.y)*k; p.z += (v[2] - p.z)*k; O[i].scale.setScalar(O[i].scale.x + (v[3] - O[i].scale.x)*Math.min(1, k*0.3)); });
   const g = sockGape(O); c.mouthO.position.x = g.open; return true; }
 function sockGape(O){   // how far the thumb is from the fingers: the mouth
@@ -68,7 +69,7 @@ function hbBuild(socks, rec){
   if (!rec){ add('play', show.playing ? 'STOP' : 'PLAY', '#34c759', -0.15, 0, 0.034, () => { if (state.phase !== 'perform') setPhase('perform'); if (!show.playing && (show.t || 0) >= showLength() - 0.05) show.t = 0; toggleShowPlay(); });
     add('start', 'FROM THE TOP', '#ffd400', 0.15, 0, 0.034, () => { stopShow(); show.t = 0; applyShowPose(0); });
     const S = socks.slice(0, 5), n = S.length + (S.length < 5 && !NET.guest ? 1 : 0); S.forEach((c, i) => add('s'+c.id, c.name, c.sock.col, (i - (n - 1)/2)*0.145, -0.2, 0.042, sd => { if (state.phase !== 'perform') setPhase('perform'); wearSock(c, sd); }, true));
-    if (n > S.length) add('new', 'NEW SOCK', '#ffffff', (n - 1 - (n - 1)/2)*0.145, -0.2, 0.03, sd => { const c = newCharacter('sock'); if (c){ if (state.phase !== 'perform') setPhase('perform'); wearSock(c, sd); } }); } }
+    if (n > S.length) add('new', 'NEW HAND', '#ffffff', (n - 1 - (n - 1)/2)*0.145, -0.2, 0.03, sd => { const c = newCharacter('sock'); if (c){ if (state.phase !== 'perform') setPhase('perform'); wearSock(c, sd); } }); } }
 function updateHandBalls(dt){
   const worn = ['left','right'].some(sd => sockOn(sd) && handFrame(sd)), want = renderer.xr.isPresenting && !show.embodied && ((state.phase === 'perform' && worn) || (onlyHands() && state.phase !== 'edit'));
   if (!want){ HB.out = (HB.out || 0) + dt; if (HB.out > 0.7){ HB.g.visible = false; HB.placed = false; } return; } HB.out = 0;
