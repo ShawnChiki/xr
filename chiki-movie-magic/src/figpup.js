@@ -50,12 +50,12 @@ function figSolveH(F){   // solve, and let each hand turn exactly as it was held
   figSolve(F); const J = F.J, q = F.hq || {}, Y = k => new THREE.Vector3(0, 1, 0).applyQuaternion(q[k]);
   if (q.hl){ J.thL = figOrth(Y('hl'), J.hdL); J.pnL = new THREE.Vector3().crossVectors(J.hdL, J.thL); J.hL = J.wL.clone().addScaledVector(J.hdL, 0.09*F.H); }
   if (q.hr){ J.thR = figOrth(Y('hr'), J.hdR); J.pnR = new THREE.Vector3().crossVectors(J.thR, J.hdR); J.hR = J.wR.clone().addScaledVector(J.hdR, 0.09*F.H); } }
-function figRead(c, driven){
+function figRead(c, driven, loose){   // loose: the head isn't where it was put yet (it's being moved or carried), so the body doesn't go to it
   const R = figRest(), F = c._F || (c._F = rigFigObj(R.H)), O = figObjs(c), G = c.guide.fig, qB = new THREE.Quaternion(), qH = new THREE.Quaternion(), qL = new THREE.Quaternion(), qR = new THREE.Quaternion();
   const DB = figPartQ(c, 'body', qB), DH = figPartQ(c, 'head', qH), DL = figPartQ(c, 'lh', qL), DR = figPartQ(c, 'rh', qR);
   F.style = G.style || 'person'; F.look = G.look || {}; F.col = G.col || FIG_COLS[0]; F.H = R.H; F.sw = {}; F.ed = {}; F.want = {};
   qB.multiply(R.J.qB); qH.multiply(R.J.qH); F.t.set(0, 1, 0).applyQuaternion(qB); F.f.set(0, 0, 1).applyQuaternion(qB); F.P.copy(R.J.P).applyMatrix4(DB); F.nk = figNeckClamp(qB.clone().invert().multiply(qH));
-  figSpine(F); F.P.add(_fgA.copy(R.J.Hd).applyMatrix4(DH).sub(F.J.Hd));   // the head is where it was put; the rest hangs from it
+  figSpine(F); if (!loose) F.P.add(_fgA.copy(R.J.Hd).applyMatrix4(DH).sub(F.J.Hd));   // the head is where it was put; the rest hangs from it
   F.hl.copy(R.J.wL).applyMatrix4(DL); F.hr.copy(R.J.wR).applyMatrix4(DR); F.hq = {hl:qL.multiply(R.qh.l), hr:qR.multiply(R.qh.r)};
   F.ed.hl = new THREE.Vector3(0, 0, 1).applyQuaternion(F.hq.hl); F.ed.hr = new THREE.Vector3(0, 0, 1).applyQuaternion(F.hq.hr);
   F.fl.copy(O.lf.position); F.fr.copy(O.rf.position); F.ed.fl = new THREE.Vector3(0, 0, 1).applyQuaternion(O.lf.quaternion); F.ed.fr = new THREE.Vector3(0, 0, 1).applyQuaternion(O.rf.quaternion);
@@ -68,12 +68,12 @@ function figWrite(c, riders){   // every joint exactly where the body could reac
   O.lf.position.copy(J.aL); O.lf.quaternion.copy(figBQ(J.fdL, J.fuL)); O.rf.position.copy(J.aR); O.rf.quaternion.copy(figBQ(J.fdR, J.fuR)); O.le.position.copy(J.eL); O.re.position.copy(J.eR); O.lk.position.copy(J.kL); O.rk.position.copy(J.kR);
   if (riders && was){ const H = partLayer(c, 'head'); H.group.updateMatrix(); const D = H.group.matrix.clone().multiply(was.invert());   // hats, hair and eyes you sculpted come along
     for (const L of partsOf(c)) if (RIDERS.includes(L.part) && !anchorOf(c, L)){ L.group.updateMatrix(); D.clone().multiply(L.group.matrix).decompose(L.group.position, L.group.quaternion, L.group.scale); } followAnchors(c, null); } }
-function figFit(c, driven){ if (FG.grab && FG.grab.c === c || figHeld(c)) return; figRead(c, driven); figWrite(c, true); }
+function figFit(c, driven){ if (figMixing(c) || figHeld(c)) return; figRead(c, driven); figWrite(c, true); }
 function figFitAll(skip){ for (const c of show.chars) if (figOn(c) && c !== skip) figFit(c); }
 
 // ---- wearing it: the body hangs from your head, leans and crouches with you, and the feet stay planted and take steps
 const figDriven = c => (show.embodied && show.embodied.c === c) || (NET.host && NET.assign.has(c.id));
-function figLive(dt){ for (const c of show.chars) if (figOn(c) && figDriven(c) && !NET.guest || figOn(c) && show.embodied && show.embodied.c === c){ figDrive(c, dt); figFit(c, true); } else if (figOn(c)) c._drv = null; }
+function figLive(dt){ for (const c of show.chars) if (figOn(c) && figDriven(c) && !NET.guest || figOn(c) && show.embodied && show.embodied.c === c){ figDrive(c, dt); figFit(c, true); if (figWorn(c)) figEmbMix(c); } else if (figOn(c)) c._drv = null; }
 function figDrive(c, dt){
   const R = figRest(), H = R.H, O = figObjs(c), q = new THREE.Quaternion(), hd = R.J.Hd.clone().applyMatrix4(figPartQ(c, 'head', q)), qb = new THREE.Quaternion(); figPartQ(c, 'body', qb);
   const ff = new THREE.Vector3(0, 0, 1).applyQuaternion(qb); ff.y = 0; if (ff.lengthSq() < 1e-6) ff.set(0, 0, 1); ff.normalize(); const yaw = Math.atan2(ff.x, ff.z), lf = new THREE.Vector3(ff.z, 0, -ff.x), fy = R.J.aL.y, now = performance.now();
@@ -140,48 +140,48 @@ function figWearHide(on){ const c = show.embodied && show.embodied.c; if (figOn(
 
 // ---- posing: coloured balls on the joints, like Sanuk Site. ACTION › Pose
 const FIG_HANDLES = {all:['#ffffff', 1.1], look:['#af52de', 0.8], head:['#ffd400', 1], chest:['#ff9500', 1], hips:['#34c759', 1.2], hl:['#ff2d95', 1], hr:['#ff2d95', 1], fl:['#1e6bff', 1], fr:['#1e6bff', 1], le:['#ff8ac4', 0.6], re:['#ff8ac4', 0.6], lk:['#7fb0ff', 0.6], rk:['#7fb0ff', 0.6]};
-const FG = {grab:null, hold:null, clip:null, auto:true, gap:0.5, hm:{}};
-try { const o = JSON.parse(localStorage.getItem('cmm.figpose') || 'null'); if (o){ FG.auto = o.auto !== false; FG.gap = o.gap || 0.5; } } catch(e){}
-const figPrefs = () => { try { localStorage.setItem('cmm.figpose', JSON.stringify({auto:FG.auto, gap:FG.gap})); } catch(e){} };
+const FG = {mode:'rec', emb:{body:true, hl:true, hr:true}, near:[], grab:null, grabL:null, hold:null, clip:null, auto:true, gap:0.5, hm:{}};
+try { const o = JSON.parse(localStorage.getItem('cmm.figpose') || 'null'); if (o){ FG.auto = o.auto !== false; FG.gap = o.gap || 0.5; if (o.mode === 'key') FG.mode = 'key'; } } catch(e){}
+const figPrefs = () => { try { localStorage.setItem('cmm.figpose', JSON.stringify({auto:FG.auto, gap:FG.gap, mode:FG.mode})); } catch(e){} };
 const figPage = () => state.phase === 'perform' && state.page === 'figpose' && !(show.embodied);
 const figSel = () => { const c = selChar(); return figOn(c) && c.placed ? c : null; };
 const figHeld = c => !!(FG.hold && FG.hold.c === c);
 for (const k in FIG_HANDLES){ const m = FG.hm[k] = new THREE.Mesh(FIG.sph, new THREE.MeshBasicMaterial({color:FIG_HANDLES[k][0], transparent:true, opacity:0.85, depthTest:false, depthWrite:false, toneMapped:false})); m.renderOrder = 940; m.visible = false; m.raycast = () => {}; scene.add(m); shotHidden.push(m); }
 function figHandleL(c, k){ const F = c._F, J = F.J; return k === 'all' ? J.Hd.clone().addScaledVector(J.hu, 0.17*F.H) : k === 'look' ? J.Hd.clone().addScaledVector(J.hf, 0.2*F.H) : ({head:J.Hd, hl:J.wL, hr:J.wR, fl:J.aL, fr:J.aR, hips:J.P, chest:J.C, le:J.eL, re:J.eR, lk:J.kL, rk:J.kR})[k].clone(); }
 function figBalls(){
-  const c = figPage() && !NET.guest ? figSel() : null, on = c && c.root.visible && c._F && !show.playing; if (on) c.root.updateMatrixWorld(true);
-  for (const k in FG.hm){ const m = FG.hm[k]; m.visible = !!on; if (!on) continue; m.position.copy(c.root.localToWorld(figHandleL(c, k))); const s = c.root.scale.x*figRest().H; m.scale.setScalar(Math.min(markS(m.position, 0.022, 0.034*s), 0.034*s)*FIG_HANDLES[k][1]*(FG.grab && FG.grab.part === k ? 1.35 : 1)); m.material.opacity = FG.grab && FG.grab.part !== k ? 0.35 : 0.88; } }
+  const c = figPage() && !NET.guest ? figSel() : null, on = c && c.root.visible && c._F && !show.playing, G = [FG.grab, FG.grabL].filter(Boolean); if (on) c.root.updateMatrixWorld(true);
+  const lit = new Map(); if (!on) for (const q of [...FG.near, ...G]) if (q && q.c._F && show.chars.includes(q.c)) lit.set(q.part, q.c);   // off the Pose tab, just the joint under your hand
+  for (const k in FG.hm){ const m = FG.hm[k], o = on ? c : lit.get(k); m.visible = !!o; if (!o) continue; m.position.copy(o.root.localToWorld(figHandleL(o, k))); const s = o.root.scale.x*figRest().H, mine = G.some(q => q.part === k); m.scale.setScalar(Math.min(markS(m.position, 0.022, 0.034*s), 0.034*s)*FIG_HANDLES[k][1]*(mine ? 1.35 : 1)); m.material.opacity = G.length && !mine ? 0.35 : 0.88; } }
 function figTick(){   // a pose you haven't kept yet lasts until the show moves on
   const h = FG.hold; if (h && (!show.chars.includes(h.c) || !figOn(h.c) || show.playing || show.rec || exporting || Math.abs((show.t || 0) - h.t) > 1e-3 || !figPage())){ FG.hold = null; }
-  if (FG.grab && (!figPage() || !show.chars.includes(FG.grab.c))) figGrabEnd(); figBalls(); }
-function figControlled(set){ const g = FG.grab, c = g ? g.c : FG.hold && !show.playing && !exporting && Math.abs((show.t || 0) - FG.hold.t) < 1e-3 ? FG.hold.c : null; if (!c) return; if (g && g.part === 'all') set.add('r'+c.id); else for (const k of figKeyList(c)) set.add(k); }
+  for (const k of ['grab', 'grabL']) if (FG[k] && (state.phase !== 'perform' || show.embodied || !show.chars.includes(FG[k].c))) figGrabEnd(k);
+  for (const c of show.chars) if (figOn(c) && !figWorn(c) && (figLay(c) || figGrabsOf(c).some(q => q.moved || show.rec))) figMix(c); figBalls(); }
+function figControlled(set){ for (const q of [FG.grab, FG.grabL]) if (q) for (const k of figGrabKeys(q)) set.add(k); const h = FG.hold; if (h && !show.playing && !exporting && Math.abs((show.t || 0) - h.t) < 1e-3) for (const k of figKeyList(h.c)) set.add(k);
+  if (show.rec && show.rec.figC) for (const [id, us] of show.rec.figC){ const c = charById(id); if (figOn(c)) for (const u of us) for (const k of figUK(c, u)) set.add(k); } }
 function figNear(pW, r){ let best = null, bd = r; for (const k in FG.hm){ const m = FG.hm[k]; if (!m.visible) continue; const d = m.position.distanceTo(pW) - m.scale.x*0.5; if (d < bd){ bd = d; best = k; } } return best; }
 function figPick(e){ const r = renderer.domElement.getBoundingClientRect(); let best = null, bd = e.pointerType === 'touch' ? 30 : 17; for (const k in FG.hm){ const m = FG.hm[k]; if (!m.visible) continue; const q = m.position.clone().project(camera); if (q.z > 1) continue; const d = Math.hypot((q.x + 1)/2*r.width + r.left - e.clientX, (1 - q.y)/2*r.height + r.top - e.clientY); if (d < bd){ bd = d; best = k; } } return best; }
-function figGrabStart(part, atW, qW){   // qW: your hand's turn (headset)
-  const c = figSel(); if (!c || !c._F || NET.guest) return false; if (c.locked){ toast(c.name+' is locked'); return false; } if (!show.rec) stopShow();
-  c.root.updateMatrixWorld(true); const F = c._F, J = F.J, at = c.root.worldToLocal(atW.clone()); F.hl.copy(J.wL); F.hr.copy(J.wR); F.fl.copy(J.aL); F.fr.copy(J.aR); F.ed = {fl:J.fdL.clone(), fr:J.fdR.clone(), hl:J.hdL.clone(), hr:J.hdR.clone()}; F.want = {hl:F.sw.hl.clone(), hr:F.sw.hr.clone(), fl:F.sw.fl.clone(), fr:F.sw.fr.clone()}; F.hq = {hl:figBQ(J.hdL, J.thL), hr:figBQ(J.hdR, J.thR)};
-  FG.grab = {c, part, at, off:figHandleL(c, part).sub(at), before:snapShow(), q0:qW ? c.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(qW) : null, ed:F.ed[part] && F.ed[part].clone(), want:F.want[part] && F.want[part].clone(), hq:F.hq[part] && F.hq[part].clone(), t:F.t.clone(), f:F.f.clone(), cv:J.C.clone().sub(F.P),
+function figGrabStart(part, atW, qW, slot = 'grab', who){   // qW: your hand's turn (headset). slot: grabL for your left hand
+  const c = who || figSel(); if (!c || !c._F || NET.guest) return false; if (c.locked){ toast(c.name+' is locked'); return false; } const o = FG[slot === 'grab' ? 'grabL' : 'grab']; if (o && o.c === c && o.part === part) return false; if (!show.rec) stopShow();
+  c.root.updateMatrixWorld(true); const F = c._F, J = F.J, at = c.root.worldToLocal(atW.clone()), base = figParams(F); state.selChar = c.id;
+  FG[slot] = {c, part, at, off:figHandleL(c, part).sub(at), base, pW:atW.clone(), qW:qW ? qW.clone() : null, before:snapShow(), q0:qW ? c.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(qW) : null, cv:J.C.clone().sub(F.P),
     hs:{hq:J.qH.clone(), hd:J.Hd.clone().sub(F.P).normalize(), t:F.t.clone(), f:F.f.clone()}, rp:c.root.position.clone(), rq:c.root.quaternion.clone(), aw:atW.clone(), qw:qW ? qW.clone() : null, moved:false};
-  pulse('right', 0.45, 25); requestUI(); return true; }
-function figGrabMove(pW, qW){
-  const g = FG.grab; if (!g) return; const c = g.c, F = c._F; g.moved = true;
+  pulse(slot === 'grab' ? 'right' : 'left', 0.45, 25); requestUI(); return true; }
+function figGrabMove(pW, qW, slot = 'grab'){
+  const g = FG[slot]; if (!g) return; const c = g.c; g.moved = true; g.pW.copy(pW); if (qW && g.qW) g.qW.copy(qW);
   if (g.part === 'all'){ const par = c.root.parent, M0 = par.matrixWorld.clone().invert(), p0 = g.aw.clone().applyMatrix4(M0), p1 = pW.clone().applyMatrix4(M0); let dq = null; if (qW && g.qw){ const d = qW.clone().multiply(g.qw.clone().invert()), n = Math.hypot(d.y, d.w); dq = new THREE.Quaternion(0, d.y/(n || 1), 0, d.w/(n || 1)); }   // turning your hand turns it on the spot
     c.root.quaternion.copy(g.rq); c.root.position.copy(g.rp).sub(p0); if (dq){ c.root.position.applyQuaternion(dq); c.root.quaternion.premultiply(dq); } c.root.position.add(p1); c.root.updateMatrixWorld(true); return; }
-  c.root.updateMatrixWorld(true); const p = c.root.worldToLocal(pW.clone()).add(g.off), dq = qW && g.q0 ? c.root.getWorldQuaternion(new THREE.Quaternion()).invert().multiply(qW).multiply(g.q0.clone().invert()) : null, k = g.part, el = {le:'hl', re:'hr', lk:'fl', rk:'fr'}[k];
-  if (el) F.want[el] = p.clone().sub(F[el]);
-  else if (F.want[k]){ F[k].copy(p); if (dq){ F.want[k] = g.want.clone().applyQuaternion(dq); F.ed[k] = g.ed.clone().applyQuaternion(dq); if (g.hq) F.hq[k] = dq.clone().multiply(g.hq); } }   // turn your hand: the hand or foot turns, and the elbow or knee swings round
-  else if (k === 'hips' || k === 'chest'){ if (dq){ F.t.copy(g.t).applyQuaternion(dq); F.f.copy(g.f).applyQuaternion(dq); } F.P.copy(p); if (k === 'chest') F.P.sub(dq ? g.cv.clone().applyQuaternion(dq) : g.cv); }
-  else if (k === 'head') figHeadPull(F, p, dq, g.hs); else if (k === 'look') figLookAt(F, p);
-  figSolveH(F); figWrite(c, true); }
-function figGrabEnd(){ const g = FG.grab; if (!g) return; FG.grab = null; if (!g.moved || show.rec){ requestUI(); return; } const c = g.c; if (g.part === 'all'){ figKeepRoot(c, g); return; } figKept(c, g.before); }
+  figMix(c); }
+function figGrabEnd(slot = 'grab'){ const g = FG[slot]; if (!g) return; const keys = figGrabKeys(g), free = figFree(); FG[slot] = null; if (!g.moved || show.rec){ requestUI(); return; } const c = g.c;
+  if (g.part === 'all'){ const S = (show.tracks['r'+c.id] || {}).samples || []; if (!free){ figKeepRoot(c, g); return; } if (S.length > 9) shiftWalk('r'+c.id, c.root); else if (S.length){ show.tracks = {...show.tracks}; delete show.tracks['r'+c.id]; } c.place = rootPose(c); pushUndo({type:'show', snap:g.before}); motionDirty = sceneDirty = true; requestUI(); return; }
+  if (free) figNudge(c, keys, g.before); else figKept(c, g.before); }
 function figKept(c, before){ if (FG.auto){ figKeep(c, before); return; } FG.hold = {c, t:show.t || 0}; toast('Not kept yet: tap ◆ Keep pose'); requestUI(); }
 // one sample in a track at time t: inside a recorded take it bends the take softly round that moment instead
-function figPut(key, o, t){
+function figPut(key, o, t, whole){   // whole: every moment of it shifts by the same amount
   const pv = figPivot(layerById(+key));
   const tr = show.tracks[key], S = tr && tr.samples ? tr.samples.slice() : [], v = [r4(o.position.x), r4(o.position.y), r4(o.position.z), +o.quaternion.x.toFixed(5), +o.quaternion.y.toFixed(5), +o.quaternion.z.toFixed(5), +o.quaternion.w.toFixed(5), +o.scale.x.toFixed(4)], n = S.length/9;
   let i = 0; while (i < n && S[i*9] < t - 0.02) i++; const prev = i > 0 ? S[(i-1)*9] : -9, next = i < n ? S[i*9] : 1e9, on = i < n && Math.abs(next - t) <= 0.02, after = on ? (i + 1 < n ? S[(i+1)*9] : 1e9) : next;
-  if (n > 4 && after - prev <= KEY_GAP*1.5){ const p = new THREE.Vector3(), q = new THREE.Quaternion(), T = state.bendT ?? 0.6, I = new THREE.Quaternion(), w1 = new THREE.Quaternion(), qi = new THREE.Quaternion(); trackAt(tr, t, p, q); const at = (x, r2, k) => pv ? x.clone().add(pv.clone().multiplyScalar(k).applyQuaternion(r2)) : x.clone(), qv = new THREE.Quaternion(v[3], v[4], v[5], v[6]), dp = at(new THREE.Vector3(v[0], v[1], v[2]), qv, v[7]).sub(at(p, q, v[7])), dq = qv.clone().multiply(q.clone().invert()), X = new THREE.Vector3(); if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w); if (dp.lengthSq() < 1e-8 && dq.w > 0.99999) return;
-    for (let j = 0; j < S.length; j += 9){ const x = Math.abs(S[j] - t)/T; if (x >= 1) continue; const w = (1 - x*x)*(1 - x*x); qi.fromArray(S, j+4).normalize(); X.copy(at(X.set(S[j+1], S[j+2], S[j+3]), qi, S[j+8])).addScaledVector(dp, w); w1.slerpQuaternions(I, dq, w); qi.premultiply(w1).normalize(); if (pv) X.sub(pv.clone().multiplyScalar(S[j+8]).applyQuaternion(qi)); S[j+1] = r4(X.x); S[j+2] = r4(X.y); S[j+3] = r4(X.z); for (let m = 0; m < 4; m++) S[j+4+m] = +[qi.x, qi.y, qi.z, qi.w][m].toFixed(5); } }
+  if (whole || (n > 4 && after - prev <= KEY_GAP*1.5)){ const p = new THREE.Vector3(), q = new THREE.Quaternion(), T = state.bendT ?? 0.6, I = new THREE.Quaternion(), w1 = new THREE.Quaternion(), qi = new THREE.Quaternion(); trackAt(tr, t, p, q); const at = (x, r2, k) => pv ? x.clone().add(pv.clone().multiplyScalar(k).applyQuaternion(r2)) : x.clone(), qv = new THREE.Quaternion(v[3], v[4], v[5], v[6]), dp = at(new THREE.Vector3(v[0], v[1], v[2]), qv, v[7]).sub(at(p, q, v[7])), dq = qv.clone().multiply(q.clone().invert()), X = new THREE.Vector3(); if (dq.w < 0) dq.set(-dq.x, -dq.y, -dq.z, -dq.w); if (dp.lengthSq() < 1e-8 && dq.w > 0.99999) return;
+    for (let j = 0; j < S.length; j += 9){ const x = whole ? 0 : Math.abs(S[j] - t)/T; if (x >= 1) continue; const w = (1 - x*x)*(1 - x*x); qi.fromArray(S, j+4).normalize(); X.copy(at(X.set(S[j+1], S[j+2], S[j+3]), qi, S[j+8])).addScaledVector(dp, w); w1.slerpQuaternions(I, dq, w); qi.premultiply(w1).normalize(); if (pv) X.sub(pv.clone().multiplyScalar(S[j+8]).applyQuaternion(qi)); S[j+1] = r4(X.x); S[j+2] = r4(X.y); S[j+3] = r4(X.z); for (let m = 0; m < 4; m++) S[j+4+m] = +[qi.x, qi.y, qi.z, qi.w][m].toFixed(5); } }
   else S.splice(i*9, on ? 9 : 0, +t.toFixed(4), ...v);
   show.tracks[key] = {samples:S}; }
 function figKeep(c, before){   // ◆ this pose, at this moment
@@ -212,7 +212,7 @@ function figPoseCopy(c){ const O = figObjs(c), g = o => [...o.position.toArray()
 function figPosePut(c, K){ const O = figObjs(c), s = (o, a) => { o.position.fromArray(a); o.quaternion.fromArray(a, 3); }; for (const p in K.p){ const L = partLayer(c, p); if (L) s(L.group, K.p[p]); } for (const k in K.j) s(O[k], K.j[k]); FG.hold = null; figRead(c); figWrite(c, true); }
 function figUsePose(c, id){   // a pose from the library: where it stands, facing the way it faces
   const b = snapShow(), R = figRest(); stopShow(); if (!c._F) figRead(c); const F = c._F, J = F.J, low = Math.min(J.aL.y, J.aR.y), base = new THREE.Vector3(F.P.x, 0, F.P.z), fw = new THREE.Vector3(J.fw.x, 0, J.fw.z); if (Math.abs(J.up.y) < 0.35) fw.set(J.up.x, 0, J.up.z).multiplyScalar(J.fw.y > 0 ? -1 : 1);
-  figLoad(F, figPoseData(id, base, fw.lengthSq() > 1e-4 ? fw : new THREE.Vector3(0, 0, 1), R.H)); F.hq = null; figSolveH(F); figWrite(c, true); if (show.rec) return; FG.hold = {c, t:show.t || 0}; if (FG.auto) figKeep(c, b); else { toast('Not kept yet: tap ◆ Keep pose'); requestUI(); } }
+  figLoad(F, figPoseData(id, base, fw.lengthSq() > 1e-4 ? fw : new THREE.Vector3(0, 0, 1), R.H)); F.hq = null; figSolveH(F); figWrite(c, true); if (show.rec) return; if (figFree()){ figNudge(c, figKeyList(c), b); return; } FG.hold = {c, t:show.t || 0}; if (FG.auto) figKeep(c, b); else { toast('Not kept yet: tap ◆ Keep pose'); requestUI(); } }
 
 function figTouch(c, pW, r){ if (!figOn(c) || !c._F || !c._F.J.P) return false; c.root.updateMatrixWorld(true); const p = c.root.worldToLocal(pW.clone()), k = Math.max(1e-6, c.root.scale.x), rl = r/k, ab = new THREE.Vector3(); for (const [a, b, ra, rb] of figCaps(c._F)){ ab.subVectors(b, a); const h = clamp(p.clone().sub(a).dot(ab)/Math.max(1e-9, ab.lengthSq()), 0, 1); if (a.clone().addScaledVector(ab, h).distanceTo(p) < Math.max(ra, rb) + rl) return true; } return false; }
 const figTrackName = key => { const k = key.slice(key.indexOf('_') + 1); return FIG_JN[k] || 'Fingers'; };
@@ -263,6 +263,7 @@ function figStrip(c, X, y, W){   // the show's timeline with this figure's poses
   hit(X, y - 5, W, 56, px => { if (show.rec) return; stopShow(); let k = null, bd = 12; for (const t of T){ const d = Math.abs(tx(t) - px); if (d < bd){ bd = d; k = t; } } FG.kd = k != null ? {L, t0:k, t:k, x:px, from:show.tracks, before:snapShow(), on:false} : {L, scrub:true}; figGo(k != null ? k : ut(px)); },
     px => { const d = FG.kd; if (!d) return; if (d.scrub){ figGo(ut(px)); return; } if (!d.on && Math.abs(px - d.x) < 7) return; d.on = true; const o = T.filter(t => Math.abs(t - d.t) > 0.021), lo = Math.max(0, ...o.filter(t => t < d.t0).map(t => t + 0.14)), hi = Math.min(1e9, ...o.filter(t => t > d.t0).map(t => t - 0.14)), t1 = clamp(ut(px), lo, hi); figMoveKey(c, d.t0, t1, d.from); d.t = t1; figGo(t1); },
     () => { const d = FG.kd; FG.kd = null; if (d && d.on){ pushUndo({type:'show', snap:d.before}); sceneDirty = true; toast('Pose moved to '+d.t.toFixed(2)+' s'); } requestUI(); }); }
+function figPoseGrid(c, X, y, W, end){ const cw = (W - 24)/4, rows = Math.ceil(FIG_POSES.length/4), ch = clamp((end - y)/rows - 6, 31, 52); FIG_POSES.forEach(([id, n], i) => { const x = X + (i%4)*(cw + 8), y1 = y + Math.floor(i/4)*(ch + 6); rr(x, y1, cw, ch, 10, UI.off); figIcon(id, x + cw/2 - 5, y1 + ch - 15, ch*0.58, '#fff'); txt(n, x + cw/2, y1 + ch - 7, 10.5, UI.hint, 'center', 700); hit(x, y1, cw, ch, () => figUsePose(c, id)); }); return y + rows*(ch + 6) + 8; }
 function drawFigPose(X, W){
   txt('Pose', X, 100, 26); const all = figs().filter(c => c.placed), h2 = (W - 8)/2; let c = figSel();
   if (NET.guest){ para(['The host poses the figures. You can', 'step into one and perform it.'], X, 140, 15); return; }
@@ -270,7 +271,10 @@ function drawFigPose(X, W){
     else para(['A figure is a posable person: bend it with the', 'coloured balls, keep a pose, move on, bend it', 'again, and it moves from pose to pose.', '', 'You can also step in and be it.'], X, 144, 15);
     button(X, UIH - 130, W, 50, '+ Make a figure', true, () => { const n = newFigure(); if (n){ const b = snapShow(); placeChar(n); state.selChar = n.id; n._new = false; } requestUI(); }, UI.green); return; }
   if (all.length > 1){ button(X + W - 92, 78, 42, 34, '◀', false, () => { state.selChar = all[(all.indexOf(c) - 1 + all.length) % all.length].id; requestUI(); }, UI.pink); button(X + W - 42, 78, 42, 34, '▶', false, () => { state.selChar = all[(all.indexOf(c) + 1) % all.length].id; requestUI(); }, UI.pink); }
-  g.font = ff(16, 800); txt(fitStr(c.name, W - (all.length > 1 ? 190 : 90)), X + 94, 101, 16, UI.yellow, 'left', 800); let y = 126; figStrip(c, X, y, W); y += 58;
+  g.font = ff(16, 800); txt(fitStr(c.name, W - (all.length > 1 ? 190 : 90)), X + 94, 101, 16, UI.yellow, 'left', 800); let y = 120;
+  [['rec','● Record moves'], ['key','◆ Pose by pose']].forEach(([id, n], i) => button(X + i*(h2 + 8), y, h2, 34, n, (FG.mode === 'key') === (id === 'key'), () => { if (show.rec) return; if (figHeld(c)) figKeep(c); FG.mode = id; figPrefs(); requestUI(); }, UI.yellow)); y += 44;
+  if (FG.mode !== 'key'){ y = drawFigRec(c, X, y, W); figPoseGrid(c, X, y, W, UIH - 14); return; }
+  figStrip(c, X, y, W); y += 54;
   const held = figHeld(c), at = figAtKey(c), q5 = (W - 32)/5;
   button(X, y, q5, 42, '◀ pose', false, () => figStep(c, -1), UI.blue); button(X + (q5 + 8), y, q5, 42, show.playing ? '■' : '▶ Play', show.playing, () => { if (!show.playing && (show.t || 0) >= showLength() - 0.05) show.t = 0; toggleShowPlay(); }, UI.green); button(X + 2*(q5 + 8), y, q5, 42, 'pose ▶', false, () => figStep(c, 1), UI.blue);
   button(X + 3*(q5 + 8), y, q5*2 + 8, 42, '+ Next pose', true, () => figNext(c), UI.green); y += 50;
@@ -278,5 +282,5 @@ function drawFigPose(X, W){
   button(X + 2*(q4 + 8), y, q4, 38, 'Copy', false, () => { FG.clip = figPoseCopy(c); toast('Pose copied'); requestUI(); }, UI.violet); button(X + 3*(q4 + 8), y, q4, 38, 'Paste', !!FG.clip, () => { if (!FG.clip){ toast('Copy a pose first'); return; } const b = snapShow(); stopShow(); figPosePut(c, FG.clip); FG.hold = {c, t:show.t || 0}; if (FG.auto) figKeep(c, b); requestUI(); }, UI.violet); y += 46;
   const E = c.guide.fig.ease || 'flow', w3 = (W - 16)/3; [['flow','Flows through'], ['stop','Stops at each'], ['snap','Snaps (stop-motion)']].forEach(([id, n], i) => button(X + i*(w3 + 8), y, w3, 38, n, E === id, () => figEdit(c, g2 => g2.ease = id), UI.teal)); y += 46;
   button(X, y, h2, 34, 'Next pose: '+FG.gap+' s later', false, () => { FG.gap = {0.25:0.5, 0.5:1, 1:2, 2:0.25}[FG.gap] || 0.5; figPrefs(); requestUI(); }, UI.off); button(X + h2 + 8, y, h2, 34, 'Keep by hand', !FG.auto, () => { FG.auto = !FG.auto; if (FG.auto && figHeld(c)) figKeep(c); figPrefs(); toast(FG.auto ? 'Every pose you make is kept right away' : 'Try things freely, then tap ◆ Keep pose'); requestUI(); }, UI.orange); y += 42;
-  const cw = (W - 24)/4, rows = Math.ceil(FIG_POSES.length/4), ch = clamp((UIH - 62 - y)/rows - 6, 34, 52); FIG_POSES.forEach(([id, n], i) => { const x = X + (i%4)*(cw + 8), y1 = y + Math.floor(i/4)*(ch + 6); rr(x, y1, cw, ch, 10, UI.off); figIcon(id, x + cw/2 - 5, y1 + ch - 15, ch*0.58, '#fff'); txt(n, x + cw/2, y1 + ch - 7, 10.5, UI.hint, 'center', 700); hit(x, y1, cw, ch, () => figUsePose(c, id)); }); y += rows*(ch + 6) + 8;
-  para(renderer.xr.isPresenting ? ['Grip a ball to bend it, turn your hand to twist.', 'Record while holding a ball and it’s performed live.'] : ['Drag a ball. White: the whole figure. Purple: where', 'it looks. Small balls: elbows and knees.'], X, y + 6, 12.5); }
+  y = figPoseGrid(c, X, y, W, UIH - 62);
+  para(renderer.xr.isPresenting ? ['Grip a ball to bend it, turn your hand to twist.', 'Record moves (above) performs it live instead.'] : ['Drag a ball. White: the whole figure. Purple: where', 'it looks. Small balls: elbows and knees.'], X, y + 6, 12.5); }
