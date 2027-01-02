@@ -38,6 +38,7 @@ Other files here: `sw.js` (offline cache), `capworker.js` (caption speech-to-tex
 - **Voice, mic, talking**: "talking in the room", "voice effects", "hearing yourself live".
 - **Show (ACTION)**: `playShow`, `stopShow`, `toggleShowPlay`, `startShowRec`, `cutShowRec`, `updateShow`, `applyShowPose`, `showLength`; "PERFORM: redo just part", "takes".
 - **Camera takes and film**: `takeFromSamples`, `startPlay`/`stopPlay`/`updatePlay`, "the film: a row of clips", `filmClips`, `filmAt`, `filmRange`, `ensureCuts`.
+- **Face cam page's live picture** (v717): `src/faceview.js`. `fcvSpot` (called by `drawFaceCam`) says where it goes, `fcvTick` draws it: read back into the menu's canvas on a computer/phone, a small screen on the page in the headset. Left ↔ right / Down ↔ up are the take's `shiftX`/`shiftY` (lens slide, so film and export follow by themselves).
 - **Face cam, focus blur, MP4 export**: "face cam", "focus blur", "the film's sound for the MP4", `exportMP4`, `exportBlender`, `renderFilmAudio`.
 - **Lights, motion paths, keyframes, seams, smoothing**: their own headings.
 - **Save / load**: "save / load" (`serialize`, `deserialize`). The open scene's `tracks` and `audio` are saved in `scenes` only (`show` holds empty ones). GitHub (`GHS`, `ghPushWorld`, `ghOpen`): worlds are zipped (`<gid>.json.z`, `gz:true` in the index); older ones are plain `.json`. Loading bar: `setLoad(label, f)`, `buildLoad(msg)` follows the clay being put together.
