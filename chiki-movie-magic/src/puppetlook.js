@@ -4,9 +4,9 @@
    screen, exports); what you see around you in the headset stays plain, so it keeps its frame rate. Everything runs on film time (stageTime). */
 const PL_DEF = {style:'none', amt:0.6, sp:0.4, bri:0, con:0, sat:0, hue:0, tint:'#ff2d95', tintA:0, op:1, blur:0, glow:0, top:false};
 const PL_STYLES = [['none','Plain'],['vhs','📼 VHS'],['glitch','⚡ Glitch'],['pixel','▦ Pixels'],['dots','⚫ Print dots'],['holo','👻 Hologram'],
-  ['melt','🫠 Pixel melt'],['crt','📺 Old TV'],['snow','▒ TV static'],['jpeg','🧊 Crunched JPEG'],['film','🎞 Old film'],['heat','🌡 Heat camera'],['night','🌙 Night camera'],['text','⌨ Text screen'],['echo','🌀 Ghost trails']];   // (new ones go at the end: a style's number is its shader)
+  ['melt','🫠 Pixel melt'],['crt','📺 Old TV'],['snow','▒ TV static'],['jpeg','🧊 Crunched JPEG'],['film','🎞 Old film'],['heat','🌡 Heat camera'],['night','🌙 Night camera'],['text','⌨ Text screen'],['echo','🌀 Ghost trails'],['wire','📐 Wireframe']];   // (new ones go at the end: a style's number is its shader)
 const PL_KNOBS = {vhs:['Tape wear','Bad tracking'], glitch:['How broken','How often'], pixel:['Pixel size','Fewer colours'], dots:['Dot size','Paper white'], holo:['See-through','Flicker'],
-  melt:['How far it drips','How fast'], crt:['Chunky lines','Bad picture'], snow:['How much static','Tearing'], jpeg:['How crunched','Broken blocks'], film:['How old','Scratches'], heat:['Colour bands','Noise'], night:['Grain','Flicker'], text:['Letter size','Green screen'], echo:['Spread','Swirl']};
+  melt:['How far it drips','How fast'], crt:['Chunky lines','Bad picture'], snow:['How much static','Tearing'], jpeg:['How crunched','Broken blocks'], film:['How old','Scratches'], heat:['Colour bands','Noise'], night:['Grain','Flicker'], text:['Letter size','Green screen'], echo:['Spread','Swirl'], wire:['Line thickness','Hollow']};
 const plOf = c => ({...PL_DEF, ...(c.film || {})});
 const plOn = c => { const F = c.film; if (!F) return false; const v = plOf(c); return v.style !== 'none' || v.op < 0.995 || v.blur > 0.004 || v.glow > 0.004 || v.top || Math.abs(v.bri) > 0.004 || Math.abs(v.con) > 0.004 || Math.abs(v.sat) > 0.004 || Math.abs(v.hue) > 0.5 || v.tintA > 0.004; };
 const stageLooks = () => plRest && !exporting ? [] : show.chars.filter(c => c.root.visible && c.root.parent === actors && plOn(c));
@@ -16,12 +16,18 @@ function plGuard(){ const now = performance.now(); if (!plSeen){ plSeen = now; t
 addEventListener('pagehide', () => { try { localStorage.removeItem('cmm.looktry'); } catch(e){} });
 renderer.domElement.addEventListener('webglcontextlost', () => { if (plSeen > 0 || stageLooks().length){ plRest = true; toast('The graphics card gave up for a moment, so puppet looks are resting. Turn them back on in EDIT › Look'); } });
 const stageTime = () => exporting && exporting._ft != null ? exporting._ft : state.phase === 'edit' ? (play ? play.t : shots.playhead) : performance.now()/1000;
-const plUni = {tP:{value:null}, tPd:{value:null}, tB:{value:null}, res:{value:new THREE.Vector2()}, box:{value:new THREE.Vector4()}, time:{value:0}, seed:{value:0}, amt:{value:0}, sp:{value:0}, grade:{value:new THREE.Vector4()}, tint:{value:new THREE.Color()}, tintA:{value:0}, op:{value:1}, blur:{value:0}, glow:{value:0}, cz:{value:0.5}};
+const plUni = {tP:{value:null}, tW:{value:null}, tPd:{value:null}, tB:{value:null}, res:{value:new THREE.Vector2()}, box:{value:new THREE.Vector4()}, time:{value:0}, seed:{value:0}, amt:{value:0}, sp:{value:0}, grade:{value:new THREE.Vector4()}, tint:{value:new THREE.Color()}, tintA:{value:0}, op:{value:1}, blur:{value:0}, glow:{value:0}, cz:{value:0.5}};
+// the lines of a wireframe: tW holds them one pixel thin; here they get their thickness (the same share of the picture at any size) and a colour you can see
+const WIRE_GLSL = `vec4 wire(vec2 p, float k){ float t = res.y/1080.0*(0.9 + 3.6*k*k), r = max(0.45, (t - 1.0)*0.5), ow = 0.0; vec3 col = vec3(0.0); float cw = 0.0;
+      for (int i=0;i<12;i++){ float a = float(i)*0.5236 + 0.26; vec4 s = textureLod(tW, p + vec2(cos(a), sin(a))*r*(mod(float(i), 2.0) < 0.5 ? 1.0 : 0.5)/res, 0.0); ow += s.a; col += s.rgb; cw += s.a; }
+      vec4 z = textureLod(tW, p, 0.0); ow += z.a*2.0; col += z.rgb*2.0; cw += z.a*2.0; float a = clamp(ow/mix(7.0, 2.5, smoothstep(0.5, 1.6, r)), 0.0, 1.0); if (cw < 0.01) return vec4(0.0);
+      col = enc(col/cw); float mx = max(col.r, max(col.g, col.b)); col = mix(vec3(0.75, 0.9, 1.0)*0.62, col/max(mx, 0.01), smoothstep(0.04, 0.22, mx))*(0.5 + 0.5*mx);
+      a *= 1.0 - 0.58*smoothstep(0.45, 0.95, textureLod(tW, p, 3.0).a); return vec4(dec(col), a); }`;   // far away the triangles run together: the lines step back so the shape still reads
 const plMats = new Map();   // one small program per style, made when it's first used
 const plMat = n => plMats.get(n) || (plMats.set(n, new THREE.ShaderMaterial({uniforms:plUni, defines:{STYLE:n},
   transparent:true, depthTest:true, depthWrite:true, blending:THREE.CustomBlending, blendEquation:THREE.AddEquation, blendSrc:THREE.OneFactor, blendDst:THREE.OneMinusSrcAlphaFactor, blendSrcAlpha:THREE.OneFactor, blendDstAlpha:THREE.OneMinusSrcAlphaFactor,
   vertexShader:'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
-  fragmentShader:`uniform sampler2D tP, tPd, tB; uniform vec2 res; uniform vec4 box; uniform float time, seed, amt, sp, tintA, op, blur, glow, cz; uniform vec4 grade; uniform vec3 tint; varying vec2 vUv;
+  fragmentShader:`uniform sampler2D tP, tPd, tB, tW; uniform vec2 res; uniform vec4 box; uniform float time, seed, amt, sp, tintA, op, blur, glow, cz; uniform vec4 grade; uniform vec3 tint; varying vec2 vUv;
     vec3 enc(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(vec3(0.0031308), c)); }
     vec3 dec(vec3 c){ return mix(c/12.92, pow((c + 0.055)/1.055, vec3(2.4)), step(vec3(0.04045), c)); }
     vec4 P(vec2 p, float l){ vec2 e = step(vec2(0.0), p)*step(p, vec2(1.0)); return textureLod(tP, p, l)*e.x*e.y; }   // the puppet alone (its colour already times its alpha)
@@ -37,6 +43,9 @@ const plMat = n => plMats.get(n) || (plMats.set(n, new THREE.ShaderMaterial({uni
     ${VHS_GLSL}
     #else
     float vH(vec2 p){ vec3 q = fract(vec3(p.xyx)*0.1031); q += dot(q, q.yzx + 33.33); return fract((q.x + q.y)*q.z); }
+    #endif
+    #if STYLE == 15
+    ${WIRE_GLSL}
     #endif
     void main(){
       vec2 uv = vUv, q = (uv - box.xy)/box.zw + 0.5, at = uv; vec4 c; vec2 bpx = box.zw*res;   // q: 0..1 across the puppet's own picture
@@ -126,6 +135,10 @@ const plMat = n => plMats.get(n) || (plMats.set(n, new THREE.ShaderMaterial({uni
         vec4 m = S(uv, 0.0); vec4 e = vec4(0.0); float bh = box.w*res.y/res.x; for (int i=1;i<=6;i++){ float fi = float(i), an = time*(0.5 + sp*1.3) - fi*(0.18 + 1.1*sp), rr2 = fi/6.0*(0.05 + 0.42*amt)*(0.75 + 0.25*sin(time*0.9)); vec2 o = mix(vec2(1.0, 0.12*sin(time*0.8)), vec2(cos(an), sin(an)), sp)*rr2; vec4 s = P(uv - vec2(o.x*bh, o.y*box.w), 0.5 + fi*0.25); float l = dot(enc(s.rgb/max(s.a, 1e-3)), vec3(0.3, 0.59, 0.11)); vec3 h = clamp(abs(fract(fi/6.0 + time*0.06 + vec3(0.0, 0.667, 0.333))*6.0 - 3.0) - 1.0, 0.0, 1.0); float w = s.a*(0.85 - 0.1*fi)*(1.0 - e.a); e += vec4(dec(h*(0.3 + 0.85*l))*w, w); }
         c = m + e*(1.0 - m.a);
       }
+      #elif STYLE == 15
+      {   // its real triangles (drawn by wirePass), over a dark version of itself
+        vec4 m = S(uv, 0.0), L = wire(uv, amt); float f = 1.0 - sp; c = vec4(m.rgb*0.07*f, m.a*f); c = vec4(L.rgb*L.a + c.rgb*(1.0 - L.a), L.a + c.a*(1.0 - L.a));
+      }
       #else
       c = S(uv, 0.0);
       #endif
@@ -146,13 +159,38 @@ const plBlit = new THREE.ShaderMaterial({uniforms:{t:{value:null}, d:{value:null
 const plScene = new THREE.Scene(), plQuad = new THREE.Mesh(new THREE.PlaneGeometry(2,2), plBlit); plQuad.frustumCulled = false; plScene.add(plQuad);
 const plRTs = new WeakMap();
 function plTarget(r, k, w, h){   // b: the shot without them · p: one puppet alone · t: the finished stack, with depth so focus blur still works
-  if (!plRTs.has(r)) plRTs.set(r, new Map()); const mip = k !== 't';
+  if (!plRTs.has(r)) plRTs.set(r, new Map()); const mip = k !== 't', one = k === 't' || k === 'w';
   return sizedRT(plRTs.get(r), k, w, h, () => { const dt = new THREE.DepthTexture(w, h); dt.format = THREE.DepthStencilFormat; dt.type = THREE.UnsignedInt248Type;
-    return new THREE.WebGLRenderTarget(w, h, {type:THREE.HalfFloatType, samples: mip ? (r === renderer ? Math.min(4, perfP().samples) : 4) : 0, stencilBuffer:true, resolveStencilBuffer:false, depthTexture:dt, generateMipmaps:mip, minFilter: mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter}); }); }
+    return new THREE.WebGLRenderTarget(w, h, {type:THREE.HalfFloatType, samples: one ? 0 : r === renderer ? Math.min(4, perfP().samples) : 4, stencilBuffer:true, resolveStencilBuffer:false, depthTexture:dt, generateMipmaps:mip, minFilter: mip ? THREE.LinearMipmapLinearFilter : THREE.LinearFilter}); }); }
 function plSize(c){   // how tall it is, roughly, in its own units: steady while it moves, so its dots and pixels never pump
   const n = partsOf(c).reduce((a, L) => a + L.chunks.size*7 + L.strokes.length, 1); if (c._plN !== n){ c._plN = n; const b = new THREE.Box3(), q = new THREE.Box3();
     for (const L of partsOf(c)){ const e = partBox(L); if (e && !e.isEmpty()) b.union(q.copy(e).applyMatrix4(restMat(L))); } if (c.type === 'sock'){ b.min.set(-0.1, 0.9, -0.15); b.max.set(0.1, 1.3, 0.15); } const z = b.isEmpty() ? new THREE.Vector3(1, 1.6, 1) : b.getSize(V()); c._plH = Math.max(0.05, z.y, z.x*0.6); c._plC = b.isEmpty() ? new THREE.Vector3(0, 0.8, 0) : b.getCenter(V()); }
   return c._plH; }
+/* wireframe: the real triangles of everything visible under roots, one pixel thin, into 'w'. Hidden ones are covered by a depth-only pass, or kept (hollow 0..1).
+   Several passes into one target, so it must not be antialiased: the Quest browser throws an antialiased target's depth away after every render */
+const wireDim = new THREE.ShaderMaterial({uniforms:{k:{value:0}}, transparent:true, depthTest:false, depthWrite:false, blending:THREE.CustomBlending, blendEquation:THREE.AddEquation, blendSrc:THREE.ZeroFactor, blendDst:THREE.SrcAlphaFactor, blendSrcAlpha:THREE.ZeroFactor, blendDstAlpha:THREE.SrcAlphaFactor,
+  vertexShader:'void main(){ gl_Position = vec4(position.xy, 0.0, 1.0); }', fragmentShader:'uniform float k; void main(){ gl_FragColor = vec4(0.0, 0.0, 0.0, k); }'});
+function wirePass(r, cam, w, h, roots, hollow){
+  const Wt = plTarget(r, 'w', w, h), mats = new Map(), sh = r.shadowMap.autoUpdate, ac = r.autoClear, tx = Wt.texture, off = [];
+  for (const o of roots) o.traverseVisible(m => { if (m.isMesh) for (const q of Array.isArray(m.material) ? m.material : [m.material]){ if (q && !mats.has(q)) mats.set(q, [q.colorWrite, q.polygonOffset, q.polygonOffsetFactor, q.polygonOffsetUnits, q.wireframe, q.visible]); } else if (m.isPoints || m.isSprite || m.isLine) off.push(m); });
+  if (skyDome.visible){ off.push(skyDome); mats.delete(skyDome.material); }   // no lines on the sky
+  const all = f => { for (const [q, o] of mats) f(q, o); }, go = () => r.render(scene, cam);
+  try { r.shadowMap.autoUpdate = false; r.autoClear = false; tx.generateMipmaps = false; for (const m of off) m.visible = false; r.setClearColor(0x000000, 0); r.setRenderTarget(Wt); r.clear();
+    if (hollow > 0.02){ all(q => { q.wireframe = true; if (q.uniforms && q.uniforms.uW && q.uniforms.uCol) q.visible = false; }); go(); all((q, o) => { q.visible = o[5]; });   // (the outline's shell would fill the inside with its own lines)
+      if (hollow < 0.98){ wireDim.uniforms.k.value = hollow; plQuad.material = wireDim; r.render(plScene, dofCam); } r.clear(false, true, true); }
+    all((q, o) => { q.wireframe = o[4]; q.colorWrite = false; q.polygonOffset = true; q.polygonOffsetFactor = 1.5; q.polygonOffsetUnits = 2; }); go();
+    all((q, o) => { [q.colorWrite, q.polygonOffset, q.polygonOffsetFactor, q.polygonOffsetUnits] = o; q.wireframe = true; }); tx.generateMipmaps = true; go();
+  } finally { all((q, o) => { [q.colorWrite, q.polygonOffset, q.polygonOffsetFactor, q.polygonOffsetUnits, q.wireframe, q.visible] = o; }); for (const m of off) m.visible = true; tx.generateMipmaps = true; r.shadowMap.autoUpdate = sh; r.autoClear = ac; }
+  return Wt; }
+// the whole film as wireframe (EDIT › Look): shots.vhs.wire, next to the tape so it's saved and sent with it
+const filmWire = () => !!(shots.vhs && shots.vhs.wire) && (exporting || state.phase === 'edit') && !(plRest && !exporting);
+const wireAll = new THREE.ShaderMaterial({uniforms:{t:{value:null}, d:{value:null}, tW:{value:null}, res:{value:new THREE.Vector2()}, amt:{value:0.3}, sp:{value:0}}, depthTest:true, depthFunc:THREE.AlwaysDepth, depthWrite:true,
+  vertexShader:'varying vec2 vUv; void main(){ vUv = uv; gl_Position = vec4(position.xy, 0.0, 1.0); }',
+  fragmentShader:`uniform sampler2D t, d, tW; uniform vec2 res; uniform float amt, sp; varying vec2 vUv;
+    vec3 enc(vec3 c){ c = clamp(c, 0.0, 1.0); return mix(c*12.92, 1.055*pow(c, vec3(1.0/2.4)) - 0.055, step(vec3(0.0031308), c)); }
+    vec3 dec(vec3 c){ return mix(c/12.92, pow((c + 0.055)/1.055, vec3(2.4)), step(vec3(0.04045), c)); }
+    ${WIRE_GLSL}
+    void main(){ vec4 L = wire(vUv, amt); vec3 b = textureLod(t, vUv, 0.0).rgb*0.07*(1.0 - sp); gl_FragColor = vec4(mix(b, L.rgb, L.a), 1.0); gl_FragDepth = textureLod(d, vUv, 0.0).r; }`});
 const _plA = V(), _plB = V();
 function composeStage(r, cam, w, h, looks){   // → a target holding the whole shot, colour and depth
   { const k = r === renderer && !exporting ? Math.min(1, Math.sqrt(3.2e6/(w*h))) : 1; w = Math.max(16, Math.round(w*k)); h = Math.max(16, Math.round(h*k)); }   // while you work: never more than about 1440p, whatever the screen. Films get every pixel
@@ -163,10 +201,11 @@ function composeStage(r, cam, w, h, looks){   // → a target holding the whole 
   try {
     r.autoClear = true; for (const c of looks) c.root.visible = false; coneShow(false); flare.visible = false;
     r.setRenderTarget(B); r.render(scene, cam);
-    r.autoClear = false; r.setRenderTarget(T); r.clear(); plBlit.uniforms.t.value = B.texture; plBlit.uniforms.d.value = B.depthTexture; plBlit.uniforms.dep.value = 1; quad(plBlit);
+    r.autoClear = false; r.setRenderTarget(T); r.clear(); plBlit.uniforms.t.value = B.texture; plBlit.uniforms.d.value = B.depthTexture; plBlit.uniforms.dep.value = 1; if (!filmWire()) quad(plBlit);
+    else { scene.background = null; const X = wirePass(r, cam, w, h, [scene], shots.vhs.hollow || 0), u = wireAll.uniforms; u.t.value = B.texture; u.d.value = B.depthTexture; u.tW.value = X.texture; u.res.value.set(w, h); u.amt.value = shots.vhs.line ?? 0.3; u.sp.value = shots.vhs.hollow || 0; r.autoClear = false; r.setRenderTarget(T); quad(wireAll); }
     scene.background = null; scene.children.forEach(o => { if (!o.isLight && o !== lightGroup && o !== actors) o.visible = false; }); for (const o of actors.children) o.visible = false;
     for (const I of info){ const c = I.c, F = plOf(c);
-      c.root.visible = true; r.setClearColor(0x000000, 0); r.setRenderTarget(Pz); r.clear(); r.render(scene, cam); c.root.visible = false;
+      c.root.visible = true; r.setClearColor(0x000000, 0); r.setRenderTarget(Pz); r.clear(); r.render(scene, cam); if (F.style === 'wire') U.tW.value = wirePass(r, cam, w, h, [c.root], F.sp).texture; c.root.visible = false;
       _plA.copy(I.at).project(cam); const near = Math.max(cam.near*1.5, I.z), hh = I.H*1.2*cam.projectionMatrix.elements[5]/near*0.5;   // its height as part of the picture
       U.box.value.set((_plA.x + 1)/2, (_plA.y + 1)/2, clamp(hh, 0.04, 8)*4*h/w, clamp(hh, 0.04, 8)); if (I.z <= cam.near) U.box.value.set(0.5, 0.5, 4*h/w, 1);
       _plB.set(0, 0, -near).applyMatrix4(cam.projectionMatrix); U.cz.value = clamp((_plB.z + 1)/2, 0, 1);
@@ -179,7 +218,7 @@ function composeStage(r, cam, w, h, looks){   // → a target holding the whole 
   return T;
 }
 function renderStage(r, cam, target, w, h, place){   // the scene through cam, everyone in their own look. place: puts the window box back before the last draw
-  const looks = stageLooks(); if (!looks.length){ r.setRenderTarget(target); if (place) place(); r.render(scene, cam); return; }
+  const looks = stageLooks(); if (!looks.length && !filmWire()){ r.setRenderTarget(target); if (place) place(); r.render(scene, cam); return; }
   const st = r.getScissorTest(), T = composeStage(r, cam, w, h, looks); r.setRenderTarget(target); r.setScissorTest(st); if (place) place(); plBlit.uniforms.t.value = T.texture; plBlit.uniforms.dep.value = 0; const ac = r.autoClear; r.autoClear = true; plQuad.material = plBlit; r.render(plScene, dofCam); r.autoClear = ac;
 }
 /* its page: in PUPPETS › Look › In the film, and EDIT › Look */
